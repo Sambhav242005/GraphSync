@@ -15,6 +15,7 @@ MIGRATIONS = (
     MIGRATION_ROOT / "003_projects.sql",
     MIGRATION_ROOT / "004_merge_candidates.sql",
     MIGRATION_ROOT / "005_knowledge_intake.sql",
+    MIGRATION_ROOT / "006_capability_audit.sql",
 )
 
 

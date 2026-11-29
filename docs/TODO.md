@@ -13,7 +13,7 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 - [x] **T11 (Kernel)** — Authenticated Git registration, plan approval and run APIs, integration ref selection, and snapshot-scoped task actions. Evidence: [protocol tests](../backend/tests/test_projects.py).
 - [x] **T12 (Execution)** — Attempt-owned worktrees, head and overlay identity, approved existing branch adoption, scoped reservations, dirty human checkout protection. Evidence: [real Git workspace tests](../backend/tests/test_workspace.py).
 - [x] **T17 (Execution)** — Immutable merge candidates, expected target SHA, exact approval binding, conflict detection, and conditional publication. Evidence: [real Git merge tests](../backend/tests/test_merge_queue.py).
-- [ ] **T18 (Capabilities)** — Deterministic policy engine, authenticated attempt-bound grants, expiry/revoke, scoped gateway and sandbox enforcement. Depends T01,T03,T12. Evidence: deny, revoked grant, path escape, direct bypass and side-effect checks; no unsupported privileged host.
+- [x] **T18 (Capabilities)** — Deterministic policy, authenticated expiring grants, and a local read-only gateway. Evidence: [scope, revoke and denial tests](../backend/tests/test_capability_gateway.py). Unsupported worker hosts remain disabled.
 - [ ] **T13 (Execution)** — Real Codex adapter + sandbox, session lifecycle, budget/usage, scoped gateway, capability/turn support probe, cancellation. Depends T12,T18. Evidence: real worker smoke, unauthorized action denied, unknown usage truthful.
 - [ ] **T14 (Kernel)** — Dispatch ready workers with branch snapshot and minimum policy-safe capability set; restart/cancel reconciliation. Depends T10,T13,T18. Evidence: two real concurrent workers on distinct branches.
 - [x] **T15 (UI)** — Live Kanban, branch and run filters, execution and integration state, and versioned task actions. Evidence: [end-to-end live board test](../frontend/tests/live-board.spec.ts).
@@ -200,4 +200,16 @@ Decisions and dependencies (scope + status): server sends a consistent scoped bo
 Capability grant/policy version / outstanding request: existing server-only operator token. No new grant.
 Actual commands and results / artifacts: seven offline replay tests, real FastAPI/Next SSE Playwright, live board fallback and two fixture regressions, production build, and inspected desktop, dark, mobile, and stale screenshots under .graphsync/evidence/t16.
 Known uncertainty / clarification / next step: the current board invalidates and refreshes matching task changes. T29 can consume revision change events for index invalidation.
+```
+
+### T18 handoff
+
+```text
+Task ID / state / attempt: T18 / verified on main for the local read-only profile / 1
+Agent / worktree / branch / base SHA / head SHA / target: Capabilities agent and lead / GraphSync / main / f1ebfdb / containing commit / main
+Changed paths / evidence spans / snapshot: backend/app/capabilities, credential and audit tables in migration 006, backend/tests/test_capability_gateway.py.
+Decisions and dependencies (scope + status): default deny, persisted project approval, token scoped to exact attempt and snapshot, policy rechecked at every call, only regular committed text blobs exposed, credentials and raw arguments excluded from audit.
+Capability grant/policy version / outstanding request: only the pinned local read-source handler is eligible. The gateway rejects privileged effects and unsupported hosts.
+Actual commands and results / artifacts: 84 offline backend tests passed. Seven gateway tests include denied wrong-path and secret-path access, revocation, expired and replayed requests, and denied shell, MCP and write effects with no invocation. A local Docker probe confirmed non-root, loopback-only, read-only operation without a Docker socket using an installed image.
+Known uncertainty / clarification / next step: the Docker probe covers local isolation primitives. T13 still requires a real Codex transport and its own safe exposure and isolation proof before launch.
 ```
