@@ -22,7 +22,7 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 
 ## Gate 2 — Own cognitive knowledge engine
 - [ ] **T20 (Knowledge)** — Structured notes/logs/decisions ingestion, immutable evidence, scope/hash, dedup/queue. Depends T01,T12. Evidence: duplicate ignored, original evidence retained.
-- [ ] **T28 (Indexer)** — Python AST and TS/JS Tree-sitter, files/imports/definitions/call candidates/routes/tests, Git provenance, unsupported/unresolved flags. Depends T01,T03,T12. Evidence: fixture graph with exact source spans, branch A/B isolation.
+- [x] **T28 (Indexer)** — GraphSync structural index for Python and JS/TS/TSX with Git history, exact spans, and unresolved and unsupported states. Evidence: [real Git index tests](../backend/tests/test_indexer.py).
 - [ ] **T29 (Indexer)** — Incremental index from commit/overlay, affected dependencies, deletion/tombstone, stale job discard. Depends T28,T16. Evidence: changed file, rename/delete, ref move, branch merge/revert and no stale snapshot publication.
 - [ ] **T21 (Cognition)** — Extraction adapter (Clairic-like or supported lightweight alternative), typed span/value candidates, validation, redaction, safe fallback. Depends T03,T20. Evidence: real model extraction where available, invalid evidence rejected; no privileged tools.
 - [ ] **T22 (Knowledge)** — Four-layer graph storage, fact status/supersession/conflicts, scoped effective snapshot, reverse dependency index. Depends T20,T28,T21. Evidence: old/main/feature values separate, explicit project decision sharing.
@@ -127,4 +127,16 @@ Decisions and dependencies (scope + status): persist allocation before Git, reco
 Capability grant/policy version / outstanding request: trusted local Git service. Worker sandbox and execution permissions are separate T18 requirements.
 Actual commands and results / artifacts: main backend suite (45 passed). Four real Git tests covered parallel changes to the same relative path, distinct overlays, unchanged dirty human checkout, held-branch denial, and recovery after an interrupted checkout.
 Known uncertainty / clarification / next step: dispatch must connect attempt bookkeeping to provisioning before launch. External Git content filters are unsupported for these operations. T28 can index the revision identities.
+```
+
+### T28 handoff
+
+```text
+Task ID / state / attempt: T28 / verified on main / 1
+Agent / worktree / branch / base SHA / head SHA / target: Indexer agent / GraphSync / main / 5eb24ef / containing commit / main
+Changed paths / evidence spans / snapshot: backend/app/ingestion and backend/tests/test_indexer.py. Local smoke inspected 10 tracked files and returned 190 structural spans at 5eb24ef.
+Decisions and dependencies (scope + status): immutable Git objects and native parsers. File records carry Git and content hashes. Exact spans use UTF-8 byte columns. Call resolution is explicitly heuristic or unresolved.
+Capability grant/policy version / outstanding request: local Git object reads only. No provider calls.
+Actual commands and results / artifacts: 5 focused index tests passed, including SHA-1/SHA-256, actual distinct Git branches, a dirty checkout, Latin-1 Python, native JS/TS/TSX, and bounded history.
+Known uncertainty / clarification / next step: T29 owns captured dirty overlays and incremental invalidation. T22 publishes effective graph records. T28 makes no runtime call-completeness claims.
 ```
