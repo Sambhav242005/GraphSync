@@ -9,7 +9,7 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 - [x] **T03 (Integration)** — RTK and parser pins, optional Gemini SDK and one-request smoke command, license notices. Evidence: [local probes](../backend/app/integrations/README.md), integrated at `2b1eb17`. Hosted Gemini access remains unverified.
 
 ## Gate 1 — Branch-aware factory
-- [ ] **T10 (Kernel)** — Task DAG/readiness, stage/state/integration status, retry budget. Depends T01. Evidence: cycle/invalid transition/recovery tests.
+- [x] **T10 (Kernel)** — Task DAG/readiness, stage, execution and integration state, and retry budgets. Evidence: [scheduler tests](../backend/tests/test_scheduler.py).
 - [ ] **T11 (Kernel)** — Project, plan approval, run APIs and integration ref selection. Depends T01,T10. Evidence: cannot execute unapproved plan.
 - [ ] **T12 (Execution)** — Worktree/branch per attempt, head/overlay identity, safe existing branch adoption, scoped reservations, dirty human checkout protection. Depends T01. Evidence: same relative path concurrently modified on two isolated branches; no cross-write; restart reconciliation.
 - [ ] **T17 (Execution)** — Candidate merge queue, expected target SHA, conflict detection, approval binding, safe publish and reverify if target moves. Depends T12. Evidence: clean merge, conflicting merge blocked, stale target rejected; main unchanged on failure.
@@ -103,4 +103,16 @@ Decisions and dependencies (scope + status): only caller-provided candidate IDs 
 Capability grant/policy version / outstanding request: no factory grants or provider calls.
 Actual commands and results / artifacts: offline selector suite (7 passed), including unknown IDs, byte budget, no retry, and labeled deterministic fallback.
 Known uncertainty / clarification / next step: hosted decision model remains unconfigured. Retrieval and capability routing can consume the advisory port.
+```
+
+### T10 handoff
+
+```text
+Task ID / state / attempt: T10 / verified on main / 1
+Agent / worktree / branch / base SHA / head SHA / target: Kernel agent / GraphSync / main / c83774f / containing commit / main
+Changed paths / evidence spans / snapshot: backend/app/scheduler and backend/tests/test_scheduler.py.
+Decisions and dependencies (scope + status): queued tasks require an active run. Dependency completion requires integrated results. Uncertain worker state holds its active attempt and prevents automatic retries.
+Capability grant/policy version / outstanding request: no grants or worker launches.
+Actual commands and results / artifacts: 7 scheduler tests passed, including cycle rejection, optimistic transitions, budget recovery, and merge gating.
+Known uncertainty / clarification / next step: T11 API owns approved runs. Actual worker dispatch, check execution and candidate validation remain in T14, T30, T17 and T32.
 ```
