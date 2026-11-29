@@ -46,6 +46,8 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 ## Gate 3 — Selective capabilities, human decisions, verification
 - [ ] **T34 (Integration/Capabilities)** — Discover MCP/skills/native catalog, compact metadata/hash/version, permission scopes, scoped adapters. Depends T03,T18. Evidence: actual discover and scoped invocation, unavailable adapter visible.
 - [x] **T34.1 (Integration)** — Snapshot-bound local stdio MCP for symbol lookup, references, directional paths, exact excerpts, edit previews, and shadow graph reads. Evidence: [real SDK protocol tests](../backend/tests/test_graph_mcp.py).
+- [x] **T34.2 (Capabilities/UI)** — Discover committed project skills, review redacted instructions, and manage revision-pinned selections. Evidence: [Git and scope tests](../backend/tests/test_project_skills.py) and [live browser flow](../frontend/tests/skills.spec.ts).
+- [x] **T37.1 (Cognition/Integration)** — Opt-in Cloudflare Workers AI ranking of eligible skill revisions. Supports Clef Flash and pinned Jev 1.14. Evidence: [offline transport tests](../backend/tests/test_project_skills.py). Live access awaits credentials.
 - [ ] **T37 (Capabilities/Cognition)** — Policy prefilter, JEV candidate selection, minimum capability manifest, lazy schemas/skills, additional request and revocation refresh. Depends T18,T34,T35. Evidence: frontend gets relevant tools only where host supports, denied DB/deploy remains denied even if suggested; audit actual exposure.
 - [ ] **T38 (Kernel/Cognition)** — Log triage and clarification inbox: extract error, classify route, deterministic policy, dedup/cooldown, affected tasks block, approved response updates intent. Depends T20,T21,T35,T10,T22. Evidence: actual structured failure, human answer, unrelated tasks continue.
 - [ ] **T39 (UI)** — Capabilities/policy/agent grant inspector, selected vs granted vs exposed vs used, denial/expiry/revoke, clarification inbox/answer. Depends T02,T34,T37,T38. Evidence: live audit and decisions, permission error visual test.
@@ -269,4 +271,16 @@ Decisions and dependencies (scope + status): default deny, persisted project app
 Capability grant/policy version / outstanding request: only the pinned local read-source handler is eligible. The gateway rejects privileged effects and unsupported hosts.
 Actual commands and results / artifacts: 84 offline backend tests passed. Seven gateway tests include denied wrong-path and secret-path access, revocation, expired and replayed requests, and denied shell, MCP and write effects with no invocation. A local Docker probe confirmed non-root, loopback-only, read-only operation without a Docker socket using an installed image.
 Known uncertainty / clarification / next step: the Docker probe covers local isolation primitives. T13 still requires a real Codex transport and its own safe exposure and isolation proof before launch.
+```
+
+### T34.2 and T37.1 handoff
+
+```text
+Task ID / state / attempt: T34.2, T37.1 / integrated on local main with offline provider verification / 1
+Agent / worktree / branch / base SHA / head SHA / target: OpenCode Hy4 Flash Free and lead / GraphSync / main / c94c74a / containing commit / main
+Changed paths / evidence spans / snapshot: project skill discovery, migration 008, exact-scope API and generated types, Cloudflare decision adapter, Project skills page, backend and browser tests.
+Decisions and dependencies (scope + status): selected skill files are pinned by project, ref, path, content hash and optimistic version. A stale hash is rejected before writing. A changed file requires review before it can be ranked. Cloudflare receives one bounded choice request with opaque IDs and redacted metadata.
+Capability grant/policy version / outstanding request: existing local operator authentication. Advisory ranking preserves the current capability policy. Hosted access requires backend credentials and opt-in.
+Actual commands and results / artifacts: 10 focused backend checks, 8 database checks, 7 decision-selector checks, TypeScript, and the live Playwright skills flow passed. Browser evidence in .graphsync/evidence/skills covers both themes, keyboard focus, narrow layout and stale-snapshot denial. Clef and Jev wire formats passed offline transport checks.
+Known uncertainty / clarification / next step: no live Cloudflare request was made in this environment. Broader capability catalog, worker delivery, and grant lifecycle remain open under T34 and T37.
 ```

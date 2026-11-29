@@ -3,6 +3,10 @@ import type {
   ProjectRegistration, Task, TaskActionInput, WorkspaceMode,
 } from "./workspace";
 import type { components } from "./api.generated";
+import type {
+  SkillDetailView, SkillListView, SkillRankInput, SkillRankView,
+  SkillSelectionInput, SkillSelectionView,
+} from "./skills";
 
 export class WorkspaceError extends Error {
   constructor(readonly status: number, message: string, readonly code?: string) {
@@ -158,6 +162,49 @@ export async function searchGraph(scope: BoardScope, query: string, hosted: bool
     throw new WorkspaceError(409, "The search response did not match the selected branch revision.");
   }
   return result;
+}
+
+function skillsUrl(scope: BoardScope): string {
+  return `${projectPath(scope.project_id)}/skills`;
+}
+
+export async function readSkills(scope: BoardScope, signal: AbortSignal) {
+  const view = await request<SkillListView>(`${skillsUrl(scope)}?${scopeQuery(scope)}`, signal);
+  if (!sameScope(view?.scope, scope) || !Array.isArray(view.entries)) {
+    throw new WorkspaceError(409, "The skill list did not match the selected branch revision.");
+  }
+  return view;
+}
+
+export async function readSkillDetail(scope: BoardScope, path: string, signal: AbortSignal) {
+  const query = scopeQuery(scope);
+  query.set("path", path);
+  const view = await request<SkillDetailView>(`${skillsUrl(scope)}/detail?${query}`, signal);
+  if (!sameScope(view?.scope, scope) || view.entry?.path !== path) {
+    throw new WorkspaceError(409, "The skill detail did not match the selected path.");
+  }
+  return view;
+}
+
+export async function selectSkill(scope: BoardScope, input: SkillSelectionInput) {
+  const view = await request<SkillSelectionView>(`${skillsUrl(scope)}/selection`, undefined, {
+    snapshot_id: scope.id, ref: scope.ref, commit_sha: scope.commit_sha, ...input,
+  });
+  if (!sameScope(view?.scope, scope) || view.entry?.path !== input.path) {
+    throw new WorkspaceError(409, "The selection response did not match the selected skill.");
+  }
+  return view;
+}
+
+export async function rankSkills(scope: BoardScope, input: SkillRankInput) {
+  const view = await request<SkillRankView>(`${skillsUrl(scope)}/rank`, undefined, {
+    snapshot_id: scope.id, ref: scope.ref, commit_sha: scope.commit_sha, ...input,
+  });
+  if (!sameScope(view?.scope, scope) || !Array.isArray(view.selected_paths) ||
+      view.selected_paths.some((path) => !/^[^\s]+$/.test(path))) {
+    throw new WorkspaceError(409, "The ranking response did not match the selected branch revision.");
+  }
+  return view;
 }
 
 function sameScope(received: BoardScope | undefined, expected: BoardScope): boolean {

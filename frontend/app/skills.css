@@ -1,0 +1,187 @@
+.skills-view {
+  display: grid;
+  gap: 16px;
+  max-width: 980px;
+}
+
+.skills-toolbar,
+.skills-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.skills-toolbar h2,
+.skills-view h3 {
+  margin: 0;
+}
+
+.skills-note,
+.skills-meta,
+.skills-warning {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.skills-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.skills-warning {
+  color: var(--warning);
+}
+
+.skills-button {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+  padding: 6px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.skills-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.skills-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.skills-primary {
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.skills-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.skill-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+
+.skill-identity {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.skill-identity code,
+.skills-detail-meta code,
+.skills-result code {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+
+.skill-version,
+.skills-detail-meta {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.skill-state {
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.78rem;
+  background: var(--canvas);
+  color: var(--muted);
+}
+
+.skill-state[data-enabled="true"] {
+  color: var(--success);
+}
+
+.skill-state[data-stale="true"] {
+  color: var(--warning);
+}
+
+.skill-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.skills-empty,
+.skills-detail,
+.skills-rank,
+.skills-result {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 16px;
+}
+
+.skills-error {
+  color: var(--danger);
+}
+
+.skills-detail pre {
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+}
+
+.skills-rank {
+  display: grid;
+  gap: 10px;
+}
+
+.skills-rank label {
+  display: grid;
+  gap: 4px;
+}
+
+.skills-rank input[type="text"],
+.skills-rank input:not([type]) {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--canvas);
+  color: var(--text);
+  padding: 8px;
+  font: inherit;
+}
+
+.skills-check {
+  display: flex !important;
+  align-items: center;
+  gap: 8px;
+}
+
+.skills-result {
+  display: grid;
+  gap: 6px;
+}
+
+@media (max-width: 720px) {
+  .skill-row {
+    grid-template-columns: 1fr;
+  }
+}

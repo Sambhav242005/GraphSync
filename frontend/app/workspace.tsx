@@ -13,6 +13,7 @@ import {
 } from "@/lib/workspace";
 import { PlanWorkbench } from "./plans";
 import { Graph } from "./graph";
+import { Skills } from "./skills";
 
 const stages: { id: Stage; label: string }[] = [
   { id: "identify", label: "Identify" },
@@ -28,6 +29,10 @@ function boardPath(projectId: string): string {
 
 function graphPath(projectId: string): string {
   return `/projects/${encodeURIComponent(projectId)}/graph`;
+}
+
+function skillsPath(projectId: string): string {
+  return `/projects/${encodeURIComponent(projectId)}/skills`;
 }
 
 function describeProject(project: Project): WorkspaceProject {
@@ -46,7 +51,7 @@ type SnapshotSelection = Pick<Snapshot, "id" | "ref">;
 export function Workspace({ fixtures, projectId, view = "board" }: {
   fixtures?: FixtureProject[];
   projectId?: string;
-  view?: "board" | "plans" | "graph";
+  view?: "board" | "plans" | "graph" | "skills";
 }) {
   const router = useRouter();
   const mode: WorkspaceMode = fixtures ? "fixture" : "live";
@@ -147,6 +152,8 @@ export function Workspace({ fixtures, projectId, view = "board" }: {
               aria-current={view === "plans" ? "page" : undefined}>Plans</Link>}
             {projectId && mode === "live" && <Link href={graphPath(projectId)}
               aria-current={view === "graph" ? "page" : undefined}>Knowledge graph</Link>}
+            {projectId && mode === "live" && <Link href={skillsPath(projectId)}
+              aria-current={view === "skills" ? "page" : undefined}>Project skills</Link>}
           </nav>
           <div className="connection" role="status">
             <span className="status-dot" data-health={health} aria-hidden="true" />
@@ -167,8 +174,10 @@ export function Workspace({ fixtures, projectId, view = "board" }: {
             result.selected && planApi && projectId ? <PlanWorkbench key={projectId} project={result.selected}
               api={planApi} onStarted={() => router.push(boardPath(projectId))} /> :
             result.selected ? <Board key={result.selected.project.id} selected={result.selected} projects={result.projects}
-              mode={mode} scope={scope} graph={view === "graph"} onScopeChange={setScope} onRefresh={refreshProjects}
-              onProjectChange={(id) => router.push(view === "graph" ? graphPath(id) : boardPath(id))} /> :
+              mode={mode} scope={scope} view={view === "plans" ? "board" : view}
+              onScopeChange={setScope} onRefresh={refreshProjects}
+              onProjectChange={(id) => router.push(view === "skills" ? skillsPath(id) :
+                view === "graph" ? graphPath(id) : boardPath(id))} /> :
               <Projects projects={result.projects} mode={mode} onRegistered={(id) => router.push(boardPath(id))} />}
         </main>
       </div>
@@ -283,16 +292,18 @@ function Failure({ title, message, onRetry, retryLabel = "Retry" }: {
   </div>;
 }
 
-function Board({ selected, projects, mode, scope, graph, onScopeChange, onRefresh, onProjectChange }: {
+function Board({ selected, projects, mode, scope, view, onScopeChange, onRefresh, onProjectChange }: {
   selected: WorkspaceProject;
   projects: WorkspaceProject[];
   mode: WorkspaceMode;
-  graph: boolean;
+  view: "board" | "graph" | "skills";
   scope?: SnapshotSelection;
   onScopeChange: (scope: SnapshotSelection) => void;
   onRefresh: () => void;
   onProjectChange: (id: string) => void;
 }) {
+  const graph = view === "graph";
+  const skills = view === "skills";
   const snapshot = selected.snapshots.find(({ id }) => id === scope?.id) ??
     selected.snapshots.find(({ ref }) => ref === (scope?.ref ?? selected.project.integration_ref)) ??
     selected.snapshots.find(({ ref }) => ref === selected.project.integration_ref) ?? selected.snapshots[0];
@@ -302,9 +313,10 @@ function Board({ selected, projects, mode, scope, graph, onScopeChange, onRefres
       <header className="page-heading board-heading">
         <div>
           <p className="breadcrumb"><Link href="/projects">Projects</Link><span aria-hidden="true">/</span>{selected.name}</p>
-          <h1>{graph ? "Knowledge graph" : "Task board"}</h1>
+          <h1>{graph ? "Knowledge graph" : skills ? "Project skills" : "Task board"}</h1>
           <p>{graph ? "Explore files, definitions, and relationships at the selected Git revision." :
-            "Track tasks for the selected branch and revision."}</p>
+            skills ? "Review committed skill instructions and select which ones are enabled at this revision." :
+              "Track tasks for the selected branch and revision."}</p>
         </div>
         <span className="project-context"><span className="project-avatar" aria-hidden="true">{selected.initials}</span>
           <span title={selected.name}>{selected.name}</span>
@@ -339,7 +351,8 @@ function Board({ selected, projects, mode, scope, graph, onScopeChange, onRefres
 
       {selected.checkoutDirty && <p className="checkout-note">The repository checkout has uncommitted changes.</p>}
       {snapshot ? graph ? <Graph key={snapshot.id} snapshot={snapshot} /> :
-        <SnapshotBoard key={snapshot.id} mode={mode} snapshot={snapshot} onReset={onRefresh} /> :
+        skills ? <Skills key={snapshot.id} snapshot={snapshot} /> :
+          <SnapshotBoard key={snapshot.id} mode={mode} snapshot={snapshot} onReset={onRefresh} /> :
         <div className="empty-panel"><h2>No branch snapshots</h2>
           <p>Refresh branches after the repository has a commit on its integration ref.</p>
         </div>}

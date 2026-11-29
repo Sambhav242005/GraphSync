@@ -330,6 +330,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Skills */
+        get: operations["list_skills_api_v1_projects__project_id__skills_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/skills/detail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Skill Detail */
+        get: operations["skill_detail_api_v1_projects__project_id__skills_detail_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/skills/selection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Select Skill */
+        post: operations["select_skill_api_v1_projects__project_id__skills_selection_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/skills/rank": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rank Skills */
+        post: operations["rank_skills_api_v1_projects__project_id__skills_rank_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -947,6 +1015,29 @@ export interface components {
             /** Goal */
             goal: string;
         };
+        /** ProviderState */
+        ProviderState: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "cloudflare" | "local-fallback";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "not_requested" | "disabled" | "unconfigured" | "configured" | "used" | "abstained" | "fallback" | "invalid";
+            /**
+             * Model
+             * @default null
+             */
+            model: string | null;
+            /**
+             * Request Count
+             * @default 0
+             */
+            request_count: number;
+        };
         /** Run */
         Run: {
             /**
@@ -990,6 +1081,150 @@ export interface components {
             score: number;
             /** Matched Terms */
             matched_terms: string[];
+        };
+        /** SkillDetailView */
+        SkillDetailView: {
+            scope: components["schemas"]["Snapshot"];
+            entry: components["schemas"]["SkillEntry"];
+            /** Excerpt */
+            excerpt: string;
+            /** Truncated */
+            truncated: boolean;
+            /** Redacted */
+            redacted: boolean;
+        };
+        /** SkillEntry */
+        SkillEntry: {
+            /** Id */
+            id: string;
+            /** Path */
+            path: string;
+            /** Root */
+            root: string;
+            /** Name */
+            name: string;
+            /** Purpose */
+            purpose: string;
+            /** Version */
+            version: string;
+            /** Content Hash */
+            content_hash: string;
+            /** Metadata Hash */
+            metadata_hash: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Review Required */
+            review_required: boolean;
+            /** Selection Version */
+            selection_version: number;
+            /**
+             * Actor
+             * @default null
+             */
+            actor: ("owner" | "operator") | null;
+            /**
+             * Decided At
+             * @default null
+             */
+            decided_at: string | null;
+        };
+        /** SkillListView */
+        SkillListView: {
+            scope: components["schemas"]["Snapshot"];
+            /** Roots */
+            roots: string[];
+            /** Entries */
+            entries: components["schemas"]["SkillEntry"][];
+            /** Truncated */
+            truncated: boolean;
+            provider: components["schemas"]["ProviderState"];
+        };
+        /** SkillRankRequest */
+        SkillRankRequest: {
+            /**
+             * Snapshot Id
+             * Format: uuid
+             */
+            snapshot_id: string;
+            /** Ref */
+            ref: string;
+            /** Commit Sha */
+            commit_sha: string;
+            /** Purpose */
+            purpose: string;
+            /**
+             * Max Selected
+             * @default 3
+             */
+            max_selected: number;
+            /**
+             * Hosted
+             * @default false
+             */
+            hosted: boolean;
+        };
+        /** SkillRankView */
+        SkillRankView: {
+            scope: components["schemas"]["Snapshot"];
+            /** Candidates */
+            candidates: number;
+            /** Selected Ids */
+            selected_ids: string[];
+            /** Selected Paths */
+            selected_paths: string[];
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "model" | "fallback" | "abstained";
+            /** Reason Code */
+            reason_code: string;
+            provider: components["schemas"]["ProviderState"];
+            /**
+             * Confidence
+             * @default null
+             */
+            confidence: number | null;
+            /**
+             * Usage
+             * @default {}
+             */
+            usage: {
+                [key: string]: number;
+            };
+            /** Duration Ms */
+            duration_ms: number;
+        };
+        /** SkillSelectionRequest */
+        SkillSelectionRequest: {
+            /**
+             * Snapshot Id
+             * Format: uuid
+             */
+            snapshot_id: string;
+            /** Ref */
+            ref: string;
+            /** Commit Sha */
+            commit_sha: string;
+            /** Path */
+            path: string;
+            /** Expected Version */
+            expected_version: number;
+            /** Expected Content Hash */
+            expected_content_hash: string;
+            /** Enabled */
+            enabled: boolean;
+        };
+        /** SkillSelectionView */
+        SkillSelectionView: {
+            scope: components["schemas"]["Snapshot"];
+            entry: components["schemas"]["SkillEntry"];
+            /** Stale */
+            stale: boolean;
+            /** Eligible */
+            eligible: boolean;
+            /** Version */
+            version: number;
         };
         /** Snapshot */
         Snapshot: {
@@ -3168,6 +3403,328 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IntakeResult"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    list_skills_api_v1_projects__project_id__skills_get: {
+        parameters: {
+            query: {
+                snapshot: string;
+                ref: string;
+                commit: string;
+                path?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillListView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    skill_detail_api_v1_projects__project_id__skills_detail_get: {
+        parameters: {
+            query: {
+                snapshot: string;
+                ref: string;
+                commit: string;
+                path?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillDetailView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    select_skill_api_v1_projects__project_id__skills_selection_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillSelectionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillSelectionView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    rank_skills_api_v1_projects__project_id__skills_rank_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillRankRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillRankView"];
                 };
             };
             /** @description Unauthorized */

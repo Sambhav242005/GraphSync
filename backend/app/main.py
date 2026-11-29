@@ -18,6 +18,8 @@ from .api.graph_edit_branch import router as graph_edit_branch_router
 from .api.graph_search import router as graph_search_router
 from .api.notes import router as notes_router
 from .api.projects import router as projects_router
+from .api.skills import router as skills_router
+from .capabilities.skills import SkillDetailView, SkillListView, SkillRankView, SkillSelectionView, SkillService
 from .contracts.domain import ApiError, Event, Evidence, GraphRecord, Health, Project, Snapshot, Task, Usage
 from .db import Database, WriteConflict
 from .knowledge.graph import GraphService
@@ -40,6 +42,7 @@ async def lifespan(app: FastAPI):
     app.state.graph_service = GraphService(database, app.state.project_service)
     app.state.graph_overlay_service = GraphOverlayService(GraphSourceService(database, app.state.graph_service))
     app.state.graph_search = GraphSearchService(app.state.graph_service)
+    app.state.skill_service = SkillService(database, app.state.project_service)
     yield
 
 
@@ -50,6 +53,7 @@ app.include_router(graph_router)
 app.include_router(graph_edit_branch_router)
 app.include_router(graph_search_router)
 app.include_router(notes_router)
+app.include_router(skills_router)
 
 
 def _error(status: int, code: str, message: str, *, retryable: bool = False) -> JSONResponse:
@@ -92,7 +96,10 @@ def health() -> Health:
 def contract_openapi() -> dict:
     """Publish shared wire types independently of route implementation order."""
     schema = deepcopy(app.openapi())
-    models = (ApiError, Event, Evidence, GraphRecord, Project, Snapshot, Task, Usage)
+    models = (
+        ApiError, Event, Evidence, GraphRecord, Health, Project, Snapshot, Task, Usage,
+        SkillDetailView, SkillListView, SkillRankView, SkillSelectionView,
+    )
     _, definitions = models_json_schema(
         [(model, "serialization") for model in models], ref_template="#/components/schemas/{model}"
     )

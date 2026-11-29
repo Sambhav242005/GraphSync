@@ -39,6 +39,15 @@ function routeFor(path: string[], method: string): string | null {
   if (method === "POST" && path.length === 3 && (resource === "plans" || resource === "runs")) {
     return `projects/${projectId}/${resource}`;
   }
+  if (resource === "skills") {
+    if (method === "GET" && path.length === 3) return `projects/${projectId}/skills`;
+    if (method === "GET" && path.length === 4 && recordId === "detail") {
+      return `projects/${projectId}/skills/detail`;
+    }
+    if (method === "POST" && path.length === 4 && (recordId === "selection" || recordId === "rank")) {
+      return `projects/${projectId}/skills/${recordId}`;
+    }
+  }
   if (resource === "plans" && projectIdPattern.test(recordId)) {
     if (method === "PATCH" && path.length === 4) return `projects/${projectId}/plans/${recordId}`;
     if (method === "POST" && path.length === 5 && action === "approve") {
@@ -83,6 +92,8 @@ async function forward(request: Request, context: Context) {
   const isGraphSource = endpoint.endsWith("/knowledge/graph/source");
   const isOverlayRead = request.method === "GET" && endpoint.includes("/knowledge/graph/overlays/");
   const isGraphIndex = endpoint.endsWith("/knowledge/graph/index");
+  const isSkills = endpoint.includes("/skills");
+  const isSkillDetail = endpoint.endsWith("/skills/detail");
   const timeout = endpoint === "projects/clone" ? 100_000 : isGraphIndex ? 60_000 : 10_000;
   const headers = new Headers({
     Authorization: `Bearer ${token}`,
@@ -96,7 +107,8 @@ async function forward(request: Request, context: Context) {
     if (cursor) headers.set("Last-Event-ID", cursor);
   }
   const search = new URL(request.url).searchParams;
-  if (isEvents || isGraph || isGraphSource || isOverlayRead || (request.method === "GET" && endpoint.endsWith("/tasks"))) {
+  if (isEvents || isGraph || isGraphSource || isOverlayRead ||
+      (request.method === "GET" && (isSkills || endpoint.endsWith("/tasks")))) {
     for (const key of ["snapshot", "ref", "commit"]) {
       const values = search.getAll(key);
       if (values.length !== 1 || values[0].length > 1024) {
@@ -111,6 +123,14 @@ async function forward(request: Request, context: Context) {
       return fail(400, "workspace_evidence_required", "Select a source evidence record.");
     }
     upstream.searchParams.set("evidence", evidence[0]);
+  }
+  if (isSkillDetail) {
+    const values = search.getAll("path");
+    if (values.length !== 1 || values[0].length > 512 || values[0].includes("..") ||
+        !/^[A-Za-z0-9._+/ -]+$/.test(values[0])) {
+      return fail(400, "workspace_skill_path_required", "Select a discovered skill path.");
+    }
+    upstream.searchParams.set("path", values[0]);
   }
   let body: string | undefined;
   if (writes) {

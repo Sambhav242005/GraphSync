@@ -19,6 +19,7 @@ from .capability_audit import CapabilityAudit
 from .extraction_results import ExtractionResults
 from .merge_candidates import MergeCandidates
 from .notes import KnowledgeNotes
+from .project_skills import SkillSelections
 from .records import Attempt, Entity, Policy, Ref, Run
 from .workspaces import Workspaces
 
@@ -516,3 +517,4 @@ class UnitOfWork:
         self.notes = KnowledgeNotes(connection, project_id)
         self.capability_audit = CapabilityAudit(connection, project_id)
         self.extractions = ExtractionResults(connection, project_id)
+        self.skill_selections = SkillSelections(connection, project_id)
