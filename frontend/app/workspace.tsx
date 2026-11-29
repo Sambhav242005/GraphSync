@@ -17,6 +17,9 @@ import { Studio, type StudioView, studioPages } from "./studio";
 import { Skills } from "./skills";
 import { Settings } from "./settings";
 import { Chat } from "./chat";
+import { Living } from "./living";
+import { SqlPanel } from "./sql";
+import { Capabilities } from "./capabilities";
 
 const stages: { id: Stage; label: string }[] = [
   { id: "identify", label: "Identify" },
@@ -54,7 +57,7 @@ type SnapshotSelection = Pick<Snapshot, "id" | "ref">;
 export function Workspace({ fixtures, projectId, view = "board", initialRef }: {
   fixtures?: FixtureProject[];
   projectId?: string;
-  view?: "board" | "plans" | "graph" | "skills" | "settings" | "chat" | StudioView;
+  view?: "board" | "plans" | "graph" | "skills" | "settings" | "chat" | "living" | "sql" | "capabilities" | StudioView;
   initialRef?: string;
 }) {
   const router = useRouter();
@@ -156,6 +159,10 @@ export function Workspace({ fixtures, projectId, view = "board", initialRef }: {
               aria-current={view === "plans" ? "page" : undefined}>Plans</Link>}
             {projectId && mode === "live" && <Link href={graphPath(projectId)}
               aria-current={view === "graph" ? "page" : undefined}>Knowledge graph</Link>}
+            {projectId && mode === "live" && <Link href={`/projects/${encodeURIComponent(projectId)}/living`}
+              aria-current={view === "living" ? "page" : undefined}>Living architecture</Link>}
+            {projectId && mode === "live" && <Link href={`/projects/${encodeURIComponent(projectId)}/sql`}
+              aria-current={view === "sql" ? "page" : undefined}>Read-only SQL</Link>}
             {projectId && mode === "live" && Object.entries(studioPages).map(([slug, page]) =>
               <Link key={slug} href={`/projects/${projectId}/${slug}${scope?.ref ? `?ref=${encodeURIComponent(scope.ref)}` : ""}`}
                 aria-current={view === slug ? "page" : undefined}>{page.title}</Link>)}
@@ -165,6 +172,8 @@ export function Workspace({ fixtures, projectId, view = "board", initialRef }: {
               aria-current={view === "chat" ? "page" : undefined}>Project chat</Link>}
             {projectId && mode === "live" && <Link href={`/projects/${encodeURIComponent(projectId)}/settings`}
               aria-current={view === "settings" ? "page" : undefined}>Settings</Link>}
+            {projectId && mode === "live" && <Link href={`/projects/${encodeURIComponent(projectId)}/capabilities`}
+              aria-current={view === "capabilities" ? "page" : undefined}>Capabilities</Link>}
           </nav>
           <div className="connection" role="status">
             <span className="status-dot" data-health={health} aria-hidden="true" />
@@ -306,7 +315,7 @@ function Board({ selected, projects, mode, scope, view, onScopeChange, onRefresh
   selected: WorkspaceProject;
   projects: WorkspaceProject[];
   mode: WorkspaceMode;
-  view: "board" | "graph" | "skills" | "settings" | "chat" | StudioView;
+  view: "board" | "graph" | "skills" | "settings" | "chat" | "living" | "sql" | "capabilities" | StudioView;
   scope?: SnapshotSelection;
   onScopeChange: (scope: SnapshotSelection) => void;
   onRefresh: () => void;
@@ -327,12 +336,16 @@ function Board({ selected, projects, mode, scope, view, onScopeChange, onRefresh
         <div>
           <p className="breadcrumb"><Link href="/projects">Projects</Link><span aria-hidden="true">/</span>{selected.name}</p>
           <h1>{studio ? studioPages[studio].title : graph ? "Knowledge graph" : skills ? "Project skills" :
-            chat ? "Project chat" : settings ? "Settings" : "Task board"}</h1>
+            chat ? "Project chat" : settings ? "Settings" : view === "living" ? "Living architecture" :
+              view === "sql" ? "Read-only SQL" : view === "capabilities" ? "Capabilities and grants" : "Task board"}</h1>
           <p>{studio ? studioPages[studio].description : graph ? "Explore files, definitions, and relationships at the selected Git revision." :
             skills ? "Review skill sources and choose the instructions available on this branch." :
               chat ? "Chat with an optional hosted model using tools scoped to this revision." :
                 settings ? "Configure an optional OpenAI-compatible model. Your key stays on the server." :
-                  "Track tasks for the selected branch and revision."}</p>
+                  view === "living" ? "Read the living architecture for this revision: system, feature and code evidence." :
+                    view === "sql" ? "Query allowlisted, project-scoped read-only views." :
+                      view === "capabilities" ? "Inspect the catalog, granted and exposed capabilities for one task." :
+                        "Track tasks for the selected branch and revision."}</p>
         </div>
         <span className="project-context"><span className="project-avatar" aria-hidden="true">{selected.initials}</span>
           <span title={selected.name}>{selected.name}</span>
@@ -368,7 +381,10 @@ function Board({ selected, projects, mode, scope, view, onScopeChange, onRefresh
       {selected.checkoutDirty && <p className="checkout-note">The repository checkout has uncommitted changes.</p>}
       {settings ? <Settings /> : snapshot ? studio ? <Studio key={snapshot.id + studio} view={studio} snapshot={snapshot} onHeadChange={onRefresh} /> : graph ? <Graph key={snapshot.id} snapshot={snapshot} /> :
         skills ? <Skills key={snapshot.id} snapshot={snapshot} /> :
-          chat ? <Chat key={snapshot.id} snapshot={snapshot} /> :
+          view === "living" ? <Living key={snapshot.id} snapshot={snapshot} snapshots={selected.snapshots} /> :
+            view === "sql" ? <SqlPanel key={snapshot.id} snapshot={snapshot} /> :
+              view === "capabilities" ? <Capabilities key={snapshot.id} projectId={snapshot.project_id} snapshot={snapshot} /> :
+                chat ? <Chat key={snapshot.id} snapshot={snapshot} /> :
             <SnapshotBoard key={snapshot.id} mode={mode} snapshot={snapshot} onReset={onRefresh} /> :
         <div className="empty-panel"><h2>No branch snapshots</h2>
           <p>Refresh branches after the repository has a commit on its integration ref.</p>

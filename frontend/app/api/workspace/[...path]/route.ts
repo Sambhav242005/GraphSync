@@ -17,10 +17,23 @@ function routeFor(path: string[], method: string): string | null {
   if (group === "settings" && projectId === "models" && resource === "test" &&
       path.length === 3 && method === "POST") return "settings/models/test";
   if (group === "chat" && path.length === 1 && method === "POST") return "chat";
+  if (group === "execution" && projectIdPattern.test(projectId) && path.length >= 3 &&
+      (method === "GET" || method === "POST")) return path.join("/");
   if (group !== "projects") return null;
   if (path.length === 1 && (method === "GET" || method === "POST")) return "projects";
   if (method === "POST" && path.length === 2 && projectId === "clone") return "projects/clone";
   if (!projectIdPattern.test(projectId)) return null;
+  const tail = path.slice(2).join("/");
+  if (method === "GET" && [
+    "sql/views", "living/architecture", "living/history", "context/state",
+    "capabilities/catalog", "capabilities/audit", "capabilities/clarifications",
+  ].includes(tail)) return path.join("/");
+  if (method === "POST" && [
+    "sql/query", "living/compare", "living/retrieve",
+    "context/subscribe", "context/invalidate", "context/deliver", "context/ack",
+    "capabilities/manifest", "capabilities/triage",
+  ].includes(tail)) return path.join("/");
+  if (method === "POST" && /^capabilities\/clarifications\/[0-9a-f-]+\/answer$/i.test(tail)) return path.join("/");
   if (method === "GET" && path.length === 3 && ["branches", "tasks", "events", "plans"].includes(resource)) {
     return `projects/${projectId}/${resource}`;
   }
@@ -108,7 +121,7 @@ async function forward(request: Request, context: Context) {
   const isGraphIndex = endpoint.endsWith("/knowledge/graph/index");
   const isSkills = endpoint.includes("/skills");
   const isSkillDetail = endpoint.endsWith("/skills/detail");
-  const inference = /(^|\/)(ask|compare|chat|skills\/rank)$/.test(endpoint);
+  const inference = /(^|\/)(ask|compare|chat|skills\/rank|living\/retrieve)$/.test(endpoint);
   const mapBuild = endpoint.endsWith("/knowledge/map/refresh");
   const timeout = inference || mapBuild ? 300_000 : endpoint.includes("/skills/sources") ? 100_000 : endpoint === "projects/clone" ? 100_000 : isGraphIndex ? 60_000 : 10_000;
   const headers = new Headers({
@@ -127,6 +140,14 @@ async function forward(request: Request, context: Context) {
     for (const key of ["ref", "commit", "parent", "overlay", "generation", "item"]) {
       const values = search.getAll(key);
       if (values.length > 1 || (values[0]?.length ?? 0) > 1024) return fail(400, "invalid_scope", "Invalid revision selection.");
+      if (values.length) upstream.searchParams.set(key, values[0]);
+    }
+  }
+  if (request.method === "GET" && (endpoint.includes("/living/") || endpoint.includes("/sql/") ||
+      endpoint.includes("/context/") || endpoint.includes("/execution/"))) {
+    for (const key of ["snapshot", "ref", "commit", "session", "units", "subject", "status", "limit", "view", "task", "attempt", "role", "provider", "run_id"]) {
+      const values = search.getAll(key);
+      if (values.length > 1 || (values[0]?.length ?? 0) > 1024) return fail(400, "workspace_scope_required", "Invalid revision selection.");
       if (values.length) upstream.searchParams.set(key, values[0]);
     }
   }

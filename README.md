@@ -59,6 +59,8 @@ The local-only Ollama provider uses `d1-omni:latest` for decisions and `openbmb/
 
 Open **Settings** in a project to configure an optional OpenAI-compatible large model for **Project chat**. The key is sent once over the local authenticated proxy, stored in a permission-restricted file beside the SQLite database, and never returned to the browser, logged or committed. The UI only shows a four-character hint and health. The chat model may call the allowlisted GraphSync read tools (`lookup_symbol`, `symbol_references`, `trace_relationships`, `read_source`, `ask_knowledge`) in process under the selected snapshot; it cannot run shell commands, arbitrary HTTP, SQL writes or other MCP servers. Loopback base URLs work by default; remote HTTPS origins require `GRAPHSYNC_HOSTED_ALLOW_NONLOOPBACK=1`. Local Ollama models still handle decisions and knowledge extraction when no hosted model is configured. Browser captures for settings and chat are in `.graphsync/evidence/chat`.
 
+The workspace now includes **Living architecture** (System/Feature/Code evidence, revision history and clearly labeled branch comparison), **Read-only SQL** (allowlisted project-scoped views with mutation denied), and **Capabilities** (catalog vs granted vs exposed vs used, denial reasons, and clarification inbox). The execution runtime exposes dispatch, checks, repair and merge-gating APIs for workers; no provider process starts until a dispatch is made with an allowlisted adapter. Browser captures are in `.graphsync/evidence/living` and `.graphsync/evidence/capabilities`.
+
 Regenerate the frontend API types from `backend` after changing a shared wire contract.
 
 ```powershell

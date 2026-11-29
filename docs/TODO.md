@@ -330,5 +330,5 @@ Changed paths / evidence spans / snapshot: docs/CONTRACT_WAVE2.md freezes owners
 Decisions and dependencies (scope + status): wave 2 builds on the wave 1 facts and hosted-model foundation. Every view stays bound to one ref/commit. No skill or MCP output expands authority. No task is marked verified until integrated and checked on the lead branch.
 Capability grant/policy version / outstanding request: existing local operator authentication and deterministic policy. No production keys, real Codex process, or hosted provider call is used in routine verification.
 Actual commands and results / artifacts: wave 2 agents launched in isolated worktrees. Lead has not integrated or verified wave 2 code yet.
-Known uncertainty / clarification / next step: integrate wave 2, run full backend/TypeScript/Playwright checks, then launch wave 3 for T40, T50, T51 and T52 with the end-to-end comparison and delivery evidence.
+Known uncertainty / clarification / next step: wave 2 was integrated after 187 backend tests, TypeScript, production build, and every Playwright mode (fixture, live board, plans, events, graph, studio, chat, skills, living, capabilities) passed. Manifest tables were promoted from lazy DDL to additive migration 013. Wave 3 remains for T40, T50, T51 and T52 with the end-to-end comparison and delivery evidence.
 ```
