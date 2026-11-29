@@ -12,11 +12,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic.json_schema import models_json_schema
 
+from .api.events import router as events_router
 from .api.projects import router as projects_router
 from .contracts.domain import ApiError, Event, Evidence, GraphRecord, Health, Project, Snapshot, Task, Usage
 from .db import Database, WriteConflict
 from .projects.service import ProjectError, ProjectService
 from .scheduler import SchedulerError
+from .telemetry.replay import ReplayService
 
 
 @asynccontextmanager
@@ -25,11 +27,13 @@ async def lifespan(app: FastAPI):
     database = Database(Path(os.environ.get("GRAPHSYNC_DB_PATH", default_path)))
     database.migrate()
     app.state.project_service = ProjectService(database)
+    app.state.event_replay = ReplayService(database, app.state.project_service)
     yield
 
 
 app = FastAPI(title="GraphSync", version="1.0.0", lifespan=lifespan)
 app.include_router(projects_router)
+app.include_router(events_router)
 
 
 def _error(status: int, code: str, message: str, *, retryable: bool = False) -> JSONResponse:
