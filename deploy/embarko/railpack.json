@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.railpack.com",
+  "provider": "node",
+  "packages": {
+    "python": "3.12"
+  },
+  "steps": {
+    "python-dependencies": {
+      "inputs": [{ "step": "build" }],
+      "commands": ["python -m pip install --disable-pip-version-check --target .graphsync-python -r backend/requirements.txt"]
+    }
+  },
+  "deploy": {
+    "aptPackages": ["...", "git"],
+    "inputs": [
+      "...",
+      { "step": "python-dependencies", "include": [".graphsync-python", "backend", "scripts/embarko-start.mjs"] }
+    ],
+    "startCommand": "node scripts/embarko-start.mjs"
+  }
+}
