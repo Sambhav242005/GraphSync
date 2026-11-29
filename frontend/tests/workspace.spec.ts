@@ -49,7 +49,7 @@ test("opens the fixture board, inspects a task by keyboard and changes scope", a
   await expect(page.getByRole("button", { name: /Add alert retry handling/ })).toBeVisible();
   await expect(task).toHaveCount(0);
 
-  await page.getByLabel("Project", { exact: true }).selectOption({ label: "Storefront" });
+  await page.getByRole("combobox", { name: "Project", exact: true }).selectOption({ label: "Storefront" });
   await expect(page.getByRole("button", { name: /Define shipping estimates/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /Add alert retry handling/ })).toHaveCount(0);
   await page.getByRole("navigation").getByRole("link", { name: "Projects" }).click();

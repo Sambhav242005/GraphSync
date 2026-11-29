@@ -21,6 +21,20 @@ npm.cmd ci --prefix frontend
 
 From `backend`, run `uv run --locked python -B -m unittest discover -s tests -v` to validate the contracts offline. Start the API with `uv run --locked uvicorn app.main:app --host 127.0.0.1` and request `/api/v1/health`.
 
+In another terminal, start the frontend with the labeled fixture board enabled.
+
+```powershell
+cd frontend
+$env:GRAPHSYNC_FIXTURES = '1'
+npm.cmd run dev
+```
+
+Open [the local workspace](http://127.0.0.1:3000). Changing the project or branch snapshot changes the board's scope. Tasks come from fixtures until the project and task APIs are connected. The connection indicator checks the live local API on port 8000.
+
+Run `npx playwright install chromium` once, then `npm.cmd test` from `frontend` to verify navigation, keyboard focus, snapshot isolation, and error states against local servers. Run `npm.cmd run build` for a production build.
+
+Run `uv run --locked python -B -m app.integrations` from `backend` to check the local parser and RTK dependencies. The [integration guide](backend/app/integrations/README.md) describes the optional Gemini smoke test.
+
 Regenerate the frontend API types from `backend` after changing a shared wire contract.
 
 ```powershell

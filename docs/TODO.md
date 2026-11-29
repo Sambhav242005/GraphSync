@@ -4,9 +4,9 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 
 ## Gate 0 — Foundation
 - [x] **T00 (Lead)** — Freeze v2 contracts, repo layout, ownership, integration ref, API/event/schema and model/capability ports, dependency pins. Evidence: [bootstrap and contract validation](../README.md#development).
-- [ ] **T01 (Kernel)** — SQLite migrations and repos for project/run/task/attempt/refs/snapshots/graph/evidence/policy/grants/usage/events; transactional outbox. Depends T00. Evidence: migrations, isolation and recovery tests.
-- [ ] **T02 (UI)** — Next.js shell, design tokens, project selector, branch-aware typed client, fixtures labeled. Depends T00. Evidence: screenshot and keyboard checks.
-- [ ] **T03 (Integration)** — Pin RTK, parser dependencies, Gemini SDK and opt-in one-request smoke test and license notices. Depends T00. Evidence: real command/parser smoke, unavailable state.
+- [x] **T01 (Kernel)** — SQLite migrations, project-scoped repositories and a transactional outbox. Evidence: [isolation and recovery tests](../backend/tests/test_database.py), integrated at `9f8f29c`.
+- [x] **T02 (UI)** — Next.js shell, design tokens, project selector, branch-aware typed client and labeled fixtures. Evidence: [Playwright tests](../frontend/tests/workspace.spec.ts), implementation integrated at `c83774f`.
+- [x] **T03 (Integration)** — RTK and parser pins, optional Gemini SDK and one-request smoke command, license notices. Evidence: [local probes](../backend/app/integrations/README.md), integrated at `2b1eb17`. Hosted Gemini access remains unverified.
 
 ## Gate 1 — Branch-aware factory
 - [ ] **T10 (Kernel)** — Task DAG/readiness, stage/state/integration status, retry budget. Depends T01. Evidence: cycle/invalid transition/recovery tests.
@@ -79,4 +79,16 @@ Decisions and dependencies (scope + status): local development on main. GraphSyn
 Capability grant/policy version / outstanding request: bootstrap uses local Git and package installation. No factory grants issued.
 Actual commands and results / artifacts: locked offline Python contract suite (4 passed), TypeScript strict check, OpenAPI generation, Git worktree inventory, RTK 1.2.0 and Codex CLI version probes.
 Known uncertainty / clarification / next step: provider and sandbox enforcement are unverified. T01 owns persistence, T02 owns the web shell, and T03 owns parser and integration probes.
+```
+
+### T01, T02, and T03 handoff
+
+```text
+Task ID / state / attempt: T01, T02, T03 / verified on main / 1 each
+Agent / worktree / branch / base SHA / head SHA / target: kernel, frontend, integration / factory/bootstrap/{t01,t02,t03}/1 / 5d76c03 / 9f8f29c, c83774f plus verification commit, 2b1eb17 on main / main
+Changed paths / evidence spans / snapshot: backend/app/db and backend/tests/test_database.py; frontend/app/workspace.tsx, frontend/lib/client.ts and frontend/tests/workspace.spec.ts; backend/app/integrations and lockfiles.
+Decisions and dependencies (scope + status): fixture board requires development mode and explicit opt-in. Actual FastAPI health remains separate. Gemini is an optional SDK with bounded dispatch; GraphSync uses its own index with AST and Tree-sitter.
+Capability grant/policy version / outstanding request: local test tooling only. No factory grants or live provider requests.
+Actual commands and results / artifacts: main backend offline suite with Gemini SDK (27 passed), real AST/JS/TS/TSX and RTK probes passed, Next production build passed, Playwright (2 passed). Visually inspected light, dark, mobile and real scope-denial screenshots under .graphsync/evidence/t02 in the main checkout.
+Known uncertainty / clarification / next step: live Gemini access, live board data, and runtime worker enforcement remain pending. Continue T10 and T12 on main.
 ```
