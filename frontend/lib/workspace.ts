@@ -23,6 +23,7 @@ export type BoardTask = { key: string; task: Task };
 export type FixtureTask = BoardTask;
 export type FixtureBoard = { mode: "fixture"; scope: BoardScope; tasks: BoardTask[] };
 export type LiveBoard = Schema["Board"];
+export type WorkspaceEvent = Schema["Event"];
 export type BranchInventory = Schema["BranchList"];
 export type ProjectRegistration = Schema["ProjectRegistration"];
 export type TaskActionInput = Schema["TaskAction"];

@@ -13,7 +13,7 @@ function routeFor(path: string[], method: string): string | null {
   if (group !== "projects") return null;
   if (path.length === 1) return "projects";
   if (!projectIdPattern.test(projectId)) return null;
-  if (method === "GET" && path.length === 3 && (resource === "branches" || resource === "tasks")) {
+  if (method === "GET" && path.length === 3 && ["branches", "tasks", "events"].includes(resource)) {
     return `projects/${projectId}/${resource}`;
   }
   if (method === "POST" && path.length === 5 && resource === "tasks" &&
@@ -21,6 +21,16 @@ function routeFor(path: string[], method: string): string | null {
     return `projects/${projectId}/tasks/${taskId}/actions`;
   }
   return null;
+}
+
+const eventHeaders = {
+  "Content-Type": "text/event-stream; charset=utf-8",
+  "Cache-Control": "no-cache, no-store",
+  "X-Accel-Buffering": "no",
+};
+
+function retryStream() {
+  return new Response("retry: 3000\n\n", { headers: eventHeaders });
 }
 
 async function forward(request: Request, context: Context) {
@@ -42,8 +52,20 @@ async function forward(request: Request, context: Context) {
     return fail(503, "workspace_not_configured", "The local workspace API is not configured.");
   }
   const upstream = new URL(`http://127.0.0.1:${port}/api/v1/${endpoint}`);
+  const isEvents = endpoint.endsWith("/events");
+  const headers = new Headers({
+    Authorization: `Bearer ${token}`,
+    Accept: isEvents ? "text/event-stream" : "application/json",
+  });
+  if (isEvents) {
+    const cursor = request.headers.get("last-event-id");
+    if (cursor && cursor.length > 128) {
+      return fail(400, "workspace_cursor_invalid", "The event cursor exceeds the supported length.");
+    }
+    if (cursor) headers.set("Last-Event-ID", cursor);
+  }
   const search = new URL(request.url).searchParams;
-  if (request.method === "GET" && endpoint.endsWith("/tasks")) {
+  if (isEvents || (request.method === "GET" && endpoint.endsWith("/tasks"))) {
     for (const key of ["snapshot", "ref", "commit"]) {
       const values = search.getAll(key);
       if (values.length !== 1 || values[0].length > 1024) {
@@ -57,6 +79,7 @@ async function forward(request: Request, context: Context) {
     if (request.headers.get("content-type")?.split(";")[0].trim() !== "application/json") {
       return fail(415, "workspace_content_type", "Workspace writes require JSON.");
     }
+    headers.set("Content-Type", "application/json");
     const stream = request.body?.getReader();
     if (!stream) return fail(400, "workspace_body_required", "A request body is required.");
     const decoder = new TextDecoder();
@@ -75,12 +98,23 @@ async function forward(request: Request, context: Context) {
   try {
     const response = await fetch(upstream, {
       method: request.method,
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      headers,
       body,
       cache: "no-store",
       redirect: "error",
-      signal: AbortSignal.timeout(10_000),
+      signal: isEvents ? request.signal : AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]),
     });
+    if (isEvents && response.ok) {
+      if (!response.body || !/^text\/event-stream(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")) {
+        await response.body?.cancel();
+        return fail(502, "workspace_stream_invalid", "The local API did not provide an event stream.");
+      }
+      return new Response(response.body, { headers: eventHeaders });
+    }
+    if (isEvents && response.status === 503) {
+      await response.body?.cancel();
+      return retryStream();
+    }
     const data = await response.json();
     if (response.ok) return Response.json(data, { status: response.status, headers: responseHeaders });
     const problem = data?.detail ?? data;
@@ -90,6 +124,7 @@ async function forward(request: Request, context: Context) {
         "The workspace request failed.";
     return fail(response.status, code, message);
   } catch {
+    if (isEvents && !request.signal.aborted) return retryStream();
     return fail(503, "workspace_unavailable", "The local workspace API is unavailable.");
   }
 }

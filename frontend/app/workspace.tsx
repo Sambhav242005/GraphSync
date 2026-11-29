@@ -2,11 +2,14 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
-import { applyTaskAction, readBoard, readBranches, readHealth, readProjects, registerProject, WorkspaceError } from "@/lib/client";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  applyTaskAction, openBoardEvents, parseBoardSnapshot, readBoard, readBranches, readHealth, readProjects,
+  registerProject, WorkspaceError,
+} from "@/lib/client";
 import {
   projectIdPattern, shortRef, type BoardTask, type FixtureProject, type Project, type Snapshot, type Stage,
-  type Task, type TaskAction, type WorkspaceMode, type WorkspaceProject,
+  type Task, type TaskAction, type WorkspaceEvent, type WorkspaceMode, type WorkspaceProject,
 } from "@/lib/workspace";
 
 const stages: { id: Stage; label: string }[] = [
@@ -29,6 +32,7 @@ function describeProject(project: Project): WorkspaceProject {
 }
 
 type ProjectResult = { projects: WorkspaceProject[]; selected?: WorkspaceProject } | { error: string };
+type SnapshotSelection = Pick<Snapshot, "id" | "ref">;
 
 export function Workspace({ fixtures, projectId }: {
   fixtures?: FixtureProject[];
@@ -41,6 +45,7 @@ export function Workspace({ fixtures, projectId }: {
   const [healthCheck, setHealthCheck] = useState(0);
   const [projectResult, setProjectResult] = useState<ProjectResult>();
   const [projectCheck, setProjectCheck] = useState(0);
+  const [scope, setScope] = useState<SnapshotSelection>();
 
   useEffect(() => {
     if (fixtures) return;
@@ -93,10 +98,10 @@ export function Workspace({ fixtures, projectId }: {
     document.documentElement.dataset.theme = next;
   }
 
-  function refreshProjects() {
+  const refreshProjects = useCallback(() => {
     setProjectResult(undefined);
     setProjectCheck((check) => check + 1);
-  }
+  }, []);
 
   const result = fixtures ? {
     projects: fixtures,
@@ -145,7 +150,8 @@ export function Workspace({ fixtures, projectId }: {
           {!result ? <div className="empty-panel" role="status"><h2>Loading projects</h2></div> :
             "error" in result ? <Failure title="Projects unavailable" message={result.error} onRetry={refreshProjects} /> :
             result.selected ? <Board key={result.selected.project.id} selected={result.selected} projects={result.projects}
-              mode={mode} onRefresh={refreshProjects} onProjectChange={(id) => router.push(boardPath(id))} /> :
+              mode={mode} scope={scope} onScopeChange={setScope} onRefresh={refreshProjects}
+              onProjectChange={(id) => router.push(boardPath(id))} /> :
               <Projects projects={result.projects} mode={mode} onRegistered={(id) => router.push(boardPath(id))} />}
         </main>
       </div>
@@ -229,16 +235,18 @@ function Failure({ title, message, onRetry, retryLabel = "Retry" }: {
   </div>;
 }
 
-function Board({ selected, projects, mode, onRefresh, onProjectChange }: {
+function Board({ selected, projects, mode, scope, onScopeChange, onRefresh, onProjectChange }: {
   selected: WorkspaceProject;
   projects: WorkspaceProject[];
   mode: WorkspaceMode;
+  scope?: SnapshotSelection;
+  onScopeChange: (scope: SnapshotSelection) => void;
   onRefresh: () => void;
   onProjectChange: (id: string) => void;
 }) {
-  const [snapshotId, setSnapshotId] = useState(() => selected.snapshots
-    .find(({ ref }) => ref === selected.project.integration_ref)?.id ?? selected.snapshots[0]?.id);
-  const snapshot = selected.snapshots.find(({ id }) => id === snapshotId) ?? selected.snapshots[0];
+  const snapshot = selected.snapshots.find(({ id }) => id === scope?.id) ??
+    selected.snapshots.find(({ ref }) => ref === (scope?.ref ?? selected.project.integration_ref)) ??
+    selected.snapshots.find(({ ref }) => ref === selected.project.integration_ref) ?? selected.snapshots[0];
   const isIntegration = snapshot?.ref === selected.project.integration_ref;
   return (
     <>
@@ -260,7 +268,10 @@ function Board({ selected, projects, mode, onRefresh, onProjectChange }: {
           </select>
         </label>
         {snapshot && <label>Branch snapshot
-          <select value={snapshot.id} onChange={(event) => setSnapshotId(event.target.value)}>
+          <select value={snapshot.id} onChange={(event) => {
+            const next = selected.snapshots.find(({ id }) => id === event.target.value);
+            if (next) onScopeChange({ id: next.id, ref: next.ref });
+          }}>
             {selected.snapshots.map((entry) => (
               <option key={entry.id} value={entry.id}>
                 {shortRef(entry.ref)} · {entry.commit_sha.slice(0, 7)}{entry.overlay_hash ? " · overlay" : ""}
@@ -277,7 +288,7 @@ function Board({ selected, projects, mode, onRefresh, onProjectChange }: {
       </div>
 
       {selected.checkoutDirty && <p className="checkout-note">The repository checkout has uncommitted changes.</p>}
-      {snapshot ? <SnapshotBoard key={snapshot.id} mode={mode} snapshot={snapshot} /> :
+      {snapshot ? <SnapshotBoard key={snapshot.id} mode={mode} snapshot={snapshot} onReset={onRefresh} /> :
         <div className="empty-panel"><h2>No branch snapshots</h2>
           <p>Refresh branches after the repository has a commit on its integration ref.</p>
         </div>}
@@ -289,34 +300,106 @@ const taskStates: Task["execution_state"][] = [
   "queued", "ready", "running", "blocked", "failed", "paused", "completed", "canceled",
 ];
 
-function SnapshotBoard({ snapshot, mode }: {
+type StreamState = "connecting" | "syncing" | "live" | "stale" | "unavailable";
+
+function SnapshotBoard({ snapshot, mode, onReset }: {
   snapshot: Snapshot;
   mode: WorkspaceMode;
+  onReset: () => void;
 }) {
   const [result, setResult] = useState<{ tasks: BoardTask[] } | { error: string }>();
   const [retry, setRetry] = useState(0);
   const [selected, setSelected] = useState<string>();
   const [stateFilter, setStateFilter] = useState("");
   const [runFilter, setRunFilter] = useState("");
+  const [streamState, setStreamState] = useState<StreamState>("connecting");
+  const [readStale, setReadStale] = useState(false);
+  const activeBoardRead = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    if (mode !== "live") return;
+    const source = openBoardEvents(snapshot);
+    let receivedSnapshot = false;
+    let requestedFallback = false;
+
+    source.onopen = () => setStreamState("syncing");
+    source.onerror = () => {
+      setStreamState(source.readyState === EventSource.CLOSED ? "unavailable" : "stale");
+      if (!receivedSnapshot && !requestedFallback) {
+        requestedFallback = true;
+        setRetry((value) => value + 1);
+      }
+    };
+    source.addEventListener("snapshot", ({ data }: MessageEvent<string>) => {
+      try {
+        const tasks = parseBoardSnapshot(data, snapshot);
+        receivedSnapshot = true;
+        activeBoardRead.current?.abort();
+        setResult({ tasks });
+        setReadStale(false);
+        setStreamState("live");
+      } catch {
+        source.close();
+        activeBoardRead.current?.abort();
+        setResult({ error: "The live snapshot did not match the selected branch revision." });
+        setStreamState("unavailable");
+      }
+    });
+    source.addEventListener("change", ({ data }: MessageEvent<string>) => {
+      let event: WorkspaceEvent;
+      try {
+        event = JSON.parse(data) as WorkspaceEvent;
+      } catch {
+        onReset();
+        return;
+      }
+      if (event?.project_id !== snapshot.project_id || event.ref !== snapshot.ref ||
+          (event.snapshot_id !== null && event.snapshot_id !== snapshot.id)) {
+        return;
+      }
+      if (event.kind === "task.changed") setRetry((value) => value + 1);
+      setStreamState("live");
+    });
+    source.addEventListener("cursor", () => setStreamState("live"));
+    source.addEventListener("reset", () => {
+      source.close();
+      activeBoardRead.current?.abort();
+      setResult(undefined);
+      onReset();
+    });
+    return () => source.close();
+  }, [mode, onReset, snapshot]);
+
+  useEffect(() => {
+    if (mode === "live" && retry === 0) return;
     const controller = new AbortController();
+    activeBoardRead.current = controller;
     readBoard(mode, snapshot, controller.signal)
       .then((tasks) => {
-        if (!controller.signal.aborted) setResult({ tasks });
+        if (controller.signal.aborted) return;
+        setResult({ tasks });
+        setReadStale(false);
       })
       .catch((error: Error) => {
-        if (!controller.signal.aborted) setResult({ error: error.message });
+        if (controller.signal.aborted) return;
+        if (error instanceof WorkspaceError && error.code === "snapshot_changed") {
+          onReset();
+          return;
+        }
+        setResult((previous) => previous && "tasks" in previous ? previous : { error: error.message });
+        setReadStale(true);
       });
     return () => controller.abort();
-  }, [mode, snapshot, retry]);
+  }, [mode, onReset, snapshot, retry]);
 
-  if (!result) return <div className="empty-panel" role="status"><h2>Loading snapshot</h2></div>;
-  if ("error" in result) return <Failure title="Board unavailable" message={result.error}
+  const notice = mode === "live" && <StreamNotice state={streamState} readStale={readStale}
+    hasSnapshot={Boolean(result && "tasks" in result)} onReconnect={onReset} />;
+  if (!result) return <>{notice}<div className="empty-panel" role="status"><h2>Loading snapshot</h2></div></>;
+  if ("error" in result) return <>{notice}<Failure title="Board unavailable" message={result.error}
     retryLabel="Retry board" onRetry={() => {
       setResult(undefined);
       setRetry((value) => value + 1);
-    }} />;
+    }} /></>;
 
   const { tasks } = result;
   const runIds = [...new Set(tasks.map(({ task }) => task.run_id))];
@@ -337,6 +420,7 @@ function SnapshotBoard({ snapshot, mode }: {
   }
   return (
     <>
+      {notice}
       {mode === "live" && <div className="board-filters">
         <label>Status<select value={stateFilter} onChange={(event) => setStateFilter(event.target.value)}>
           <option value="">All statuses</option>
@@ -373,6 +457,30 @@ function SnapshotBoard({ snapshot, mode }: {
         live={mode === "live"} onUpdated={updateTask} onConflict={refreshTasks} />}
     </>
   );
+}
+
+function StreamNotice({ state, readStale, hasSnapshot, onReconnect }: {
+  state: StreamState;
+  readStale: boolean;
+  hasSnapshot: boolean;
+  onReconnect: () => void;
+}) {
+  const labels: Record<StreamState, string> = {
+    connecting: "Connecting live updates",
+    syncing: "Synchronizing live updates",
+    live: "Live updates connected",
+    stale: "Live updates disconnected",
+    unavailable: "Live updates unavailable",
+  };
+  const refreshFailed = readStale && state === "live";
+  const interrupted = refreshFailed || state === "stale" || state === "unavailable";
+  return <div className="stream-notice" data-stream-state={state} data-stale={interrupted}>
+    <span role="status"><span className="status-dot" aria-hidden="true" />
+      {refreshFailed ? "Task refresh unavailable" : labels[state]}.
+      {interrupted && hasSnapshot ? " Showing the last received tasks." : ""}
+    </span>
+    {interrupted && <button type="button" onClick={onReconnect}>Reconnect</button>}
+  </div>;
 }
 
 function TaskCard({ item, selected, mode, onSelect }: {

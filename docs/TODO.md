@@ -17,7 +17,8 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 - [ ] **T13 (Execution)** — Real Codex adapter + sandbox, session lifecycle, budget/usage, scoped gateway, capability/turn support probe, cancellation. Depends T12,T18. Evidence: real worker smoke, unauthorized action denied, unknown usage truthful.
 - [ ] **T14 (Kernel)** — Dispatch ready workers with branch snapshot and minimum policy-safe capability set; restart/cancel reconciliation. Depends T10,T13,T18. Evidence: two real concurrent workers on distinct branches.
 - [x] **T15 (UI)** — Live Kanban, branch and run filters, execution and integration state, and versioned task actions. Evidence: [end-to-end live board test](../frontend/tests/live-board.spec.ts).
-- [ ] **T16 (Kernel/UI)** — Scoped snapshot/SSE replay, reconnect and stale UI. Depends T01,T02. Evidence: replay and gap tests.
+- [ ] **T15.1 (UI)** — Draft, edit, approve, and start a plan in the live workspace. Depends T11,T15. Evidence: real browser plan-to-board flow and rejected invalid dependencies.
+- [x] **T16 (Kernel/UI)** — Branch-scoped board snapshots, durable SSE replay, reconnect and stale-state recovery. Evidence: [backend replay](../backend/tests/test_event_replay.py) and [native browser reconnect](../frontend/tests/event-stream.spec.ts).
 - [ ] **T19 (UI)** — Branch/worktree table, diffs, candidate queue, compare and conflict/approval states. Depends T02,T12,T17. Evidence: real branch change and blocked conflict view.
 
 ## Gate 2 — Own cognitive knowledge engine
@@ -187,4 +188,16 @@ Decisions and dependencies (scope + status): original bytes are immutable and om
 Capability grant/policy version / outstanding request: local operator bearer authentication. No hosted extraction calls.
 Actual commands and results / artifacts: 77 offline backend tests passed, including 10 intake tests and HTTP authentication, branch scope and raw-content privacy.
 Known uncertainty / clarification / next step: T21 performs validated extraction; T38 validates human approval and decision sharing.
+```
+
+### T16 handoff
+
+```text
+Task ID / state / attempt: T16 / verified on main / 1
+Agent / worktree / branch / base SHA / head SHA / target: Kernel and frontend agents / GraphSync / main / 10ec0de and 59f913f / f1ebfdb and containing commit / main
+Changed paths / evidence spans / snapshot: backend/app/telemetry/replay.py, authenticated event route, frontend workspace proxy and board, backend and browser replay tests.
+Decisions and dependencies (scope + status): server sends a consistent scoped board and opaque cursor. Hidden branch rows advance only the cursor. The UI uses native reconnect and visibly marks stale data. Ref movement discards derived state and selects the latest snapshot of the same branch.
+Capability grant/policy version / outstanding request: existing server-only operator token. No new grant.
+Actual commands and results / artifacts: seven offline replay tests, real FastAPI/Next SSE Playwright, live board fallback and two fixture regressions, production build, and inspected desktop, dark, mobile, and stale screenshots under .graphsync/evidence/t16.
+Known uncertainty / clarification / next step: the current board invalidates and refreshes matching task changes. T29 can consume revision change events for index invalidation.
 ```

@@ -49,16 +49,31 @@ export function applyTaskAction(projectId: string, taskId: string, input: TaskAc
   return request<Task>(`${projectPath(projectId)}/tasks/${encodeURIComponent(taskId)}/actions`, undefined, input);
 }
 
-export async function readBoard(mode: WorkspaceMode, scope: BoardScope, signal: AbortSignal): Promise<BoardTask[]> {
-  const query = new URLSearchParams({
+function scopeQuery(scope: BoardScope): URLSearchParams {
+  return new URLSearchParams({
     snapshot: scope.id, ref: scope.ref, commit: scope.commit_sha,
   });
+}
+
+export function openBoardEvents(scope: BoardScope) {
+  return new EventSource(`${projectPath(scope.project_id)}/events?${scopeQuery(scope)}`);
+}
+
+export function parseBoardSnapshot(data: string, scope: BoardScope) {
+  return boardTasks(JSON.parse(data) as LiveBoard, "live", scope);
+}
+
+export async function readBoard(mode: WorkspaceMode, scope: BoardScope, signal: AbortSignal): Promise<BoardTask[]> {
   const path = mode === "fixture" ? `/api/fixtures/projects/${encodeURIComponent(scope.project_id)}/board` :
     `${projectPath(scope.project_id)}/tasks`;
-  const board = await request<FixtureBoard | LiveBoard>(`${path}?${query}`, signal);
+  const board = await request<FixtureBoard | LiveBoard>(`${path}?${scopeQuery(scope)}`, signal);
+  return boardTasks(board, mode, scope);
+}
+
+function boardTasks(board: FixtureBoard | LiveBoard, mode: WorkspaceMode, scope: BoardScope): BoardTask[] {
   if (board?.mode !== mode || board.scope?.id !== scope.id ||
       board.scope.project_id !== scope.project_id || board.scope.ref !== scope.ref ||
-      board.scope.commit_sha !== scope.commit_sha) {
+      board.scope.commit_sha !== scope.commit_sha || !Array.isArray(board.tasks)) {
     throw new WorkspaceError(409, "The response did not match the requested snapshot.");
   }
   if (board.mode === "fixture") return board.tasks;

@@ -45,6 +45,8 @@ async function seedRun(request: APIRequestContext, projectId: string, token: str
 
 test("loads a real project board and enforces revision, state, and action version", async ({ page, request }) => {
   test.setTimeout(60_000);
+  // Keep the old task version visible until the conflict response refreshes it.
+  await page.route("**/api/workspace/projects/*/events?*", (route) => route.abort("connectionreset"));
   const repo = await mkdtemp(join(tmpdir(), "graphsync-board-repo-"));
   const token = process.env.GRAPHSYNC_TEST_TOKEN!;
   try {

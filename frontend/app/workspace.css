@@ -190,6 +190,21 @@ main:focus { outline: none; }
 .board-filters { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 12px; }
 .board-filters + .board-meta { margin-top: 16px; }
 .checkout-note { margin-top: 8px; color: var(--warning); }
+.stream-notice {
+  margin-top: 12px; padding: 5px 8px; border-left: 2px solid var(--border);
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; color: var(--muted); font-size: 12px;
+}
+.stream-notice > span { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.stream-notice[data-stream-state="live"][data-stale="false"] .status-dot { background: var(--success); }
+.stream-notice[data-stale="true"] {
+  color: var(--warning); border-color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 7%, var(--panel));
+}
+.stream-notice button {
+  min-height: 30px; padding: 3px 7px; border: 1px solid var(--line);
+  border-radius: 6px; background: var(--panel); color: var(--accent-text);
+}
+.stream-notice button:hover { background: var(--tint); }
 .registration { max-width: 580px; }
 .registration summary { font-weight: 650; width: fit-content; cursor: pointer; }
 .registration-form { display: grid; gap: 10px; margin-top: 12px; }

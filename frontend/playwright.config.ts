@@ -7,7 +7,8 @@ const apiPort = 8042;
 const origin = "http://127.0.0.1:3042";
 const python = process.env.GRAPHSYNC_TEST_PYTHON;
 const backend = python ? `"${python}" -B -m uvicorn` : "uv run --offline --locked uvicorn";
-const live = process.env.GRAPHSYNC_TEST_LIVE === "1";
+const events = process.env.GRAPHSYNC_TEST_LIVE === "events";
+const live = process.env.GRAPHSYNC_TEST_LIVE === "1" || events;
 const token = process.env.GRAPHSYNC_TEST_TOKEN ??= randomUUID();
 const apiEnvironment = {
   GRAPHSYNC_API_TOKEN: token,
@@ -16,7 +17,7 @@ const apiEnvironment = {
 
 export default defineConfig({
   testDir: "./tests",
-  testMatch: live ? "**/live-board.spec.ts" : "**/workspace.spec.ts",
+  testMatch: events ? "**/event-stream.spec.ts" : live ? "**/live-board.spec.ts" : "**/workspace.spec.ts",
   workers: 1,
   use: { baseURL: origin, viewport: { width: 1440, height: 900 }, colorScheme: "light" },
   webServer: [
