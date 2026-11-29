@@ -25,7 +25,7 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 - [x] **T20 (Knowledge)** — Revision-anchored note, log and decision proposal intake, immutable originals, deduplication, and a durable extraction queue. Evidence: [intake and recovery tests](../backend/tests/test_knowledge_intake.py) and [HTTP scope test](../backend/tests/test_projects.py).
 - [x] **T28 (Indexer)** — GraphSync structural index for Python and JS/TS/TSX with Git history, exact spans, and unresolved and unsupported states. Evidence: [real Git index tests](../backend/tests/test_indexer.py).
 - [ ] **T29 (Indexer)** — Incremental index from commit/overlay, affected dependencies, deletion/tombstone, stale job discard. Depends T28,T16. Evidence: changed file, rename/delete, ref move, branch merge/revert and no stale snapshot publication.
-- [ ] **T21 (Cognition)** — Extraction adapter (Clairic-like or supported lightweight alternative), typed span/value candidates, validation, redaction, safe fallback. Depends T03,T20. Evidence: real model extraction where available, invalid evidence rejected; no privileged tools.
+- [x] **T21 (Cognition)** — Fenced extraction worker, exact typed evidence spans, credential masking, deterministic fallback and abstention. Evidence: [offline extraction tests](../backend/tests/test_extraction.py). Hosted extraction remains disabled by default.
 - [ ] **T22 (Knowledge)** — Four-layer graph storage, fact status/supersession/conflicts, scoped effective snapshot, reverse dependency index. Depends T20,T28,T21. Evidence: old/main/feature values separate, explicit project decision sharing.
 - [x] **T35 (Cognition)** — Bounded advisory selection, health and versioned deterministic fallback. Evidence: [offline selector tests](../backend/tests/test_decision.py). A hosted decision model remains unconfigured.
 - [ ] **T36 (Knowledge/Cognition)** — Semantic units with source-backed synthesis, System/Feature/Code projections and invalidation. Depends T22,T29,T35. Evidence: readable auth flow, exact source drilldown, stale unit invalidated and regenerated only as needed.
@@ -200,6 +200,18 @@ Decisions and dependencies (scope + status): server sends a consistent scoped bo
 Capability grant/policy version / outstanding request: existing server-only operator token. No new grant.
 Actual commands and results / artifacts: seven offline replay tests, real FastAPI/Next SSE Playwright, live board fallback and two fixture regressions, production build, and inspected desktop, dark, mobile, and stale screenshots under .graphsync/evidence/t16.
 Known uncertainty / clarification / next step: the current board invalidates and refreshes matching task changes. T29 can consume revision change events for index invalidation.
+```
+
+### T21 handoff
+
+```text
+Task ID / state / attempt: T21 / verified on main with deterministic extraction / 1
+Agent / worktree / branch / base SHA / head SHA / target: Cognition agent and lead / GraphSync / main / 0b046aa / containing commit / main
+Changed paths / evidence spans / snapshot: backend/app/cognition/extraction.py, redaction, fenced queue processor, migration 007 and backend/tests/test_extraction.py.
+Decisions and dependencies (scope + status): exact scoped original hash and scalar spans required. Known credential patterns are masked before optional providers. Output remains typed candidate evidence until verified graph publication.
+Capability grant/policy version / outstanding request: no hosted provider configured or called. External extraction remains disabled by default.
+Actual commands and results / artifacts: 11 extraction and 10 intake tests passed. Covered invalid spans, sanitized stub dispatch, timeout/lease fencing, transaction rollback and original retention.
+Known uncertainty / clarification / next step: unknown credential formats still require the local default. T22 consumes candidates without inferring approval.
 ```
 
 ### T18 handoff

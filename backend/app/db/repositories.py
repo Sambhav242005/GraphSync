@@ -16,6 +16,7 @@ from app.contracts.ports import Grant
 from app.projects.store import ProjectStore
 
 from .capability_audit import CapabilityAudit
+from .extraction_results import ExtractionResults
 from .merge_candidates import MergeCandidates
 from .notes import KnowledgeNotes
 from .records import Attempt, Entity, Policy, Ref, Run
@@ -498,3 +499,4 @@ class UnitOfWork:
         self.merge_candidates = MergeCandidates(connection, project_id)
         self.notes = KnowledgeNotes(connection, project_id)
         self.capability_audit = CapabilityAudit(connection, project_id)
+        self.extractions = ExtractionResults(connection, project_id)
