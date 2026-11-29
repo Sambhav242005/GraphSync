@@ -1,12 +1,17 @@
-"""Start the GraphSync API on Embarko's assigned port and persistent disk."""
+"""Expose the GraphSync ASGI app and start it on Embarko's assigned port."""
 
 import os
 from pathlib import Path
 
-import uvicorn
+from app.main import app
+
+
+if data_dir := os.environ.get("DATA_DIR"):
+    os.environ["GRAPHSYNC_HOSTED"] = "1"
+    os.environ["GRAPHSYNC_DB_PATH"] = str(Path(data_dir) / "graphsync" / "factory.sqlite3")
 
 
 if __name__ == "__main__":
-    os.environ["GRAPHSYNC_HOSTED"] = "1"
-    os.environ["GRAPHSYNC_DB_PATH"] = str(Path(os.environ["DATA_DIR"]) / "graphsync" / "factory.sqlite3")
-    uvicorn.run("app.main:app", host="0.0.0.0", port=int(os.environ["PORT"]))
+    import uvicorn
+
+    uvicorn.run(app, host="0.0.0.0", port=int(os.environ["PORT"]))
