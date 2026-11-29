@@ -1,0 +1,76 @@
+# TODO.md — Implementation backlog v2
+
+All tasks unstarted in this specification. IDs retained where practical from v1; new tasks added. Each task has primary owner, dependencies and real evidence. Do not silently mark complete or change contracts. Split tasks into child IDs if necessary. PLAN defines ownership.
+
+## Gate 0 — Foundation
+- [ ] **T00 (Lead)** — Freeze v2 contracts, repo layout, ownership, integration ref, API/event/schema and model/capability ports, dependency pins. Depends none. Evidence: bootstrap, type/schema validation.
+- [ ] **T01 (Kernel)** — SQLite migrations and repos for project/run/task/attempt/refs/snapshots/graph/evidence/policy/grants/usage/events; transactional outbox. Depends T00. Evidence: migrations, isolation and recovery tests.
+- [ ] **T02 (UI)** — Next.js shell, design tokens, project selector, branch-aware typed client, fixtures labeled. Depends T00. Evidence: screenshot and keyboard checks.
+- [ ] **T03 (Integration)** — Pin RTK, optional Gortex baseline adapter, parser dependencies, SDK/model health probes and license notices. Depends T00. Evidence: real command/query smoke, unavailable state.
+- [ ] **T04 (Eval)** — Freeze dataset, independent gold schema, configurations B/D, same budgets and private grader. Depends T00. Evidence: fixture hash and scorer tests.
+
+## Gate 1 — Branch-aware factory
+- [ ] **T10 (Kernel)** — Task DAG/readiness, stage/state/integration status, retry budget. Depends T01. Evidence: cycle/invalid transition/recovery tests.
+- [ ] **T11 (Kernel)** — Project, plan approval, run APIs and integration ref selection. Depends T01,T10. Evidence: cannot execute unapproved plan.
+- [ ] **T12 (Execution)** — Worktree/branch per attempt, head/overlay identity, safe existing branch adoption, scoped reservations, dirty human checkout protection. Depends T01. Evidence: same relative path concurrently modified on two isolated branches; no cross-write; restart reconciliation.
+- [ ] **T17 (Execution)** — Candidate merge queue, expected target SHA, conflict detection, approval binding, safe publish and reverify if target moves. Depends T12. Evidence: clean merge, conflicting merge blocked, stale target rejected; main unchanged on failure.
+- [ ] **T18 (Capabilities)** — Deterministic policy engine, authenticated attempt-bound grants, expiry/revoke, scoped gateway and sandbox enforcement. Depends T01,T03,T12. Evidence: deny, revoked grant, path escape, direct bypass and side-effect checks; no unsupported privileged host.
+- [ ] **T13 (Execution)** — Real Codex adapter + sandbox, session lifecycle, budget/usage, scoped gateway, capability/turn support probe, cancellation. Depends T12,T18. Evidence: real worker smoke, unauthorized action denied, unknown usage truthful.
+- [ ] **T14 (Kernel)** — Dispatch ready workers with branch snapshot and minimum policy-safe capability set; restart/cancel reconciliation. Depends T10,T13,T18. Evidence: two real concurrent workers on distinct branches.
+- [ ] **T15 (UI)** — Kanban with branch filters, stage/status, task inspector/actions. Depends T02,T10,T11; develop on frozen contract. Evidence: real backend board, screenshots, invalid move explanation.
+- [ ] **T16 (Kernel/UI)** — Scoped snapshot/SSE replay, reconnect and stale UI. Depends T01,T02. Evidence: replay and gap tests.
+- [ ] **T19 (UI)** — Branch/worktree table, diffs, candidate queue, compare and conflict/approval states. Depends T02,T12,T17. Evidence: real branch change and blocked conflict view.
+
+## Gate 2 — Own cognitive knowledge engine
+- [ ] **T20 (Knowledge)** — Structured notes/logs/decisions ingestion, immutable evidence, scope/hash, dedup/queue. Depends T01,T12. Evidence: duplicate ignored, original evidence retained.
+- [ ] **T28 (Indexer)** — Python AST and TS/JS Tree-sitter, files/imports/definitions/call candidates/routes/tests, Git provenance, unsupported/unresolved flags. Depends T01,T03,T12. Evidence: fixture graph with exact source spans, branch A/B isolation.
+- [ ] **T29 (Indexer)** — Incremental index from commit/overlay, affected dependencies, deletion/tombstone, stale job discard. Depends T28,T16. Evidence: changed file, rename/delete, ref move, branch merge/revert and no stale snapshot publication.
+- [ ] **T21 (Cognition)** — Extraction adapter (Clairic-like or supported lightweight alternative), typed span/value candidates, validation, redaction, safe fallback. Depends T03,T20. Evidence: real model extraction where available, invalid evidence rejected; no privileged tools.
+- [ ] **T22 (Knowledge)** — Four-layer graph storage, fact status/supersession/conflicts, scoped effective snapshot, reverse dependency index. Depends T20,T28,T21. Evidence: old/main/feature values separate, explicit project decision sharing.
+- [ ] **T35 (Cognition)** — JEV-like decision adapter, bounded candidate selection/classification, health/fallback, version/latency. Depends T03,T01. Evidence: actual supported model contract tested or labeled deterministic fallback; unknown IDs rejected.
+- [ ] **T36 (Knowledge/Cognition)** — Semantic units with source-backed synthesis, System/Feature/Code projections and invalidation. Depends T22,T29,T35. Evidence: readable auth flow, exact source drilldown, stale unit invalidated and regenerated only as needed.
+- [ ] **T23 (Knowledge)** — Hybrid retrieval/graph traversal, routing, compact agent output and human answer with sources/abstention; optional cross-branch compare. Depends T22,T35,T36. Evidence: same evidence for human/agent, no leakage of unmerged fact into integration view.
+- [ ] **T24 (Knowledge)** — Restricted read-only SQL interface, authorized materialized views, limits. Depends T22. Evidence: allowed query, denied mutation/cross-scope access.
+- [ ] **T25 (Knowledge/Execution)** — Versioned manifests, branch-aware subscriptions, invalidation, next-turn delta delivery/ack. Depends T22,T13,T16,T29. Evidence: affected worker updated, unaffected branch unchanged, pending vs delivered honest.
+- [ ] **T26 (UI)** — Living Architecture System/Feature/Code, graph explorer, source inspector, history and branch compare. Depends T02,T22,T36. Evidence: real graph projections and screenshots.
+- [ ] **T27 (UI)** — Human Q&A panel/SQL, branch/revision context, uncertainty and sources. Depends T23,T26; SQL T24. Evidence: real answer, unknown case abstains.
+
+## Gate 3 — Selective capabilities, human decisions, verification
+- [ ] **T34 (Integration/Capabilities)** — Discover MCP/skills/native catalog, compact metadata/hash/version, permission scopes, scoped adapters. Depends T03,T18. Evidence: actual discover and scoped invocation, unavailable adapter visible.
+- [ ] **T37 (Capabilities/Cognition)** — Policy prefilter, JEV candidate selection, minimum capability manifest, lazy schemas/skills, additional request and revocation refresh. Depends T18,T34,T35. Evidence: frontend gets relevant tools only where host supports, denied DB/deploy remains denied even if suggested; audit actual exposure.
+- [ ] **T38 (Kernel/Cognition)** — Log triage and clarification inbox: extract error, classify route, deterministic policy, dedup/cooldown, affected tasks block, approved response updates intent. Depends T20,T21,T35,T10,T22. Evidence: actual structured failure, human answer, unrelated tasks continue.
+- [ ] **T39 (UI)** — Capabilities/policy/agent grant inspector, selected vs granted vs exposed vs used, denial/expiry/revoke, clarification inbox/answer. Depends T02,T34,T37,T38. Evidence: live audit and decisions, permission error visual test.
+- [ ] **T30 (Execution)** — Isolated build/test runner, raw evidence/exit status, revision tied artifacts. Depends T12,T13. Evidence: actual tests pass/fail.
+- [ ] **T31 (Execution/UI)** — Preview per branch/revision, separate origin, Playwright captures, verification studio. Depends T30,T02. Evidence: real screenshot and commit association.
+- [ ] **T32 (Kernel)** — Test/repair/optimization and merge gating; integrate only verified candidate/approved exception. Depends T14,T17,T30. Evidence: failed check repair, integration state distinct from branch completion.
+- [ ] **T33 (UI)** — Workforce/status, context/manifest timeline, branch/usage, integration health. Depends T02,T13,T25,T37. Evidence: real session and usage source labels.
+
+## Gate 4 — FactoryBench (research scope only)
+- [ ] **T40 (Eval)** — Strong B=Gortex+RTK with native memory/retrieval, D=GraphSync own graph+RTK System1+2; optional C=GraphSync autoregressive-only, A=conventional. Same fixtures/model/budgets/branches; independent sessions. Depends T04,T03,T23,T35. Evidence: pinned configs and actual runs.
+- [ ] **T41 (Eval)** — Target 100 machine-gradable questions, held-out subset allowed, branch-aware exact/set match, abstention. Depends T04. Evidence: frozen gold and scope-specific grader.
+- [ ] **T42 (Eval)** — Measured model usage incl maintenance, payload estimates separately, accuracy, tokens/correct, retrieval time, System 1 costs/latency if available, failures. Depends T40,T41. Evidence: independently reproducible aggregation, unknown not zero.
+- [ ] **T43 (Eval)** — 20 controlled freshness changes incl branch-local/merge/revert/conflict; before/after and unaffected scope; separate graph vs agent answer. Depends T25,T41. Evidence: expected values and revisions, propagation timing.
+- [ ] **T44 (UI/Eval)** — B/D comparison, optional C/A, actual result drilldown/export, freshness. Depends T42,T43,T02. Evidence: real run data or conspicuously labeled fixture.
+- [ ] **T45 (Eval)** — Repeated paired sessions within budget, all failures/timeouts retained, disclose sample and limits. Depends T42,T43. Evidence: immutable raw results; no invented claims.
+
+## Gate 5 — Integration and delivery
+- [ ] **T50 (Lead/QA)** — End-to-end project → plan → parallel branches → minimal grants → graph → human Q&A → branch change → clarification → merge/preview → benchmark. Depends T15,T16,T19,T25,T27,T31,T32,T39,T44. Evidence: real walkthrough.
+- [ ] **T51 (QA)** — Independent security/recovery/branch/screenshot tests, access isolation, grants, secrets, accessibility, model failures. Depends T50. Evidence: actual reports, limitations recorded.
+- [ ] **T52 (Lead)** — Demo instructions, third-party credit, pins, measured pitch evidence and explicit unsupported features. Depends T45,T50,T51.
+
+## Future research / non-goals
+- [ ] Annotated collective KG extraction quality and broader semantic accuracy study.
+- [ ] Optional local inference KV-cache experimentation only with independent equivalence tests.
+- [ ] Extended language coverage, agent providers and deployment scale when justified.
+No concurrent-write, software-quality, scalability, KV or skill/MCP efficiency research benchmark. Basic correctness/security tests mandatory. No full Gortex clone.
+
+## Handoff
+```text
+Task ID / state / attempt:
+Agent / worktree / branch / base SHA / head SHA / target:
+Changed paths / evidence spans / snapshot:
+Decisions and dependencies (scope + status):
+Capability grant/policy version / outstanding request:
+Actual commands and results / artifacts:
+Known uncertainty / clarification / next step:
+```

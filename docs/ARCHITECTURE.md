@@ -1,0 +1,191 @@
+# ARCHITECTURE.md — Branch-aware cognitive software factory v2
+
+## 1. Runtime boundaries
+Modular monolith (Python/FastAPI/Pydantic) with ports/adapters, deterministic DAG scheduling, shared blackboard graph, transactional outbox and SSE. Next.js App Router is presentation; SQLite WAL is canonical factory storage. Isolated worker processes/worktrees and optional containers; model endpoints are external adapters. No Kafka/Redis/Neo4j/microservices needed initially.
+
+```mermaid
+flowchart TD
+ H[Human] --> UI[Next.js board and living architecture]
+ UI --> API[FastAPI scoped API]
+ API --> S[Task DAG scheduler]
+ API --> Q[Knowledge retrieval and Q&A]
+ S --> R[System 1 capability router]
+ R --> P[Deterministic policy engine]
+ P --> M[Task capability manifest]
+ M --> W[System 2 coding worker]
+ W --> G[Scoped tool gateway]
+ G --> X[Branch worktree and native tools]
+ G --> MCP[MCP SDK and scoped servers]
+ W --> N[Notes and handoffs]
+ X --> I[Git, AST, Tree-sitter, logs]
+ N --> I
+ I --> E[System 1 extraction and triage]
+ E --> K[Four-layer graph and evidence store]
+ I --> K
+ K --> Q
+ K --> C[Versioned context manager]
+ C --> W
+ K --> D[Semantic synthesis when required]
+ D --> K
+ E --> A[Human clarification inbox]
+ A --> UI
+ X --> V[Candidate merge and verification]
+ V --> I
+ K --> DB[(SQLite and durable events)]
+ S --> DB
+ P --> DB
+ DB --> API
+```
+All model outputs are data. Policy and state transitions are code. Models do not have database writes or credentials. System 1 and extraction are not required to share a model or inference runtime.
+
+## 2. Repository layout
+```text
+graphsync/
+  AGENTS.md README.md
+  docs/
+    CONTEXT.md SPEC.md ARCHITECTURE.md DESIGN.md TODO.md PLAN.md
+  backend/
+    pyproject.toml
+    app/
+      main.py
+      api/                  # scoped routes, auth, errors
+      contracts/            # Pydantic domain/API/event models
+      db/                   # migrations, unit of work, repositories
+      projects/
+      scheduler/            # tasks, DAG, dispatch, attempts
+      agents/               # session adapters, budgets, lifecycle
+      workspace/            # refs, worktrees, reservations, merge gate
+      ingestion/            # AST, tree-sitter, Git, fs, logs
+      cognition/            # decision, extraction, synthesis, routing ports
+      knowledge/            # structural, semantic, intentional, operational, retrieval
+      context/              # manifests, subscriptions, invalidation
+      capabilities/         # catalog, policy, grants, enforcement gateway
+      notifications/        # clarification and deduplication
+      integrations/         # rtk, optional gortex, models, mcp, skills
+      verification/         # builds/tests/preview/artifacts
+      telemetry/            # outbox/SSE/model usage
+    tests/
+  frontend/
+    app/ components/ lib/ tests/
+    features/               # board, agents, architecture, knowledge, branches,
+                            # decisions, capabilities, verification, benchmarks
+  factorybench/
+    fixtures/ adapters/ private_grader/ runner.py metrics.py results/
+  scripts/ dependencies.lock.yaml THIRD_PARTY_NOTICES.md .env.example
+```
+Lead owns contracts and migrations; modules communicate via typed ports, not each other's private tables. No shared mutable state in UI. Python 3.12+ proposed, uv; Next.js/TypeScript/Bun. Pin actual compatible versions at setup.
+
+## 3. Persistence and identity
+SQLite local disk, WAL, foreign keys, bounded busy timeout, migrations, one logical writer. UUIDs, UTC timestamps. project_id on scoped rows or enforced FK. Monotonic project event sequence separate from Git SHA and graph generation. Canonicalize repo identity and relative paths; never use branch names alone as version identifiers.
+
+| Table | Key fields / invariants |
+|---|---|
+| projects | id, repo_root, integration_ref, goal, policy_version, settings_ref |
+| runs | id, project_id, status, budgets, timestamps |
+| tasks / task_dependencies | task id, project, stage, execution state, integration_state, owner, target_ref, acceptance, version, blocker; DAG unique edges |
+| attempts / agents | task/run/agent IDs, session, worktree, status, provider/model, context/grant IDs, usage |
+| refs | project_id, full_ref, observed_head_sha, state, observed_at; ref moves recorded |
+| worktrees | id, project, branch_ref, path, base_sha, head_sha, overlay_hash, overlay_generation, owner, state |
+| merge_candidates | id, source_sha, target_ref, expected_target_sha, candidate_sha, checks, approval, state |
+| reservations | project, branch_or_integration_scope, normalized logical path, attempt, expires_at, fencing_token; atomic overlap checks |
+| snapshots | id, project, commit_sha, optional worktree_id/overlay_hash/generation, graph_generation, completeness/status; immutable content identity |
+| notes | id, project, author/task, snapshot_id, scope, text, content_hash, evidence IDs, extraction state; append-only |
+| evidence | id, project, snapshot_id/scope, kind, path/symbol/span, hash, artifact/note ref, source revision |
+| entities | id, project, kind, canonical_key; stable logical ID, not versioned content itself |
+| graph_records | id, project, snapshot_id or explicit project-wide decision scope, layer, subject, predicate, object, evidence_ids, status, confidence?, revision, supersedes_id; immutable versions |
+| semantic_units | id, snapshot_id, feature, summary/flow JSON, evidence/dependency hashes, model version, state |
+| reverse_dependencies | scope, evidence_or_symbol_id, dependent_record_or_unit_id |
+| context_manifests | id, attempt, snapshot, graph revision, evidence refs, content hash, token_estimate, state |
+| subscriptions | attempt, relevant entity/path/task, scope, delivered/ack revisions |
+| capability_catalog | id, kind, version, compact metadata, schema/content hash, credential_ref, side_effect_class, health |
+| policies | project, version, operator/role/task/provider limits, allow/deny rules, approval refs |
+| grants | id, project, attempt, scope, policy_version, allowed capability IDs, argument constraints, expiry, state |
+| tool_audit | request_id, grant, attempt, capability, decision, redacted args metadata, outcome, timestamps |
+| clarifications | id, scope, dedup key, source/evidence, affected tasks, options, state, answer, approval |
+| artifacts | id, project, snapshot/commit, task, kind, safe path, hash, created_at |
+| events | seq, project, run, kind, branch/ref/snapshot, actor, payload, timestamp; durable outbox |
+| usage | call_id, provider, model, category, input/output, cached_input_subset, count_source, duration, local resource telemetry? |
+| benchmark_runs | id, config, dataset_hash, state, immutable result artifact |
+
+Use evidence states proposed/observed/verified/disputed/superseded/retracted; validity and freshness separate. A verified approved decision is not verified implementation. A project-wide decision is shared only if authorized and explicitly scoped; code, operational status and unmerged claims are scoped to snapshots. Use content-addressed dedup and base+delta materialization or full small snapshots initially. Do not copy entire graph per edit if avoidable; prove correctness first. Snapshot queries must resolve effective records including deletions/tombstones and historical branch commits. Never union all branch facts by default.
+
+## 4. Branch execution and integration
+1. Discover refs and existing worktrees via Git, identify dirty user worktrees. Never modify or clean user's checkout. Pick integration ref explicitly. Use `git worktree add -b <unique-ref> <isolated-path> <base-sha>` (argument vector, validate names/paths). Unique attempt branch `factory/<run>/<task>/<attempt>` is proposed default. Existing branch can be adopted only if not checked out elsewhere and ownership approved.
+2. Worker writable root is its own worktree; no writable common Git metadata/other roots via worker shell. Trusted Git gateway manages commit/ref operations. Sandbox untrusted execution and credentials; worktree alone is not a security boundary. Branch-specific logical reservations prevent accidental same-worktree edits; explicit cross-branch contract reservations coordinate shared interfaces only. Cross-branch same-file changes are permitted; merge detects conflicts.
+3. Observe head and dirty overlay changes; hash affected content, assign monotonic overlay generation. Index from stable snapshot/captured bytes; discard stale job results if content changed. Branch A publishes proposal/contract change with evidence; B sees it as cross-branch evidence if authorized/subscribed, not as B's local code. Dependent task can wait for integration or explicitly target A's commit.
+4. Commit using trusted gateway. Queue immutable source SHA and target expected SHA; build candidate in separate temporary integration worktree. Check diff/reservations/permissions, conflict detection and tests. If conflict or stale target, block/replan/rebase only the worker's authorized branch (no destructive automation). Recreate candidate and rerun checks after target move. Approval bound to exact candidate/source/target hashes.
+5. Publish via compare-and-swap ref update (e.g. trusted `git update-ref` expected-old SHA) only on factory-owned integration ref not checked out in a human worktree; otherwise use explicit safe merge/PR workflow and verify final ref. Serialize updates; never force push. On success, reindex merged commit, validate derived facts/evidence, reconcile dependent branches; do not promote unmerged facts blindly. Failed candidate does not modify integration. Cleanup only factory-owned worktrees after recording artifacts and ensuring no unsaved changes; retain branch history as policy requires.
+6. Restart reconcile refs/worktrees/leases, mark ambiguous sessions unknown; never blindly repeat external side effects. Preview uses a separate revision-specific build, origin and port. Show local versus merged completion separately.
+
+## 5. Knowledge pipeline
+- Deterministic ingestion: walk allowlisted tracked files (exclude secrets, generated/vendor dirs and ignored files by default); Python `ast`, Tree-sitter TS/JS; optional LSP resolves types/references. Index file paths, definitions, imports, call candidates, routes and test refs with exact spans and parser version. Git creation/modification is observed history (renames/shallow history can be ambiguous). Label heuristic edges and unresolved dynamic calls; no claim of runtime call completeness. Parse changed files and invalidate dependent edges on import/signature change; fall back to bounded reindex if uncertain. Unsupported languages get file-level records and visible coverage gaps.
+- Typed extraction: structured notes/events bypass model where possible. Free text passes extraction adapter with bounded schema, allowed types, source excerpt, redaction; store candidates with exact source span/evidence. Validate value/type/span, scope, cardinality, evidence existence. Do not accept fabricated references or convert note into verified code fact. Unresolved/disputed facts retain provenance. Idempotency key includes source hash, snapshot, schema/model version.
+- Semantic synthesis: use deterministic graph templates first, then bounded autoregressive synthesis for genuinely open-ended behavior; System 1 can select evidence and classify units, not invent explanations. Store readable title/summary, stepwise flow, inputs/outputs, failure paths, related symbols, source refs and uncertainty. Reverse dependencies on exact hashes; changes mark units stale before replacement, not silently current. Reuse same unit for humans/agents; never regenerate on every question. Distinguish observed runtime tests from static inference.
+- Intent: approved decisions and explicit human/agent notes; proposals remain separate. Operational: tasks, log/error events, builds, clarification. Parse logs deterministically when structured; extractor finds fields in free text; decision router selects diagnostic path. Deduplicate repeated errors, enforce cooldown/budget, redact sensitive log content, preserve raw evidence under access controls.
+- Retrieval: resolve authorized project/ref/commit/overlay; FTS5 lexical + entity match, bounded graph expansion, optional embedding search, exact source fallback. Rank by relevance/currentness/evidence. JEV routes to SQL, structural, semantic, intent, operations or source; cross-branch only when explicit and allowed. Return compact agent records or human-readable summary/diagram with same evidence IDs. Template simple answers; autoregressive answer only when needed. Answer payload `{answer, snapshot_id, graph_revision, sources[], conflicts[], insufficient_evidence, usage?}`. SQL restricted to project-scoped read-only materialized views or safe per-scope DB, authorizer, row/time/size bounds; no writes, attach, extensions, arbitrary filesystem paths. Cache keyed by identity/policy/snapshot/query; never return stale/unauthorized cached response.
+- Context: subscribe by task/entity/path + branch; publish affected fact deltas and tombstones via outbox. Invalidate dependent context on changes/merge/revocation. Deliver at next supported safe turn; adapter receipt distinct from ACK and correctness. If adapter cannot inject live, refresh next turn/session and warn. Do not mutate hosted KV. Recheck base, source and policy at merge.
+
+## 6. Cognitive and capability contracts
+Python Protocol ports (lead freezes exact types):
+```python
+class DecisionModel(Protocol):
+    def select(self, request: DecisionRequest) -> DecisionResult: ...
+class ExtractionModel(Protocol):
+    def extract(self, request: ExtractionRequest) -> list[FactCandidate]: ...
+class SynthesisModel(Protocol):
+    def synthesize(self, request: SynthesisRequest) -> SemanticUnit: ...
+class CapabilityRouter(Protocol):
+    def recommend(self, task: TaskContext, candidates: list[CapabilityMeta]) -> Selection: ...
+class PolicyEngine(Protocol):
+    def issue(self, selection: Selection, identity: AttemptIdentity) -> Grant: ...
+    def authorize(self, request: ToolRequest, identity: AttemptIdentity) -> Authorization: ...
+class AgentAdapter(Protocol):
+    def start(self, assignment: Assignment, context: ContextManifest, grant: CapabilityManifest) -> SessionRef: ...
+    def deliver_context(self, session: SessionRef, context: ContextManifest) -> DeliveryReceipt: ...
+```
+Also async events/cancel, supported capability refresh, usage, sandbox runner, indexer and verifier ports. Names above are design contracts, not claims about JEV or Codex APIs. Probe model support; bounded choices/ranking over allowlisted candidates, partition large catalog using deterministic tags/FTS first. If model supports only fixed labels, map labels to deterministic candidate filters. Unknown ID, malformed output, unavailable model or low confidence → safe rules or abstain/escalate, never grant all. Confidence thresholds configurable and not calibrated unless tested. No autoregressive generation required for routine supported classification; extraction/synthesis fallback labeled.
+
+Capability selection algorithm:
+1. Catalog from existing MCP SDK, native tool registry and trusted versioned skills. Store compact purpose, tags, effect class, input-schema hash, required scopes, version/health; secret refs server-only. Treat descriptions/instructions as untrusted; review installed skills, hash and pin them.
+2. Deterministic prefilter by operator policy, project, role, task, branch/resource, provider/sandbox capability and side-effect restrictions. Deny overrides allow. Send only compact metadata and minimum redacted task context to JEV. It proposes IDs and optional reason codes. Selection is recommendation, never permission.
+3. Validate proposed IDs; intersect with current policy and required minimum scopes; issue expiring, attempt-bound grant and manifest. Load full schemas/instructions only for chosen IDs. If host exposes a large static tool list despite selection, report actual schema exposure; use a scoped proxy/agent configuration or one dispatch tool where supported. Skills are text, not credentials/authority.
+4. Authenticate every invocation using unforgeable attempt identity (not model-supplied ID). Check latest policy version, grant validity/expiry, capability ID, tool schema, arguments, allowed paths/URLs, resource scope and rate/budget. Resolve paths canonically, guard symlink traversal; use explicit argv/sandbox for commands, no unrestricted shell bypass. External MCP calls route through gateway; only server-held scoped credentials. Restrict direct network/host sockets and unapproved MCP config. Never expose privileged Git metadata to worker. Audit decision and redacted result; preserve raw logs only under access controls.
+5. Additional capability requested → reevaluate and issue narrower/new grant if allowed; human approval for eligible expansion, never bypass hard deny. Revocation/expiry checked on every call; invalidate caches and notify session. In-flight calls may already have side effects; cancel where possible, log accurately. If provider cannot enforce gateway/sandbox, disable privileged capability or block real execution. Do not promise permission control for uncontrolled external sessions.
+
+Example: frontend task selects read-code, own-worktree edit, frontend skill and browser screenshot; database mutation, production deploy and other-worktree write are denied even if JEV recommends them. Test worker gets scoped test commands/browser read and test edit path, not deployment. A clarification request has evidence, affected tasks, options and scope; human approval updates intent, scheduler resumes only resolved dependencies.
+
+## 7. API and event contracts (proposed v1)
+All project routes scoped/authenticated; optimistic expected_version, idempotency keys, structured errors `{code,message,details?,retryable}`. API prefix `/api/v1`; Pydantic → OpenAPI → generated TS types. Browser same-origin authenticated proxy; secrets never JS. Use branch/ref + immutable snapshot in requests and responses.
+
+| Method/path | Purpose |
+|---|---|
+| GET /health; GET/POST /projects | Health and project setup |
+| GET/POST /projects/{p}/plans; POST /projects/{p}/runs | Draft/approve/execute with explicit action |
+| GET/POST /projects/{p}/tasks; PATCH /projects/{p}/tasks/{t}; POST /projects/{p}/tasks/{t}/actions | Board, dependencies, valid transitions |
+| GET /projects/{p}/agents; POST /projects/{p}/agents/{a}/actions | Lifecycle/status |
+| GET /projects/{p}/branches; GET /projects/{p}/worktrees; GET /projects/{p}/workspace/diff | Heads, scoped diffs and overlays |
+| POST /projects/{p}/worktrees; POST /projects/{p}/reservations | Scoped create/acquire/renew/release |
+| GET/POST /projects/{p}/merges; POST /projects/{p}/merges/{m}/actions | Candidate, approval, checked integration |
+| POST /projects/{p}/notes | Idempotent evidence ingest |
+| GET /projects/{p}/knowledge/graph; GET /projects/{p}/knowledge/facts/{f} | Scoped graph and evidence history |
+| GET /projects/{p}/architecture | System/feature/code projection for snapshot |
+| POST /projects/{p}/knowledge/query; POST /projects/{p}/knowledge/sql | Human/agent read-only retrieval |
+| GET /projects/{p}/context/{a}; POST /projects/{p}/context/{a}/ack | Manifest delivery state |
+| GET /projects/{p}/capabilities; GET/PUT /projects/{p}/policies | Catalog + operator policy revision |
+| POST /projects/{p}/agents/{a}/capabilities/request; GET /projects/{p}/agents/{a}/grants; POST /projects/{p}/grants/{g}/revoke | Select/approve/revoke bounded grants |
+| POST /internal/tools/invoke | Attempt-authenticated gateway only |
+| GET /projects/{p}/clarifications; POST /projects/{p}/clarifications/{c}/answer | Inbox + approved decision |
+| GET /projects/{p}/verification; GET /projects/{p}/artifacts/{id} | Actual tests and safe artifacts |
+| GET /projects/{p}/integrations; GET/POST /projects/{p}/benchmarks; GET /projects/{p}/benchmarks/{id} | Health/evals/export |
+| GET /projects/{p}/events | SSE snapshot/replay after Last-Event-ID |
+
+Example event:
+```json
+{"seq":42,"project_id":"p1","kind":"knowledge.fact.changed","ref":"refs/heads/feat/auth","snapshot_id":"snap-18","graph_revision":8,"actor_id":"backend-01","payload":{"fact_id":"f12","supersedes_id":"f09","affected_attempts":["a3"],"visibility":"branch_local","evidence_ref":"note-17"}}
+```
+Event kinds: task.changed, agent.state.changed, branch.head.changed, worktree.overlay.changed, reservation.changed, merge.candidate.changed, merge.published, note.created, graph.index.changed, knowledge.fact.changed, knowledge.extraction.failed, semantic.invalidated, context.invalidated/delivered/ack, capability.selected/granted/denied/revoked, tool.invoked, clarification.created/answered, verification.completed, usage.recorded, integration.health.changed, benchmark.completed. Atomic domain mutation + outbox; SSE dedup by sequence, snapshot on gap, scoped stream (no cross-project leaks). UI shows disconnected/stale.
+
+## 8. Dependencies and verification
+RTK supported command wrappers only, raw test artifacts separately and no duplicate side effects. Gortex optional baseline/adapter via documented interfaces; never modify its internal DB; graph scope not FS security. Pin release/checksums/license, no auto-run unreviewed updates. Model interfaces/license/runtime verified on install, show health/fallback. Use Git and established parsing/SDK libraries; no full Gortex reimplementation. Docker/OS sandbox network/volume rules and server-side credentials; separate preview origin, safe artifact resolution. No provider secrets in notes, logs or worker environment unless explicit narrow credential is required and policy permits.
+
+Independent FactoryBench per SPEC: frozen fixtures/gold, same inputs across configurations, model usage incl maintenance, local System 1 costs separately, measured/estimated labels, raw immutable runs. No hidden tests in worker mounts. Normal tests cover branch isolation, merge conflicts, evidence scope, stale graph, policy deny/revoke/path escape, clarification, event replay, adapter failure. These are engineering checks not extra research benchmarks.
