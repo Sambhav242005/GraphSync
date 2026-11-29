@@ -68,11 +68,16 @@ test("indexes real branch snapshots and opens their structural evidence", async 
     const map = page.getByRole("region", { name: "Repository map" });
     const impact = page.getByRole("region", { name: "Impact analysis" });
     await expect(map).toContainText("connections shown");
+    await expect(map.getByRole("list", { name: "Connection styles" })).toContainText("Heuristic");
+    expect(await map.locator(".kg-map-group").first().evaluate(group =>
+      parseFloat(getComputedStyle(group, "::before").width))).toBeGreaterThan(50);
     await map.getByRole("button", { name: "Zoom in" }).click();
     await expect(map.getByRole("button", { name: "Reset graph zoom" })).toHaveText("125%");
     await map.getByRole("button", { name: "Reset graph zoom" }).click();
     await map.getByRole("button", { name: /integration_stock/ }).click();
     await expect(sourceEvidence).toContainText("integration_stock");
+    await expect(map.getByRole("button", { name: /integration_stock/ })).toHaveAttribute("data-emphasis", "selected");
+    await expect(map.getByRole("button", { name: /inventory_summary/ })).toHaveAttribute("data-emphasis", "neighbor");
     await map.getByRole("button", { name: "Neighbors" }).click();
     await expect(map.getByRole("button", { name: "Neighbors" })).toHaveAttribute("aria-pressed", "true");
     await expect(impact.getByRole("button", { name: /inventory_summary/ })).toBeVisible();
