@@ -16,6 +16,7 @@ from app.contracts.ports import Grant
 from app.projects.store import ProjectStore
 
 from .merge_candidates import MergeCandidates
+from .notes import KnowledgeNotes
 from .records import Attempt, Entity, Policy, Ref, Run
 from .workspaces import Workspaces
 
@@ -494,3 +495,4 @@ class UnitOfWork:
         self.workspaces = Workspaces(connection, project_id)
         self.planning = ProjectStore(connection, project_id)
         self.merge_candidates = MergeCandidates(connection, project_id)
+        self.notes = KnowledgeNotes(connection, project_id)

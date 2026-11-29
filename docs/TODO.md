@@ -21,7 +21,7 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 - [ ] **T19 (UI)** — Branch/worktree table, diffs, candidate queue, compare and conflict/approval states. Depends T02,T12,T17. Evidence: real branch change and blocked conflict view.
 
 ## Gate 2 — Own cognitive knowledge engine
-- [ ] **T20 (Knowledge)** — Structured notes/logs/decisions ingestion, immutable evidence, scope/hash, dedup/queue. Depends T01,T12. Evidence: duplicate ignored, original evidence retained.
+- [x] **T20 (Knowledge)** — Revision-anchored note, log and decision proposal intake, immutable originals, deduplication, and a durable extraction queue. Evidence: [intake and recovery tests](../backend/tests/test_knowledge_intake.py) and [HTTP scope test](../backend/tests/test_projects.py).
 - [x] **T28 (Indexer)** — GraphSync structural index for Python and JS/TS/TSX with Git history, exact spans, and unresolved and unsupported states. Evidence: [real Git index tests](../backend/tests/test_indexer.py).
 - [ ] **T29 (Indexer)** — Incremental index from commit/overlay, affected dependencies, deletion/tombstone, stale job discard. Depends T28,T16. Evidence: changed file, rename/delete, ref move, branch merge/revert and no stale snapshot publication.
 - [ ] **T21 (Cognition)** — Extraction adapter (Clairic-like or supported lightweight alternative), typed span/value candidates, validation, redaction, safe fallback. Depends T03,T20. Evidence: real model extraction where available, invalid evidence rejected; no privileged tools.
@@ -175,4 +175,16 @@ Decisions and dependencies (scope + status): live board by default, explicit lab
 Capability grant/policy version / outstanding request: operator token remains server-side. Tests use temporary repositories and databases.
 Actual commands and results / artifacts: TypeScript and Next production build passed, two fixture tests and one live Playwright test passed. Inspected light, dark, mobile, focus and conflict screenshots under .graphsync/evidence/t15. Launcher smoke returned HTTP 200 for health, project list and projects page, then both ports closed on exit.
 Known uncertainty / clarification / next step: plan authoring is available through the API. Worker dispatch and SSE reconnect are separate tasks.
+```
+
+### T20 handoff
+
+```text
+Task ID / state / attempt: T20 / verified on main / 1
+Agent / worktree / branch / base SHA / head SHA / target: Knowledge agent and lead / GraphSync / main / 10ec0de / containing commit / main
+Changed paths / evidence spans / snapshot: backend/app/knowledge, backend/app/db/notes.py, migration 005_knowledge_intake.sql, authenticated notes route and tests.
+Decisions and dependencies (scope + status): original bytes are immutable and omitted from API responses and event payloads. Identity is scoped by Git snapshot and provenance. Decision proposals cannot authorize project-wide intent.
+Capability grant/policy version / outstanding request: local operator bearer authentication. No hosted extraction calls.
+Actual commands and results / artifacts: 77 offline backend tests passed, including 10 intake tests and HTTP authentication, branch scope and raw-content privacy.
+Known uncertainty / clarification / next step: T21 performs validated extraction; T38 validates human approval and decision sharing.
 ```

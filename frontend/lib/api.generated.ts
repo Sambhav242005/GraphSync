@@ -159,6 +159,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ingest Note */
+        post: operations["ingest_note_api_v1_projects__project_id__notes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -228,11 +245,93 @@ export interface components {
             /** Human Checkout Dirty */
             human_checkout_dirty: boolean;
         };
+        /** Evidence */
+        Evidence: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            /**
+             * Snapshot Id
+             * Format: uuid
+             */
+            snapshot_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "source" | "note" | "decision" | "log" | "artifact";
+            /** Content Hash */
+            content_hash: string;
+            /** @default null */
+            span: components["schemas"]["SourceSpan"] | null;
+            /**
+             * Source Id
+             * @default null
+             */
+            source_id: string | null;
+        };
         /**
          * ExecutionState
          * @enum {string}
          */
         ExecutionState: "queued" | "ready" | "running" | "blocked" | "failed" | "paused" | "completed" | "canceled";
+        /** ExtractionJob */
+        ExtractionJob: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            /**
+             * Snapshot Id
+             * Format: uuid
+             */
+            snapshot_id: string;
+            /**
+             * Note Id
+             * Format: uuid
+             */
+            note_id: string;
+            /** Schema Version */
+            schema_version: number;
+            /**
+             * State
+             * @default pending
+             * @enum {string}
+             */
+            state: "pending" | "running" | "completed" | "failed";
+            /**
+             * Attempts
+             * @default 0
+             */
+            attempts: number;
+            /** Lease Id */
+            lease_id?: string | null;
+            /** Lease Expires At */
+            lease_expires_at?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
         /** Health */
         Health: {
             /**
@@ -248,12 +347,100 @@ export interface components {
              */
             api_version: "v1";
         };
+        /** IntakeResult */
+        IntakeResult: {
+            original: components["schemas"]["NoteOriginal"];
+            evidence: components["schemas"]["Evidence"];
+            extraction: components["schemas"]["ExtractionJob"];
+            /** Created */
+            created: boolean;
+            /** Event Seq */
+            event_seq?: number | null;
+        };
         /**
          * IntegrationState
          * @enum {string}
          */
         IntegrationState: "pending" | "proposed" | "checking" | "blocked" | "verified" | "merged";
         JsonValue: unknown;
+        /** NoteOriginal */
+        NoteOriginal: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            /**
+             * Snapshot Id
+             * Format: uuid
+             */
+            snapshot_id: string;
+            /**
+             * Evidence Id
+             * Format: uuid
+             */
+            evidence_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "note" | "log" | "decision";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "proposed" | "observed";
+            /**
+             * Content Format
+             * @enum {string}
+             */
+            content_format: "utf-8" | "bytes";
+            /** Content Hash */
+            content_hash: string;
+            /** Actor Id */
+            actor_id?: string | null;
+            /** Task Id */
+            task_id?: string | null;
+            /** Attempt Id */
+            attempt_id?: string | null;
+            /** Source Key */
+            source_key?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** NoteRequest */
+        NoteRequest: {
+            /**
+             * Snapshot Id
+             * Format: uuid
+             */
+            snapshot_id: string;
+            /** Ref */
+            ref: string;
+            /** Commit Sha */
+            commit_sha: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "note" | "log" | "decision";
+            /** Content */
+            content: string;
+            /** Task Id */
+            task_id?: string | null;
+            /** Attempt Id */
+            attempt_id?: string | null;
+            /** Source Key */
+            source_key?: string | null;
+        };
         /** Plan */
         Plan: {
             /**
@@ -407,6 +594,20 @@ export interface components {
              * @enum {string}
              */
             state: "pending" | "partial" | "ready" | "unavailable";
+        };
+        /** SourceSpan */
+        SourceSpan: {
+            /** Path */
+            path: string;
+            /** Start Line */
+            start_line: number;
+            /** End Line */
+            end_line: number;
+            /**
+             * Symbol
+             * @default null
+             */
+            symbol: string | null;
         };
         /**
          * Stage
@@ -583,38 +784,6 @@ export interface components {
              */
             timestamp: string;
         };
-        /** Evidence */
-        Evidence: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * Project Id
-             * Format: uuid
-             */
-            project_id: string;
-            /**
-             * Snapshot Id
-             * Format: uuid
-             */
-            snapshot_id: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "source" | "note" | "decision" | "log" | "artifact";
-            /** Content Hash */
-            content_hash: string;
-            /** @default null */
-            span: components["schemas"]["SourceSpan"] | null;
-            /**
-             * Source Id
-             * @default null
-             */
-            source_id: string | null;
-        };
         /**
          * FactStatus
          * @enum {string}
@@ -666,20 +835,6 @@ export interface components {
              * @default null
              */
             supersedes_id: string | null;
-        };
-        /** SourceSpan */
-        SourceSpan: {
-            /** Path */
-            path: string;
-            /** Start Line */
-            start_line: number;
-            /** End Line */
-            end_line: number;
-            /**
-             * Symbol
-             * @default null
-             */
-            symbol: string | null;
         };
         /** Usage */
         Usage: {
@@ -1579,6 +1734,95 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    ingest_note_api_v1_projects__project_id__notes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoteRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntakeResult"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntakeResult"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

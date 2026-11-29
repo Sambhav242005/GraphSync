@@ -125,6 +125,29 @@ class ProjectApiTest(unittest.IsolatedAsyncioTestCase):
         status, problem = await self.register(integration_ref="main")
         self.assertEqual((status, problem["code"]), (422, "invalid_request"))
 
+    async def test_notes_anchor_the_selected_revision_without_echoing_raw_content(self):
+        status, project = await self.register()
+        self.assertEqual(status, 201, project)
+        path = f"{PROJECTS}/{project['id']}"
+        _, branches = await self.request("GET", f"{path}/branches")
+        feature = next(snapshot for snapshot in branches["snapshots"] if snapshot["ref"] == FEATURE)
+        body = {"snapshot_id": feature["id"], "ref": FEATURE, "commit_sha": feature["commit_sha"],
+                "kind": "note", "content": "private evidence from the feature"}
+        status, _ = await self.request("POST", f"{path}/notes", body=body, token=None)
+        self.assertEqual(status, 401)
+        status, created = await self.request("POST", f"{path}/notes", body=body)
+        self.assertEqual(status, 201, created)
+        self.assertEqual(created["original"]["status"], "proposed")
+        self.assertNotIn("content", created["original"])
+        status, duplicate = await self.request("POST", f"{path}/notes", body=body)
+        self.assertEqual(status, 200, duplicate)
+        self.assertEqual(duplicate["evidence"]["id"], created["evidence"]["id"])
+        status, _ = await self.request("POST", f"{path}/notes", body={**body, "ref": MAIN})
+        self.assertEqual(status, 409)
+        with Database(self.db_path).read(UUID(project["id"])) as repos:
+            original = repos.notes.get(UUID(feature["id"]), UUID(created["original"]["id"]))
+            self.assertEqual(original.text(), body["content"])
+
     async def test_registration_pins_explicit_branch_and_preserves_dirty_checkout(self):
         (self.repo / "tracked.txt").write_text("staged", encoding="utf-8")
         self.git("add", "tracked.txt")
