@@ -1,0 +1,98 @@
+import { projectIdPattern, type ApiError } from "@/lib/workspace";
+
+type Context = { params: Promise<{ path: string[] }> };
+const responseHeaders = { "Cache-Control": "no-store" };
+
+function fail(status: number, code: string, message: string) {
+  return Response.json({ code, message, details: null, retryable: status >= 500 } satisfies ApiError,
+    { status, headers: responseHeaders });
+}
+
+function routeFor(path: string[], method: string): string | null {
+  const [group, projectId, resource, taskId, action] = path;
+  if (group !== "projects") return null;
+  if (path.length === 1) return "projects";
+  if (!projectIdPattern.test(projectId)) return null;
+  if (method === "GET" && path.length === 3 && (resource === "branches" || resource === "tasks")) {
+    return `projects/${projectId}/${resource}`;
+  }
+  if (method === "POST" && path.length === 5 && resource === "tasks" &&
+      projectIdPattern.test(taskId) && action === "actions") {
+    return `projects/${projectId}/tasks/${taskId}/actions`;
+  }
+  return null;
+}
+
+async function forward(request: Request, context: Context) {
+  const host = request.headers.get("host") ?? "";
+  if (!/^(127\.0\.0\.1|localhost)(:[1-9][0-9]{0,4})?$/.test(host) ||
+      request.headers.get("sec-fetch-site") === "cross-site") {
+    return fail(403, "workspace_host_denied", "Workspace access is limited to the local application.");
+  }
+  const origin = request.headers.get("origin");
+  if ((request.method === "POST" || origin !== null) && origin !== `http://${host}`) {
+    return fail(403, "workspace_origin_denied", "Workspace requests must come from the application origin.");
+  }
+  const endpoint = routeFor((await context.params).path, request.method);
+  if (!endpoint) return fail(404, "workspace_route_unavailable", "Workspace route unavailable.");
+
+  const token = process.env.GRAPHSYNC_API_TOKEN;
+  const port = process.env.GRAPHSYNC_API_PORT ?? "8000";
+  if (!token || !/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
+    return fail(503, "workspace_not_configured", "The local workspace API is not configured.");
+  }
+  const upstream = new URL(`http://127.0.0.1:${port}/api/v1/${endpoint}`);
+  const search = new URL(request.url).searchParams;
+  if (request.method === "GET" && endpoint.endsWith("/tasks")) {
+    for (const key of ["snapshot", "ref", "commit"]) {
+      const values = search.getAll(key);
+      if (values.length !== 1 || values[0].length > 1024) {
+        return fail(400, "workspace_scope_required", "Select a branch and its immutable revision.");
+      }
+      upstream.searchParams.set(key, values[0]);
+    }
+  }
+  let body: string | undefined;
+  if (request.method === "POST") {
+    if (request.headers.get("content-type")?.split(";")[0].trim() !== "application/json") {
+      return fail(415, "workspace_content_type", "Workspace writes require JSON.");
+    }
+    const stream = request.body?.getReader();
+    if (!stream) return fail(400, "workspace_body_required", "A request body is required.");
+    const decoder = new TextDecoder();
+    body = "";
+    let total = 0;
+    for (let part = await stream.read(); !part.done; part = await stream.read()) {
+      total += part.value.byteLength;
+      if (total > 16_384) {
+        await stream.cancel();
+        return fail(413, "workspace_body_limit", "Workspace request is too large.");
+      }
+      body += decoder.decode(part.value, { stream: true });
+    }
+    body += decoder.decode();
+  }
+  try {
+    const response = await fetch(upstream, {
+      method: request.method,
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body,
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(10_000),
+    });
+    const data = await response.json();
+    if (response.ok) return Response.json(data, { status: response.status, headers: responseHeaders });
+    const problem = data?.detail ?? data;
+    const code = typeof problem?.code === "string" ? problem.code : "workspace_request_failed";
+    const message = typeof problem?.message === "string" ? problem.message :
+      typeof problem === "string" ? problem : response.status === 422 ? "Check the submitted values and try again." :
+        "The workspace request failed.";
+    return fail(response.status, code, message);
+  } catch {
+    return fail(503, "workspace_unavailable", "The local workspace API is unavailable.");
+  }
+}
+
+export const GET = forward;
+export const POST = forward;

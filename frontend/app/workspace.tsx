@@ -2,9 +2,12 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import { readFixtureBoard, readHealth } from "@/lib/client";
-import { shortRef, type FixtureBoard, type FixtureProject, type FixtureTask, type Snapshot, type Stage } from "@/lib/workspace";
+import { useEffect, useState, type FormEvent } from "react";
+import { applyTaskAction, readBoard, readBranches, readHealth, readProjects, registerProject, WorkspaceError } from "@/lib/client";
+import {
+  projectIdPattern, shortRef, type BoardTask, type FixtureProject, type Project, type Snapshot, type Stage,
+  type Task, type TaskAction, type WorkspaceMode, type WorkspaceProject,
+} from "@/lib/workspace";
 
 const stages: { id: Stage; label: string }[] = [
   { id: "identify", label: "Identify" },
@@ -15,17 +18,53 @@ const stages: { id: Stage; label: string }[] = [
 ];
 
 function boardPath(projectId: string): string {
-  return `/projects/${projectId}/board`;
+  return `/projects/${encodeURIComponent(projectId)}/board`;
 }
 
-export function Workspace({ projects, selected }: {
-  projects: FixtureProject[];
-  selected?: FixtureProject;
+function describeProject(project: Project): WorkspaceProject {
+  const name = project.repo_root.split(/[\\/]/).filter(Boolean).at(-1) ?? project.repo_root;
+  const parts = name.split(/[-_\s]+/).filter(Boolean);
+  const initials = (parts.length >= 2 ? parts[0][0] + parts[1][0] : name.slice(0, 2)).toUpperCase();
+  return { project, name, initials, snapshots: [] };
+}
+
+type ProjectResult = { projects: WorkspaceProject[]; selected?: WorkspaceProject } | { error: string };
+
+export function Workspace({ fixtures, projectId }: {
+  fixtures?: FixtureProject[];
+  projectId?: string;
 }) {
   const router = useRouter();
+  const mode: WorkspaceMode = fixtures ? "fixture" : "live";
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [health, setHealth] = useState<"checking" | "connected" | "unavailable">("checking");
   const [healthCheck, setHealthCheck] = useState(0);
+  const [projectResult, setProjectResult] = useState<ProjectResult>();
+  const [projectCheck, setProjectCheck] = useState(0);
+
+  useEffect(() => {
+    if (fixtures) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    Promise.all([readProjects(signal), projectId ? readBranches(projectId, signal) : undefined])
+      .then(([projects, branches]) => {
+        if (signal.aborted) return;
+        if (branches && branches.project.id !== projectId) {
+          throw new WorkspaceError(409, "The response did not match the requested project.");
+        }
+        const selected = branches && {
+          ...describeProject(branches.project),
+          snapshots: branches.snapshots.filter((snapshot) => snapshot.project_id === projectId &&
+            branches.branches.some(({ ref, commit_sha }) => ref === snapshot.ref && commit_sha === snapshot.commit_sha)),
+          checkoutDirty: branches.human_checkout_dirty,
+        };
+        setProjectResult({ projects: projects.map(describeProject), selected });
+      })
+      .catch((error: Error) => {
+        if (!signal.aborted) setProjectResult({ error: error.message });
+      });
+    return () => controller.abort();
+  }, [fixtures, projectId, projectCheck]);
 
   useEffect(() => {
     const stored = localStorage.getItem("graphsync-theme");
@@ -38,7 +77,9 @@ export function Workspace({ projects, selected }: {
   useEffect(() => {
     const controller = new AbortController();
     readHealth(controller.signal)
-      .then(() => setHealth("connected"))
+      .then(() => {
+        if (!controller.signal.aborted) setHealth("connected");
+      })
       .catch(() => {
         if (!controller.signal.aborted) setHealth("unavailable");
       });
@@ -52,13 +93,23 @@ export function Workspace({ projects, selected }: {
     document.documentElement.dataset.theme = next;
   }
 
+  function refreshProjects() {
+    setProjectResult(undefined);
+    setProjectCheck((check) => check + 1);
+  }
+
+  const result = fixtures ? {
+    projects: fixtures,
+    selected: fixtures.find(({ project }) => project.id === projectId),
+  } : projectResult;
+
   return (
     <div className="workspace">
       <a className="skip-link" href="#main">Skip to content</a>
       <header className="topbar">
         <Link href="/projects" className="brand"><span className="brand-mark" aria-hidden="true" />GraphSync</Link>
         <div className="top-actions">
-          {projects.length > 0 && <span className="mode-tag"><span aria-hidden="true" />Fixture mode</span>}
+          {fixtures && <span className="mode-tag"><span aria-hidden="true" />Fixture mode</span>}
           <button type="button" className="theme-toggle" onClick={toggleTheme}
             aria-label={theme === "light" ? "Switch to dark theme" : "Switch to light theme"}>
             <span aria-hidden="true">{theme === "light" ? "☾" : "☀"}</span>
@@ -70,10 +121,10 @@ export function Workspace({ projects, selected }: {
         <aside className="sidebar" aria-label="Workspace navigation">
           <nav aria-label="Main">
             <span className="nav-heading">Workspace</span>
-            <Link href="/projects" aria-current={selected ? undefined : "page"}>
+            <Link href="/projects" aria-current={projectId ? undefined : "page"}>
               <span className="nav-icon projects-icon" aria-hidden="true" />Projects
             </Link>
-            {selected && <Link href={boardPath(selected.project.id)} aria-current="page">
+            {projectId && <Link href={boardPath(projectId)} aria-current="page">
               <span className="nav-icon board-icon" aria-hidden="true" />Task board
             </Link>}
           </nav>
@@ -91,15 +142,22 @@ export function Workspace({ projects, selected }: {
         </aside>
 
         <main id="main" tabIndex={-1}>
-          {selected ? <Board key={selected.project.id} selected={selected} projects={projects}
-            onProjectChange={(id) => router.push(boardPath(id))} /> : <Projects projects={projects} />}
+          {!result ? <div className="empty-panel" role="status"><h2>Loading projects</h2></div> :
+            "error" in result ? <Failure title="Projects unavailable" message={result.error} onRetry={refreshProjects} /> :
+            result.selected ? <Board key={result.selected.project.id} selected={result.selected} projects={result.projects}
+              mode={mode} onRefresh={refreshProjects} onProjectChange={(id) => router.push(boardPath(id))} /> :
+              <Projects projects={result.projects} mode={mode} onRegistered={(id) => router.push(boardPath(id))} />}
         </main>
       </div>
     </div>
   );
 }
 
-function Projects({ projects }: { projects: FixtureProject[] }) {
+function Projects({ projects, mode, onRegistered }: {
+  projects: WorkspaceProject[];
+  mode: WorkspaceMode;
+  onRegistered: (id: string) => void;
+}) {
   return (
     <>
       <header className="page-heading">
@@ -117,22 +175,71 @@ function Projects({ projects }: { projects: FixtureProject[] }) {
             <span className="project-arrow" aria-hidden="true">→</span>
           </Link>
         ))}
-      </section> : <div className="empty-panel"><h2>Project service unavailable</h2>
-        <p>Project management is pending. The local backend connection is shown in the sidebar.</p>
+      </section> : <div className="empty-panel"><h2>No projects</h2>
+        <p>Register a local Git repository to open its task board.</p>
       </div>}
+      {mode === "live" && <RegisterProject onRegistered={onRegistered} />}
     </>
   );
 }
 
-function Board({ selected, projects, onProjectChange }: {
-  selected: FixtureProject;
-  projects: FixtureProject[];
+function RegisterProject({ onRegistered }: { onRegistered: (id: string) => void }) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    setPending(true);
+    setError("");
+    try {
+      const project = await registerProject({
+        repo_root: String(fields.get("repo_root") ?? "").trim(),
+        integration_ref: String(fields.get("integration_ref") ?? "").trim(),
+        goal: String(fields.get("goal") ?? "").trim(),
+      });
+      onRegistered(project.id);
+    } catch (reason) {
+      setError((reason as Error).message);
+      setPending(false);
+    }
+  }
+
+  return <details className="registration empty-panel">
+    <summary>Register project</summary>
+    <form className="registration-form" onSubmit={submit}>
+      <label>Repository path<input name="repo_root" required autoComplete="off" /></label>
+      <label>Integration ref<input name="integration_ref" required defaultValue="refs/heads/main" /></label>
+      <label>Project goal<textarea name="goal" required rows={3} /></label>
+      {error && <p className="inline-error" role="alert">{error}</p>}
+      <button type="submit" disabled={pending}>{pending ? "Registering…" : "Register repository"}</button>
+    </form>
+  </details>;
+}
+
+function Failure({ title, message, onRetry, retryLabel = "Retry" }: {
+  title: string;
+  message: string;
+  onRetry: () => void;
+  retryLabel?: string;
+}) {
+  return <div className="empty-panel failure">
+    <div role="alert"><h2>{title}</h2><p>{message}</p></div>
+    <button type="button" onClick={onRetry}>{retryLabel}</button>
+  </div>;
+}
+
+function Board({ selected, projects, mode, onRefresh, onProjectChange }: {
+  selected: WorkspaceProject;
+  projects: WorkspaceProject[];
+  mode: WorkspaceMode;
+  onRefresh: () => void;
   onProjectChange: (id: string) => void;
 }) {
   const [snapshotId, setSnapshotId] = useState(() => selected.snapshots
-    .find((snapshot) => snapshot.ref === selected.project.integration_ref)?.id ?? selected.snapshots[0].id);
+    .find(({ ref }) => ref === selected.project.integration_ref)?.id ?? selected.snapshots[0]?.id);
   const snapshot = selected.snapshots.find(({ id }) => id === snapshotId) ?? selected.snapshots[0];
-  const isIntegration = snapshot.ref === selected.project.integration_ref;
+  const isIntegration = snapshot?.ref === selected.project.integration_ref;
   return (
     <>
       <header className="page-heading board-heading">
@@ -141,7 +248,9 @@ function Board({ selected, projects, onProjectChange }: {
           <h1>Task board</h1>
           <p>Track tasks for the selected branch and revision.</p>
         </div>
-        <span className="project-context"><span className="project-avatar" aria-hidden="true">{selected.initials}</span>{selected.name}</span>
+        <span className="project-context"><span className="project-avatar" aria-hidden="true">{selected.initials}</span>
+          <span title={selected.name}>{selected.name}</span>
+        </span>
       </header>
 
       <div className="scopebar">
@@ -150,91 +259,149 @@ function Board({ selected, projects, onProjectChange }: {
             {projects.map(({ project, name }) => <option key={project.id} value={project.id}>{name}</option>)}
           </select>
         </label>
-        <label>Branch snapshot
+        {snapshot && <label>Branch snapshot
           <select value={snapshot.id} onChange={(event) => setSnapshotId(event.target.value)}>
             {selected.snapshots.map((entry) => (
-              <option key={entry.id} value={entry.id}>{shortRef(entry.ref)} · {entry.commit_sha.slice(0, 7)}</option>
+              <option key={entry.id} value={entry.id}>
+                {shortRef(entry.ref)} · {entry.commit_sha.slice(0, 7)}{entry.overlay_hash ? " · overlay" : ""}
+              </option>
             ))}
           </select>
-        </label>
-        <div className="snapshot-context" aria-label="Snapshot details">
+        </label>}
+        {snapshot && <div className="snapshot-context" aria-label="Snapshot details">
           <span className="ref-label">{isIntegration ? "Integration" : "Branch-local"}</span>
           <code title={snapshot.commit_sha}>{snapshot.commit_sha.slice(0, 7)}</code>
           {snapshot.overlay_hash && <span className="overlay-tag">Dirty overlay</span>}
-        </div>
+        </div>}
+        {mode === "live" && <button className="scope-refresh" type="button" onClick={onRefresh}>Refresh branches</button>}
       </div>
 
-      <SnapshotBoard key={snapshot.id} snapshot={snapshot} />
+      {selected.checkoutDirty && <p className="checkout-note">The repository checkout has uncommitted changes.</p>}
+      {snapshot ? <SnapshotBoard key={snapshot.id} mode={mode} snapshot={snapshot} /> :
+        <div className="empty-panel"><h2>No branch snapshots</h2>
+          <p>Refresh branches after the repository has a commit on its integration ref.</p>
+        </div>}
     </>
   );
 }
 
-function SnapshotBoard({ snapshot }: { snapshot: Snapshot }) {
-  const [result, setResult] = useState<{ board: FixtureBoard } | { error: string }>();
+const taskStates: Task["execution_state"][] = [
+  "queued", "ready", "running", "blocked", "failed", "paused", "completed", "canceled",
+];
+
+function SnapshotBoard({ snapshot, mode }: {
+  snapshot: Snapshot;
+  mode: WorkspaceMode;
+}) {
+  const [result, setResult] = useState<{ tasks: BoardTask[] } | { error: string }>();
   const [retry, setRetry] = useState(0);
   const [selected, setSelected] = useState<string>();
+  const [stateFilter, setStateFilter] = useState("");
+  const [runFilter, setRunFilter] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
-    readFixtureBoard(snapshot, controller.signal)
-      .then((board) => {
-        if (!controller.signal.aborted) setResult({ board });
+    readBoard(mode, snapshot, controller.signal)
+      .then((tasks) => {
+        if (!controller.signal.aborted) setResult({ tasks });
       })
       .catch((error: Error) => {
         if (!controller.signal.aborted) setResult({ error: error.message });
       });
     return () => controller.abort();
-  }, [snapshot, retry]);
+  }, [mode, snapshot, retry]);
 
   if (!result) return <div className="empty-panel" role="status"><h2>Loading snapshot</h2></div>;
-  if ("error" in result) return (
-    <div className="empty-panel failure">
-      <div role="alert"><h2>Board unavailable</h2><p>{result.error}</p></div>
-      <button type="button" onClick={() => {
-        setResult(undefined);
-        setRetry(retry + 1);
-      }}>Retry board</button>
-    </div>
-  );
+  if ("error" in result) return <Failure title="Board unavailable" message={result.error}
+    retryLabel="Retry board" onRetry={() => {
+      setResult(undefined);
+      setRetry((value) => value + 1);
+    }} />;
 
-  const { tasks } = result.board;
-  const current = tasks.find(({ key }) => key === selected);
+  const { tasks } = result;
+  const runIds = [...new Set(tasks.map(({ task }) => task.run_id))];
+  const visible = tasks.filter(({ task }) =>
+    (!stateFilter || task.execution_state === stateFilter) &&
+    (!runFilter || (task.run_id ?? "none") === runFilter),
+  );
+  const current = visible.find(({ task }) => task.id === selected);
+  function refreshTasks() {
+    setRetry((value) => value + 1);
+  }
+
+  function updateTask(task: Task) {
+    setResult((prev) => prev && "tasks" in prev ? {
+      tasks: prev.tasks.map((item) => item.task.id === task.id ? { ...item, task } : item),
+    } : prev);
+    refreshTasks();
+  }
   return (
     <>
+      {mode === "live" && <div className="board-filters">
+        <label>Status<select value={stateFilter} onChange={(event) => setStateFilter(event.target.value)}>
+          <option value="">All statuses</option>
+          {taskStates.map((state) => <option key={state} value={state}>{state}</option>)}
+        </select></label>
+        {runIds.length > 0 && <label>Run<select value={runFilter} onChange={(event) => setRunFilter(event.target.value)}>
+          <option value="">All runs</option>
+          {runIds.map((id) => <option key={id ?? "none"} value={id ?? "none"}>{id ? id.slice(0, 8) : "No run"}</option>)}
+        </select></label>}
+      </div>}
       <div className="board-meta">
-        <span role="status">{tasks.length} {tasks.length === 1 ? "task" : "tasks"}</span>
+        <span role="status">{visible.length} {visible.length === 1 ? "task" : "tasks"}</span>
         <span>Index <strong>{snapshot.state}</strong></span>
       </div>
+      {mode === "live" && visible.length === 0 && <div className="empty-panel board-empty">
+        <h2>{tasks.length ? "No matching tasks" : "No tasks on this branch"}</h2>
+        <p>{tasks.length ? "Change a filter to see more tasks." : "Tasks appear here when an approved plan starts a run for this branch."}</p>
+      </div>}
       <section className="board-scroll" aria-label="Task stages" tabIndex={0}>
         <div className="columns">
           {stages.map(({ id, label }) => {
-            const items = tasks.filter(({ task }) => task.stage === id);
+            const items = visible.filter(({ task }) => task.stage === id);
             return <section key={id} className="column" aria-label={label}>
               <div className="column-heading"><span data-stage={id} aria-hidden="true" /><h2>{label}</h2><span>{items.length}</span></div>
               {items.length ? items.map((item) => (
-                <TaskCard key={item.key} item={item} selected={selected === item.key} onSelect={() => setSelected(item.key)} />
+                <TaskCard key={item.task.id} item={item} selected={selected === item.task.id} mode={mode}
+                  onSelect={() => setSelected(item.task.id)} />
               )) : <p className="column-empty">No tasks</p>}
             </section>;
           })}
         </div>
       </section>
-      {current && <TaskInspector item={current} snapshot={snapshot} />}
+      {current && <TaskInspector key={current.task.id} item={current} snapshot={snapshot}
+        live={mode === "live"} onUpdated={updateTask} onConflict={refreshTasks} />}
     </>
   );
 }
 
-function TaskCard({ item, selected, onSelect }: { item: FixtureTask; selected: boolean; onSelect: () => void }) {
+function TaskCard({ item, selected, mode, onSelect }: {
+  item: BoardTask;
+  selected: boolean;
+  mode: WorkspaceMode;
+  onSelect: () => void;
+}) {
   const { key, task } = item;
   return (
     <button type="button" className="task-card" aria-pressed={selected} onClick={onSelect}>
       <span className="task-key">{key}<span aria-hidden="true">↗</span></span>
       <strong>{task.title}</strong>
       <span className="task-state" data-state={task.execution_state}><span aria-hidden="true" />{task.execution_state}</span>
+      {mode === "live" && (task.owner_id || task.integration_state !== "pending") && <span className="task-meta">
+        {task.owner_id && <span title={task.owner_id}>Owner {task.owner_id.slice(0, 8)}</span>}
+        {task.integration_state !== "pending" && <span>Integration {task.integration_state}</span>}
+      </span>}
     </button>
   );
 }
 
-function TaskInspector({ item, snapshot }: { item: FixtureTask; snapshot: Snapshot }) {
+function TaskInspector({ item, snapshot, live, onUpdated, onConflict }: {
+  item: BoardTask;
+  snapshot: Snapshot;
+  live: boolean;
+  onUpdated: (task: Task) => void;
+  onConflict: () => void;
+}) {
   const { key, task } = item;
   return <section className="task-inspector" aria-label="Task details">
     <header>
@@ -247,6 +414,79 @@ function TaskInspector({ item, snapshot }: { item: FixtureTask; snapshot: Snapsh
       <div><dt>Integration</dt><dd>{task.integration_state}</dd></div>
       {task.owner_id && <div><dt>Owner</dt><dd>{task.owner_id}</dd></div>}
       {task.blocker && <div><dt>Blocker</dt><dd>{task.blocker}</dd></div>}
+      {task.planned_paths.length > 0 && <div><dt>Planned paths</dt><dd>{task.planned_paths.join(", ")}</dd></div>}
+      {task.dependency_ids.length > 0 && <div><dt>Dependencies</dt><dd>{task.dependency_ids.join(", ")}</dd></div>}
     </dl>
+    {live && <TaskActions task={task} snapshot={snapshot} onUpdated={onUpdated} onConflict={onConflict} />}
   </section>;
+}
+
+const actionsByState: Record<Task["execution_state"], TaskAction[]> = {
+  queued: ["pause", "cancel", "reassign"],
+  ready: ["pause", "cancel", "reassign"],
+  running: [],
+  blocked: ["cancel"],
+  failed: ["retry", "cancel"],
+  paused: ["resume", "cancel", "reassign"],
+  completed: [],
+  canceled: [],
+};
+
+function TaskActions({ task, snapshot, onUpdated, onConflict }: {
+  task: Task;
+  snapshot: Snapshot;
+  onUpdated: (task: Task) => void;
+  onConflict: () => void;
+}) {
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState<{ text: string; error: boolean }>();
+  const actions = actionsByState[task.execution_state];
+
+  async function perform(action: TaskAction, ownerId?: string | null) {
+    setPending(true);
+    setMessage(undefined);
+    try {
+      const updated = await applyTaskAction(task.project_id, task.id, {
+        action,
+        expected_version: task.version,
+        snapshot_id: snapshot.id,
+        ref: snapshot.ref,
+        commit_sha: snapshot.commit_sha,
+        ...(action === "reassign" && { owner_id: ownerId }),
+      });
+      if (updated.id !== task.id || updated.project_id !== task.project_id || updated.target_ref !== task.target_ref) {
+        throw new WorkspaceError(409, "The action response did not match the selected task.");
+      }
+      onUpdated(updated);
+      setMessage({ text: "Task updated.", error: false });
+    } catch (reason) {
+      if (reason instanceof WorkspaceError && reason.status === 409) onConflict();
+      setMessage({ text: (reason as Error).message, error: true });
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return <div className="task-controls">
+    <div className="task-action-row">
+      {actions.filter((action) => action !== "reassign").map((action) => (
+        <button key={action} type="button" disabled={pending}
+          onClick={() => {
+            if (action !== "cancel" || window.confirm("Cancel this task?")) void perform(action);
+          }}>{action[0].toUpperCase() + action.slice(1)} task</button>
+      ))}
+      {actions.includes("reassign") && <form className="reassign-form" onSubmit={(event) => {
+        event.preventDefault();
+        const value = String(new FormData(event.currentTarget).get("owner") ?? "").trim();
+        void perform("reassign", value || null);
+      }}>
+        <label>Owner ID<input key={task.owner_id} name="owner" defaultValue={task.owner_id ?? ""}
+          pattern={projectIdPattern.source.replace(/a-f/g, "a-fA-F")} placeholder="Agent UUID" /></label>
+        <button type="submit" disabled={pending}>Reassign task</button>
+      </form>}
+    </div>
+    {task.execution_state === "running" && <p className="action-note">Worker controls require a confirmed session state.</p>}
+    {message && <p className={message.error ? "inline-error" : "action-note"}
+      role={message.error ? "alert" : "status"}>{message.text}</p>}
+  </div>;
 }

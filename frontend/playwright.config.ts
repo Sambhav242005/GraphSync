@@ -1,13 +1,22 @@
 import { defineConfig } from "@playwright/test";
-import { resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
 
 const apiPort = 8042;
 const origin = "http://127.0.0.1:3042";
 const python = process.env.GRAPHSYNC_TEST_PYTHON;
 const backend = python ? `"${python}" -B -m uvicorn` : "uv run --offline --locked uvicorn";
+const live = process.env.GRAPHSYNC_TEST_LIVE === "1";
+const token = process.env.GRAPHSYNC_TEST_TOKEN ??= randomUUID();
+const apiEnvironment = {
+  GRAPHSYNC_API_TOKEN: token,
+  GRAPHSYNC_DB_PATH: join(tmpdir(), `graphsync-playwright-${randomUUID()}.sqlite3`),
+};
 
 export default defineConfig({
   testDir: "./tests",
+  testMatch: live ? "**/live-board.spec.ts" : "**/workspace.spec.ts",
   workers: 1,
   use: { baseURL: origin, viewport: { width: 1440, height: 900 }, colorScheme: "light" },
   webServer: [
@@ -15,13 +24,15 @@ export default defineConfig({
       command: `${backend} app.main:app --host 127.0.0.1 --port ${apiPort}`,
       cwd: resolve(process.cwd(), "../backend"),
       url: `http://127.0.0.1:${apiPort}/api/v1/health`,
+      env: apiEnvironment,
     },
     {
       command: "npm run dev -- --port 3042",
       url: `${origin}/projects`,
       env: {
         GRAPHSYNC_API_PORT: String(apiPort),
-        GRAPHSYNC_FIXTURES: "1",
+        GRAPHSYNC_API_TOKEN: token,
+        GRAPHSYNC_FIXTURES: live ? "0" : "1",
         NEXT_TELEMETRY_DISABLED: "1",
       },
     },

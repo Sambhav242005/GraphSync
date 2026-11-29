@@ -16,7 +16,7 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 - [ ] **T18 (Capabilities)** — Deterministic policy engine, authenticated attempt-bound grants, expiry/revoke, scoped gateway and sandbox enforcement. Depends T01,T03,T12. Evidence: deny, revoked grant, path escape, direct bypass and side-effect checks; no unsupported privileged host.
 - [ ] **T13 (Execution)** — Real Codex adapter + sandbox, session lifecycle, budget/usage, scoped gateway, capability/turn support probe, cancellation. Depends T12,T18. Evidence: real worker smoke, unauthorized action denied, unknown usage truthful.
 - [ ] **T14 (Kernel)** — Dispatch ready workers with branch snapshot and minimum policy-safe capability set; restart/cancel reconciliation. Depends T10,T13,T18. Evidence: two real concurrent workers on distinct branches.
-- [ ] **T15 (UI)** — Kanban with branch filters, stage/status, task inspector/actions. Depends T02,T10,T11; develop on frozen contract. Evidence: real backend board, screenshots, invalid move explanation.
+- [x] **T15 (UI)** — Live Kanban, branch and run filters, execution and integration state, and versioned task actions. Evidence: [end-to-end live board test](../frontend/tests/live-board.spec.ts).
 - [ ] **T16 (Kernel/UI)** — Scoped snapshot/SSE replay, reconnect and stale UI. Depends T01,T02. Evidence: replay and gap tests.
 - [ ] **T19 (UI)** — Branch/worktree table, diffs, candidate queue, compare and conflict/approval states. Depends T02,T12,T17. Evidence: real branch change and blocked conflict view.
 
@@ -163,4 +163,16 @@ Decisions and dependencies (scope + status): Git builds merge objects without ch
 Capability grant/policy version / outstanding request: trusted local Git only. Approval is supplied by the trusted calling service. No user project was published during tests.
 Actual commands and results / artifacts: backend full suite (59 passed), including four real Git tests for clean and conflicting merges, a target move during publication, and crash reconciliation.
 Known uncertainty / clarification / next step: T30/T32 own check execution, required check membership and gate integration. T19 presents the workflow. Runtime projects on checked-out human refs require the explicit merge workflow.
+```
+
+### T15 handoff
+
+```text
+Task ID / state / attempt: T15 / verified on main / 1
+Agent / worktree / branch / base SHA / head SHA / target: Frontend agent and lead / GraphSync / main / 5eb24ef / containing commit / main
+Changed paths / evidence spans / snapshot: frontend/app/workspace.tsx, server-only workspace proxy, generated contracts consumed by frontend/lib, frontend/tests/live-board.spec.ts, scripts/dev.ps1 and README.md.
+Decisions and dependencies (scope + status): live board by default, explicit labeled fixture mode, scoped Git snapshot reads, version-and-scope-bound task actions. The launcher passes its token to local server processes.
+Capability grant/policy version / outstanding request: operator token remains server-side. Tests use temporary repositories and databases.
+Actual commands and results / artifacts: TypeScript and Next production build passed, two fixture tests and one live Playwright test passed. Inspected light, dark, mobile, focus and conflict screenshots under .graphsync/evidence/t15. Launcher smoke returned HTTP 200 for health, project list and projects page, then both ports closed on exit.
+Known uncertainty / clarification / next step: plan authoring is available through the API. Worker dispatch and SSE reconnect are separate tasks.
 ```

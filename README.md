@@ -19,19 +19,17 @@ uv sync --locked --project backend
 npm.cmd ci --prefix frontend
 ```
 
-From `backend`, run `uv run --locked python -B -m unittest discover -s tests -v` to validate the contracts offline. Start the API with `uv run --locked uvicorn app.main:app --host 127.0.0.1` and request `/api/v1/health`.
+From `backend`, run `uv run --locked python -B -m unittest discover -s tests -v` for the offline backend suite.
 
-In another terminal, start the frontend with the labeled fixture board enabled.
+From the repository root, use PowerShell 7.2 or newer to start the local API and live frontend.
 
 ```powershell
-cd frontend
-$env:GRAPHSYNC_FIXTURES = '1'
-npm.cmd run dev
+.\scripts\dev.ps1
 ```
 
-Open [the local workspace](http://127.0.0.1:3000). Changing the project or branch snapshot changes the board's scope. Tasks come from fixtures until the project and task APIs are connected. The connection indicator checks the live local API on port 8000.
+Open the workspace and register an existing repository with its absolute path and integration ref, such as `refs/heads/main`. The board reads tasks from the selected Git snapshot and SQLite. Draft and approve plans through the local API to create real tasks. Set `GRAPHSYNC_API_TOKEN` before launching if you also want to use the authenticated API directly. The launcher otherwise creates a temporary token shared only by the two local server processes. [Local workspace](http://127.0.0.1:3000) · [API docs](http://127.0.0.1:8000/docs)
 
-Run `npx playwright install chromium` once, then `npm.cmd test` from `frontend` to verify navigation, keyboard focus, snapshot isolation, and error states against local servers. Run `npm.cmd run build` for a production build.
+Use `.\scripts\dev.ps1 -Fixtures` for a labeled sample board. Install Chromium once with `npx playwright install chromium`. Run `npm.cmd test` from `frontend` for fixture checks or set `GRAPHSYNC_TEST_LIVE=1` to test against a temporary Git repository and SQLite database. Run `npm.cmd run build` for a production build.
 
 Run `uv run --locked python -B -m app.integrations` from `backend` to check the local parser and RTK dependencies. The [integration guide](backend/app/integrations/README.md) describes the optional Gemini smoke test.
 
