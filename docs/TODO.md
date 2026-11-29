@@ -318,5 +318,17 @@ Changed paths / evidence spans / snapshot: docs/CONTRACT_HOSTED.md freezes the O
 Decisions and dependencies (scope + status): user chose OpenAI-compatible hosted provider, server-only key entry through Settings UI, and GraphSync MCP tools for the large-model chatbot. Small local models remain d1-omni for decisions and openbmb/minicpm5 for KG extraction/synthesis. Completion proceeds in three-agent waves; no task is marked verified until its diff is integrated and checked on the lead branch.
 Capability grant/policy version / outstanding request: existing local operator authentication and same-origin proxy rules. No hosted key was supplied during this wave; the hosted adapter must be testable with a fake transport.
 Actual commands and results / artifacts: wave 1 agents launched in isolated worktrees. Lead has not integrated or verified any wave 1 code yet.
-Known uncertainty / clarification / next step: integrate wave 1, run backend/TypeScript/Playwright checks, then launch wave 2 for remaining execution, capability and verification tasks. Hosted live request needs an operator key and is explicitly out of scope for offline verification.
+Known uncertainty / clarification / next step: wave 1 was integrated as 2298b10 after 170 backend tests, TypeScript, production build and the intercepted chat Playwright flow passed. MCP stdio tests were re-enabled by installing the optional `mcp` extra. Hosted live request needs an operator key and is explicitly out of scope for offline verification.
+```
+
+### Full-factory completion wave 2 (in progress)
+
+```text
+Task ID / state / attempt: T13, T14, T19, T23, T24, T25, T26, T27, T30, T31, T32, T34, T37, T38, T39 / running / 1
+Agent / worktree / branch / base SHA / head SHA / target: lead plus three specialist agents / isolated worktrees under .local/share/opencode/worktree/2b7313 / codex/full-factory-build and agent/* / 99e3165 / pending / main after integration
+Changed paths / evidence spans / snapshot: docs/CONTRACT_WAVE2.md freezes ownership. Agent E owns execution runtime files, Agent C owns capability catalog/decision/clarification files and inspector UI, Agent K2 owns Living Architecture, SQL, manifests, retrieval and their tests. Shared contracts, generated types, proxy, main.py and workspace.tsx remain lead-owned.
+Decisions and dependencies (scope + status): wave 2 builds on the wave 1 facts and hosted-model foundation. Every view stays bound to one ref/commit. No skill or MCP output expands authority. No task is marked verified until integrated and checked on the lead branch.
+Capability grant/policy version / outstanding request: existing local operator authentication and deterministic policy. No production keys, real Codex process, or hosted provider call is used in routine verification.
+Actual commands and results / artifacts: wave 2 agents launched in isolated worktrees. Lead has not integrated or verified wave 2 code yet.
+Known uncertainty / clarification / next step: integrate wave 2, run full backend/TypeScript/Playwright checks, then launch wave 3 for T40, T50, T51 and T52 with the end-to-end comparison and delivery evidence.
 ```
