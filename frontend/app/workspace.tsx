@@ -15,6 +15,8 @@ import { PlanWorkbench } from "./plans";
 import { Graph } from "./graph";
 import { Studio, type StudioView, studioPages } from "./studio";
 import { Skills } from "./skills";
+import { Settings } from "./settings";
+import { Chat } from "./chat";
 
 const stages: { id: Stage; label: string }[] = [
   { id: "identify", label: "Identify" },
@@ -52,7 +54,7 @@ type SnapshotSelection = Pick<Snapshot, "id" | "ref">;
 export function Workspace({ fixtures, projectId, view = "board", initialRef }: {
   fixtures?: FixtureProject[];
   projectId?: string;
-  view?: "board" | "plans" | "graph" | "skills" | StudioView;
+  view?: "board" | "plans" | "graph" | "skills" | "settings" | "chat" | StudioView;
   initialRef?: string;
 }) {
   const router = useRouter();
@@ -159,6 +161,10 @@ export function Workspace({ fixtures, projectId, view = "board", initialRef }: {
                 aria-current={view === slug ? "page" : undefined}>{page.title}</Link>)}
             {projectId && mode === "live" && <Link href={skillsPath(projectId)}
               aria-current={view === "skills" ? "page" : undefined}>Project skills</Link>}
+            {projectId && mode === "live" && <Link href={`/projects/${encodeURIComponent(projectId)}/chat`}
+              aria-current={view === "chat" ? "page" : undefined}>Project chat</Link>}
+            {projectId && mode === "live" && <Link href={`/projects/${encodeURIComponent(projectId)}/settings`}
+              aria-current={view === "settings" ? "page" : undefined}>Settings</Link>}
           </nav>
           <div className="connection" role="status">
             <span className="status-dot" data-health={health} aria-hidden="true" />
@@ -300,7 +306,7 @@ function Board({ selected, projects, mode, scope, view, onScopeChange, onRefresh
   selected: WorkspaceProject;
   projects: WorkspaceProject[];
   mode: WorkspaceMode;
-  view: "board" | "graph" | "skills" | StudioView;
+  view: "board" | "graph" | "skills" | "settings" | "chat" | StudioView;
   scope?: SnapshotSelection;
   onScopeChange: (scope: SnapshotSelection) => void;
   onRefresh: () => void;
@@ -309,6 +315,8 @@ function Board({ selected, projects, mode, scope, view, onScopeChange, onRefresh
   const studio = view in studioPages ? view as StudioView : undefined;
   const graph = view === "graph";
   const skills = view === "skills";
+  const settings = view === "settings";
+  const chat = view === "chat";
   const snapshot = selected.snapshots.find(({ id }) => id === scope?.id) ??
     selected.snapshots.find(({ ref }) => ref === (scope?.ref ?? selected.project.integration_ref)) ??
     selected.snapshots.find(({ ref }) => ref === selected.project.integration_ref) ?? selected.snapshots[0];
@@ -318,10 +326,13 @@ function Board({ selected, projects, mode, scope, view, onScopeChange, onRefresh
       <header className="page-heading board-heading">
         <div>
           <p className="breadcrumb"><Link href="/projects">Projects</Link><span aria-hidden="true">/</span>{selected.name}</p>
-          <h1>{studio ? studioPages[studio].title : graph ? "Knowledge graph" : skills ? "Project skills" : "Task board"}</h1>
+          <h1>{studio ? studioPages[studio].title : graph ? "Knowledge graph" : skills ? "Project skills" :
+            chat ? "Project chat" : settings ? "Settings" : "Task board"}</h1>
           <p>{studio ? studioPages[studio].description : graph ? "Explore files, definitions, and relationships at the selected Git revision." :
             skills ? "Review skill sources and choose the instructions available on this branch." :
-              "Track tasks for the selected branch and revision."}</p>
+              chat ? "Chat with an optional hosted model using tools scoped to this revision." :
+                settings ? "Configure an optional OpenAI-compatible model. Your key stays on the server." :
+                  "Track tasks for the selected branch and revision."}</p>
         </div>
         <span className="project-context"><span className="project-avatar" aria-hidden="true">{selected.initials}</span>
           <span title={selected.name}>{selected.name}</span>
@@ -355,9 +366,10 @@ function Board({ selected, projects, mode, scope, view, onScopeChange, onRefresh
       </div>
 
       {selected.checkoutDirty && <p className="checkout-note">The repository checkout has uncommitted changes.</p>}
-      {snapshot ? studio ? <Studio key={snapshot.id + studio} view={studio} snapshot={snapshot} onHeadChange={onRefresh} /> : graph ? <Graph key={snapshot.id} snapshot={snapshot} /> :
+      {settings ? <Settings /> : snapshot ? studio ? <Studio key={snapshot.id + studio} view={studio} snapshot={snapshot} onHeadChange={onRefresh} /> : graph ? <Graph key={snapshot.id} snapshot={snapshot} /> :
         skills ? <Skills key={snapshot.id} snapshot={snapshot} /> :
-          <SnapshotBoard key={snapshot.id} mode={mode} snapshot={snapshot} onReset={onRefresh} /> :
+          chat ? <Chat key={snapshot.id} snapshot={snapshot} /> :
+            <SnapshotBoard key={snapshot.id} mode={mode} snapshot={snapshot} onReset={onRefresh} /> :
         <div className="empty-panel"><h2>No branch snapshots</h2>
           <p>Refresh branches after the repository has a commit on its integration ref.</p>
         </div>}

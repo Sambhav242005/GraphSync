@@ -12,6 +12,11 @@ function fail(status: number, code: string, message: string) {
 function routeFor(path: string[], method: string): string | null {
   const [group, projectId, resource, recordId, action, operation] = path;
   if (method === "GET" && path.join("/") === "models/local") return "models/local";
+  if (group === "settings" && projectId === "models" && path.length === 2 &&
+      (method === "GET" || method === "POST" || method === "DELETE")) return "settings/models";
+  if (group === "settings" && projectId === "models" && resource === "test" &&
+      path.length === 3 && method === "POST") return "settings/models/test";
+  if (group === "chat" && path.length === 1 && method === "POST") return "chat";
   if (group !== "projects") return null;
   if (path.length === 1 && (method === "GET" || method === "POST")) return "projects";
   if (method === "POST" && path.length === 2 && projectId === "clone") return "projects/clone";
@@ -82,7 +87,8 @@ async function forward(request: Request, context: Context) {
     return fail(403, "workspace_host_denied", "Workspace access requires an authorized application address.");
   }
   const origin = request.headers.get("origin");
-  const writes = request.method === "POST" || request.method === "PATCH";
+  const writes = request.method === "POST" || request.method === "PATCH" || request.method === "DELETE";
+  const hasBody = request.method === "POST" || request.method === "PATCH";
   if ((writes || origin !== null) && origin !== clientOrigin) {
     return fail(403, "workspace_origin_denied", "Workspace requests must come from the application origin.");
   }
@@ -102,7 +108,7 @@ async function forward(request: Request, context: Context) {
   const isGraphIndex = endpoint.endsWith("/knowledge/graph/index");
   const isSkills = endpoint.includes("/skills");
   const isSkillDetail = endpoint.endsWith("/skills/detail");
-  const inference = /\/(ask|compare|skills\/rank)$/.test(endpoint);
+  const inference = /(^|\/)(ask|compare|chat|skills\/rank)$/.test(endpoint);
   const mapBuild = endpoint.endsWith("/knowledge/map/refresh");
   const timeout = inference || mapBuild ? 300_000 : endpoint.includes("/skills/sources") ? 100_000 : endpoint === "projects/clone" ? 100_000 : isGraphIndex ? 60_000 : 10_000;
   const headers = new Headers({
@@ -150,7 +156,7 @@ async function forward(request: Request, context: Context) {
     upstream.searchParams.set("path", values[0]);
   }
   let body: string | undefined;
-  if (writes) {
+  if (hasBody) {
     if (request.headers.get("content-type")?.split(";")[0].trim() !== "application/json") {
       return fail(415, "workspace_content_type", "Workspace writes require JSON.");
     }
@@ -167,7 +173,7 @@ async function forward(request: Request, context: Context) {
     const decoder = new TextDecoder();
     body = "";
     const isGraphDraft = endpoint.includes("/knowledge/graph/edits/") || endpoint.includes("/knowledge/graph/overlays");
-    const maxBytes = endpoint.split("/")[2] === "plans" ? 262_144 : isGraphDraft ? 65_536 : 16_384;
+    const maxBytes = endpoint === "chat" ? 262_144 : endpoint.split("/")[2] === "plans" ? 262_144 : isGraphDraft ? 65_536 : 16_384;
     let total = 0;
     for (let part = await stream.read(); !part.done; part = await stream.read()) {
       total += part.value.byteLength;
@@ -216,3 +222,4 @@ async function forward(request: Request, context: Context) {
 export const GET = forward;
 export const POST = forward;
 export const PATCH = forward;
+export const DELETE = forward;

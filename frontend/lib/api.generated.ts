@@ -159,6 +159,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Models */
+        get: operations["get_models_api_v1_settings_models_get"];
+        put?: never;
+        /** Save Models */
+        post: operations["save_models_api_v1_settings_models_post"];
+        /** Delete Models */
+        delete: operations["delete_models_api_v1_settings_models_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/models/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test Models */
+        post: operations["test_models_api_v1_settings_models_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Chat */
+        post: operations["chat_api_v1_chat_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/events": {
         parameters: {
             query?: never;
@@ -170,6 +223,74 @@ export interface paths {
         get: operations["project_events_api_v1_projects__project_id__events_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/facts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Facts */
+        get: operations["get_facts_api_v1_projects__project_id__facts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/facts/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Fact History */
+        get: operations["get_fact_history_api_v1_projects__project_id__facts_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/facts/invalidate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Invalidate Facts */
+        post: operations["invalidate_facts_api_v1_projects__project_id__facts_invalidate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/facts/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Review Fact */
+        post: operations["review_fact_api_v1_projects__project_id__facts_review_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -798,6 +919,85 @@ export interface components {
             /** Expected Version */
             expected_version: number;
         };
+        /** ChatMessage */
+        ChatMessage: {
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "user" | "assistant";
+            /** Content */
+            content: string;
+        };
+        /** ChatReply */
+        ChatReply: {
+            /** Answer */
+            answer: string;
+            /** Tool Calls */
+            tool_calls: components["schemas"]["ChatToolCall"][];
+            scope: components["schemas"]["Snapshot"];
+            /**
+             * Stopped Reason
+             * @enum {string}
+             */
+            stopped_reason: "answer" | "tool_limit" | "unavailable" | "scope_denied";
+            usage: components["schemas"]["ChatUsage"];
+        };
+        /** ChatRequest */
+        ChatRequest: {
+            /**
+             * Snapshot Id
+             * Format: uuid
+             */
+            snapshot_id: string;
+            /** Ref */
+            ref: string;
+            /** Commit Sha */
+            commit_sha: string;
+            /** Messages */
+            messages: components["schemas"]["ChatMessage"][];
+            /**
+             * Max Rounds
+             * @default 3
+             */
+            max_rounds: number;
+        };
+        /** ChatToolCall */
+        ChatToolCall: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Arguments */
+            arguments: {
+                [key: string]: components["schemas"]["JsonValue"];
+            };
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "empty" | "denied" | "failed";
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+        };
+        /** ChatUsage */
+        ChatUsage: {
+            /**
+             * Input Tokens
+             * @default null
+             */
+            input_tokens: number | null;
+            /**
+             * Output Tokens
+             * @default null
+             */
+            output_tokens: number | null;
+            /** Model */
+            model: string;
+        };
         /** CommitEntry */
         CommitEntry: {
             /** Sha */
@@ -899,6 +1099,80 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** FactHistoryEntry */
+        FactHistoryEntry: {
+            /** Commit */
+            commit: string;
+            /** Overlay */
+            overlay: string | null;
+            /** @default null */
+            fact: components["schemas"]["GraphFact"] | null;
+            /** @default null */
+            unit: components["schemas"]["SemanticUnit"] | null;
+        };
+        /** FactHistoryView */
+        FactHistoryView: {
+            /**
+             * Entries
+             * @default []
+             */
+            entries: components["schemas"]["FactHistoryEntry"][];
+        };
+        /**
+         * FactLayer
+         * @enum {string}
+         */
+        FactLayer: "intentional" | "structural" | "semantic" | "operational";
+        /**
+         * FactScope
+         * @description One exact scope. Ref and commit are mandatory; overlay is optional but paired.
+         */
+        FactScope: {
+            /** Ref */
+            ref: string;
+            /** Commit Sha */
+            commit_sha: string;
+            /**
+             * Overlay Hash
+             * @default null
+             */
+            overlay_hash: string | null;
+            /**
+             * Overlay Generation
+             * @default null
+             */
+            overlay_generation: number | null;
+            /**
+             * Snapshot Id
+             * @default null
+             */
+            snapshot_id: string | null;
+        };
+        /**
+         * FactState
+         * @enum {string}
+         */
+        FactState: "observed" | "inferred" | "reviewed" | "disputed" | "superseded";
+        /** FactsView */
+        FactsView: {
+            scope: components["schemas"]["FactScope"];
+            /**
+             * Facts
+             * @default []
+             */
+            facts: components["schemas"]["GraphFact"][];
+            /**
+             * Units
+             * @default []
+             */
+            units: components["schemas"]["SemanticUnit"][];
+            /**
+             * State
+             * @default ready
+             * @enum {string}
+             */
+            state: "pending" | "ready" | "stale";
         };
         /** GraphEdge */
         GraphEdge: {
@@ -1003,6 +1277,83 @@ export interface components {
             expected_content_hash: string;
             /** Replacement */
             replacement: string;
+        };
+        /** GraphFact */
+        GraphFact: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            /** Ref */
+            ref: string;
+            /** Commit Sha */
+            commit_sha: string;
+            /**
+             * Overlay Hash
+             * @default null
+             */
+            overlay_hash: string | null;
+            /**
+             * Overlay Generation
+             * @default null
+             */
+            overlay_generation: number | null;
+            layer: components["schemas"]["FactLayer"];
+            /** Subject Id */
+            subject_id: string;
+            /** Predicate */
+            predicate: string;
+            value: components["schemas"]["JsonValue"];
+            /** @default observed */
+            status: components["schemas"]["FactState"];
+            /** @default null */
+            span: components["schemas"]["SourceSpan"] | null;
+            /**
+             * Source Hash
+             * @default null
+             */
+            source_hash: string | null;
+            /**
+             * Model Tag
+             * @default null
+             */
+            model_tag: string | null;
+            /**
+             * Model Digest
+             * @default null
+             */
+            model_digest: string | null;
+            /**
+             * Version
+             * @default 1
+             */
+            version: number;
+            /**
+             * Supersedes Id
+             * @default null
+             */
+            supersedes_id: string | null;
+            /**
+             * Evidence Ids
+             * @default []
+             */
+            evidence_ids: string[];
+            /**
+             * Dependency Ids
+             * @default []
+             */
+            dependency_ids: string[];
+            /**
+             * Tombstone
+             * @default false
+             */
+            tombstone: boolean;
         };
         /** GraphNode */
         GraphNode: {
@@ -1198,6 +1549,82 @@ export interface components {
          * @enum {string}
          */
         IntegrationState: "pending" | "proposed" | "checking" | "blocked" | "verified" | "merged";
+        /** InvalidateRequest */
+        InvalidateRequest: {
+            /** Ref */
+            ref: string;
+            /** Commit Sha */
+            commit_sha: string;
+            /** Expected Head */
+            expected_head: string;
+            /**
+             * Overlay Hash
+             * @default null
+             */
+            overlay_hash: string | null;
+            /**
+             * Expected Generation
+             * @default 0
+             */
+            expected_generation: number;
+            /**
+             * Previous Commit
+             * @default null
+             */
+            previous_commit: string | null;
+            /**
+             * Reason
+             * @default null
+             */
+            reason: string | null;
+        };
+        /** InvalidationView */
+        InvalidationView: {
+            /** Ref */
+            ref: string;
+            /** Commit Sha */
+            commit_sha: string;
+            /**
+             * Overlay Hash
+             * @default null
+             */
+            overlay_hash: string | null;
+            /**
+             * Generation
+             * @default 0
+             */
+            generation: number;
+            /**
+             * Changed Paths
+             * @default []
+             */
+            changed_paths: string[];
+            /**
+             * Affected Dependencies
+             * @default []
+             */
+            affected_dependencies: string[];
+            /**
+             * Tombstoned Facts
+             * @default []
+             */
+            tombstoned_facts: string[];
+            /**
+             * Stale Units
+             * @default []
+             */
+            stale_units: string[];
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "applied" | "rejected";
+        };
         JsonValue: unknown;
         /** KnowledgeAnswer */
         KnowledgeAnswer: {
@@ -1407,6 +1834,59 @@ export interface components {
              */
             extractor_version: string;
         };
+        /**
+         * ModelSettingsInput
+         * @description Operator input. ``api_key`` is a SecretStr so it cannot leak through reprs.
+         */
+        ModelSettingsInput: {
+            /**
+             * Provider
+             * @constant
+             */
+            provider: "openai-compatible";
+            /** Base Url */
+            base_url: string;
+            /** Model */
+            model: string;
+            /**
+             * Api Key
+             * Format: password
+             */
+            api_key: string;
+        };
+        /**
+         * ModelSettingsView
+         * @description Safe projection: no key, only ``key_hint`` (last four characters).
+         */
+        ModelSettingsView: {
+            /** Configured */
+            configured: boolean;
+            /**
+             * Provider
+             * @default null
+             */
+            provider: "openai-compatible" | null;
+            /**
+             * Base Url
+             * @default null
+             */
+            base_url: string | null;
+            /**
+             * Model
+             * @default null
+             */
+            model: string | null;
+            /**
+             * Key Hint
+             * @default null
+             */
+            key_hint: string | null;
+            /**
+             * Updated At
+             * @default null
+             */
+            updated_at: string | null;
+        };
         /** NoteOriginal */
         NoteOriginal: {
             /**
@@ -1594,6 +2074,15 @@ export interface components {
             /** Goal */
             goal: string;
         };
+        /** ProviderProbe */
+        ProviderProbe: {
+            /** Ok */
+            ok: boolean;
+            /** Detail */
+            detail: string;
+            /** Latency Ms */
+            latency_ms: number;
+        };
         /** ProviderState */
         ProviderState: {
             /**
@@ -1616,6 +2105,45 @@ export interface components {
              * @default 0
              */
             request_count: number;
+        };
+        /** ReviewFact */
+        ReviewFact: {
+            /** Ref */
+            ref: string;
+            /** Commit Sha */
+            commit_sha: string;
+            /**
+             * Fact Id
+             * Format: uuid
+             */
+            fact_id: string;
+            /** Expected Version */
+            expected_version: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "reviewed" | "disputed";
+            /**
+             * Description
+             * @default null
+             */
+            description: string | null;
+            /**
+             * Overlay Hash
+             * @default null
+             */
+            overlay_hash: string | null;
+            /**
+             * Overlay Generation
+             * @default null
+             */
+            overlay_generation: number | null;
+            /**
+             * Snapshot Id
+             * @default null
+             */
+            snapshot_id: string | null;
         };
         /** ReviewMapItem */
         ReviewMapItem: {
@@ -1680,6 +2208,75 @@ export interface components {
             score: number;
             /** Matched Terms */
             matched_terms: string[];
+        };
+        /** SemanticUnit */
+        SemanticUnit: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            /** Ref */
+            ref: string;
+            /** Commit Sha */
+            commit_sha: string;
+            /**
+             * Overlay Hash
+             * @default null
+             */
+            overlay_hash: string | null;
+            /**
+             * Overlay Generation
+             * @default null
+             */
+            overlay_generation: number | null;
+            kind: components["schemas"]["UnitKind"];
+            /** Title */
+            title: string;
+            /** Summary */
+            summary: string;
+            /**
+             * Flow
+             * @default []
+             */
+            flow: string[];
+            /**
+             * Evidence Ids
+             * @default []
+             */
+            evidence_ids: string[];
+            /**
+             * Dependency Ids
+             * @default []
+             */
+            dependency_ids: string[];
+            /**
+             * Model Tag
+             * @default null
+             */
+            model_tag: string | null;
+            /**
+             * Model Digest
+             * @default null
+             */
+            model_digest: string | null;
+            /** @default observed */
+            status: components["schemas"]["UnitState"];
+            /**
+             * Version
+             * @default 1
+             */
+            version: number;
+            /**
+             * Supersedes Id
+             * @default null
+             */
+            supersedes_id: string | null;
         };
         /** SkillDetailView */
         SkillDetailView: {
@@ -2149,6 +2746,16 @@ export interface components {
              */
             output_tokens: number | null;
         };
+        /**
+         * UnitKind
+         * @enum {string}
+         */
+        UnitKind: "system" | "feature" | "code";
+        /**
+         * UnitState
+         * @enum {string}
+         */
+        UnitState: "observed" | "inferred" | "reviewed" | "disputed" | "superseded" | "stale";
         /** VersionRequest */
         VersionRequest: {
             /** Expected Version */
@@ -2202,6 +2809,24 @@ export interface components {
              * Format: date-time
              */
             timestamp: string;
+        };
+        /** ExtractionCall */
+        ExtractionCall: {
+            /**
+             * Call Id
+             * Format: uuid
+             */
+            call_id: string;
+            /**
+             * Item Id
+             * Format: uuid
+             */
+            item_id: string;
+            scope: components["schemas"]["FactScope"];
+            /** Model Tag */
+            model_tag: string;
+            /** Model Digest */
+            model_digest: string;
         };
         /**
          * FactStatus
@@ -3212,6 +3837,339 @@ export interface operations {
             };
         };
     };
+    get_models_api_v1_settings_models_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelSettingsView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    save_models_api_v1_settings_models_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelSettingsInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelSettingsView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    delete_models_api_v1_settings_models_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelSettingsView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    test_models_api_v1_settings_models_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderProbe"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    chat_api_v1_chat_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatReply"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     project_events_api_v1_projects__project_id__events_get: {
         parameters: {
             query: {
@@ -3258,6 +4216,327 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    get_facts_api_v1_projects__project_id__facts_get: {
+        parameters: {
+            query: {
+                ref: string;
+                commit: string;
+                overlay?: string | null;
+                generation?: number | null;
+                snapshot?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FactsView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    get_fact_history_api_v1_projects__project_id__facts_history_get: {
+        parameters: {
+            query: {
+                ref: string;
+                subject: string;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FactHistoryView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    invalidate_facts_api_v1_projects__project_id__facts_invalidate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvalidateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvalidationView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    review_fact_api_v1_projects__project_id__facts_review_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewFact"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphFact"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

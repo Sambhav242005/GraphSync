@@ -308,3 +308,15 @@ Capability grant/policy version / outstanding request: existing local operator b
 Actual commands and results / artifacts: 151 backend unittest checks passed with 7 optional skips. `npx tsc --noEmit` and `npm run build` passed. Live Playwright passed the new `studio` flow and the existing fixture, live board, plans, events, graph and skills flows; GitHub import was not rerun because it requires network access. The studio browser pass used real Ollama inference for routing, extraction, synthesis and skill ranking. Light, dark, focus, narrow-layout, scope-denial and answer-fallback captures are in .graphsync/evidence/studio.
 Known uncertainty / clarification / next step: T23 still lacks optional cross-branch fact comparison and grant-bound MCP retrieval. T26 still lacks a full System projection and branch-diff visualization. T36 remains bounded to 64 source files and eight extraction packets per revision. The semantic extractor can abstain or paraphrase quotes; the answer pipeline labels that state as a fallback and keeps bounded evidence visible. The lead commit 12c3830 was fast-forward merged to main after these checks.
 ```
+
+### Full-factory completion wave 1 (in progress)
+
+```text
+Task ID / state / attempt: T22, T29, T36, hosted-provider and chatbot / running / 1
+Agent / worktree / branch / base SHA / head SHA / target: lead plus three specialist agents / isolated worktrees under .local/share/opencode/worktree/2b7313 / codex/full-factory-build and agent/* / 92ba1e1 / pending / main after integration
+Changed paths / evidence spans / snapshot: docs/CONTRACT_HOSTED.md freezes the OpenAI-compatible settings and chat wire contract. Agent H owns hosted provider/backend files, Agent U owns Settings and Chat UI files, Agent K owns graph facts/incremental/semantic backend files. Shared contracts, migrations registry, generated types, main.py and workspace.tsx stay with lead.
+Decisions and dependencies (scope + status): user chose OpenAI-compatible hosted provider, server-only key entry through Settings UI, and GraphSync MCP tools for the large-model chatbot. Small local models remain d1-omni for decisions and openbmb/minicpm5 for KG extraction/synthesis. Completion proceeds in three-agent waves; no task is marked verified until its diff is integrated and checked on the lead branch.
+Capability grant/policy version / outstanding request: existing local operator authentication and same-origin proxy rules. No hosted key was supplied during this wave; the hosted adapter must be testable with a fake transport.
+Actual commands and results / artifacts: wave 1 agents launched in isolated worktrees. Lead has not integrated or verified any wave 1 code yet.
+Known uncertainty / clarification / next step: integrate wave 1, run backend/TypeScript/Playwright checks, then launch wave 2 for remaining execution, capability and verification tasks. Hosted live request needs an operator key and is explicitly out of scope for offline verification.
+```
