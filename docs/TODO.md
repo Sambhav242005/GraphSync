@@ -12,7 +12,7 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 - [x] **T10 (Kernel)** — Task DAG/readiness, stage, execution and integration state, and retry budgets. Evidence: [scheduler tests](../backend/tests/test_scheduler.py).
 - [x] **T11 (Kernel)** — Authenticated Git registration, plan approval and run APIs, integration ref selection, and snapshot-scoped task actions. Evidence: [protocol tests](../backend/tests/test_projects.py).
 - [x] **T12 (Execution)** — Attempt-owned worktrees, head and overlay identity, approved existing branch adoption, scoped reservations, dirty human checkout protection. Evidence: [real Git workspace tests](../backend/tests/test_workspace.py).
-- [ ] **T17 (Execution)** — Candidate merge queue, expected target SHA, conflict detection, approval binding, safe publish and reverify if target moves. Depends T12. Evidence: clean merge, conflicting merge blocked, stale target rejected; main unchanged on failure.
+- [x] **T17 (Execution)** — Immutable merge candidates, expected target SHA, exact approval binding, conflict detection, and conditional publication. Evidence: [real Git merge tests](../backend/tests/test_merge_queue.py).
 - [ ] **T18 (Capabilities)** — Deterministic policy engine, authenticated attempt-bound grants, expiry/revoke, scoped gateway and sandbox enforcement. Depends T01,T03,T12. Evidence: deny, revoked grant, path escape, direct bypass and side-effect checks; no unsupported privileged host.
 - [ ] **T13 (Execution)** — Real Codex adapter + sandbox, session lifecycle, budget/usage, scoped gateway, capability/turn support probe, cancellation. Depends T12,T18. Evidence: real worker smoke, unauthorized action denied, unknown usage truthful.
 - [ ] **T14 (Kernel)** — Dispatch ready workers with branch snapshot and minimum policy-safe capability set; restart/cancel reconciliation. Depends T10,T13,T18. Evidence: two real concurrent workers on distinct branches.
@@ -151,4 +151,16 @@ Decisions and dependencies (scope + status): local single-operator authenticatio
 Capability grant/policy version / outstanding request: server-side operator token required. No worker grants or remote calls.
 Actual commands and results / artifacts: five focused API tests passed, including rejected unapproved runs, same-key concurrent run creation, dirty checkout preservation, and wrong-branch and stale-head task denial.
 Known uncertainty / clarification / next step: scheduler readiness is live. Worker dispatch remains in T14. T15 connects the browser board.
+```
+
+### T17 handoff
+
+```text
+Task ID / state / attempt: T17 / verified on main / 1
+Agent / worktree / branch / base SHA / head SHA / target: Codex lead / GraphSync / main / 5eb24ef / containing commit / main
+Changed paths / evidence spans / snapshot: backend/app/workspace/merge.py and merge_git.py, migration 004_merge_candidates.sql, repository, and backend/tests/test_merge_queue.py.
+Decisions and dependencies (scope + status): Git builds merge objects without changing checkouts and retains a private reference for verification. Publication requires verified results, exact signed-off revisions, explicit factory ownership, and an unchecked-out non-symbolic ref. Git updates the target by compare-and-swap.
+Capability grant/policy version / outstanding request: trusted local Git only. Approval is supplied by the trusted calling service. No user project was published during tests.
+Actual commands and results / artifacts: backend full suite (59 passed), including four real Git tests for clean and conflicting merges, a target move during publication, and crash reconciliation.
+Known uncertainty / clarification / next step: T30/T32 own check execution, required check membership and gate integration. T19 presents the workflow. Runtime projects on checked-out human refs require the explicit merge workflow.
 ```

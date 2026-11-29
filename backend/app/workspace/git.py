@@ -5,7 +5,7 @@ from hashlib import sha256
 import os
 from pathlib import Path
 import stat
-from subprocess import DEVNULL, run, TimeoutExpired
+from subprocess import CompletedProcess, DEVNULL, run, TimeoutExpired
 
 from pydantic import TypeAdapter
 
@@ -44,14 +44,18 @@ class GitRepository:
             raise GitError("The registered path must be the Git worktree root")
 
     def _git(self, root: Path, *args: str, allowed: tuple[int, ...] = (0,)) -> bytes:
+        return self._git_result(root, *args, allowed=allowed).stdout
+
+    def _git_result(self, root: Path, *args: str, allowed: tuple[int, ...] = (0,)) -> CompletedProcess[bytes]:
         env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
         env["GIT_CONFIG_NOSYSTEM"] = "1"
         env["GIT_CONFIG_GLOBAL"] = os.devnull
         env["GIT_TERMINAL_PROMPT"] = "0"
         env["GIT_OPTIONAL_LOCKS"] = "0"
+        env["GIT_NO_LAZY_FETCH"] = "1"
         try:
             result = run(
-                ["git", "--literal-pathspecs", "-c", f"core.hooksPath={self._disabled_hooks}",
+                ["git", "--no-replace-objects", "--literal-pathspecs", "-c", f"core.hooksPath={self._disabled_hooks}",
                  "-c", "core.fsmonitor=false", "-c", "submodule.recurse=false", "-C", str(root), *args],
                 capture_output=True, stdin=DEVNULL, env=env, timeout=45,
             )
@@ -59,7 +63,7 @@ class GitRepository:
             raise GitError(f"Git {args[0]} could not complete") from error
         if result.returncode not in allowed:
             raise GitError(f"Git {args[0]} failed with exit code {result.returncode}")
-        return result.stdout
+        return result
 
     def head(self, root: Path | None = None) -> str:
         value = self._git(root or self.root, "rev-parse", "--verify", "HEAD^{commit}")

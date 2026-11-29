@@ -1,0 +1,20 @@
+CREATE TABLE merge_candidates (
+    id TEXT NOT NULL,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    source_snapshot_id TEXT NOT NULL,
+    source_sha TEXT NOT NULL,
+    target_ref TEXT NOT NULL,
+    expected_target_sha TEXT NOT NULL,
+    candidate_sha TEXT,
+    candidate_snapshot_id TEXT,
+    checks TEXT CHECK (checks IS NULL OR json_valid(checks)),
+    approval_id TEXT,
+    reason TEXT,
+    state TEXT NOT NULL CHECK (state IN ('checking', 'blocked', 'verified', 'approved', 'publishing', 'published', 'stale')),
+    version INTEGER NOT NULL CHECK (version > 0),
+    PRIMARY KEY (project_id, id),
+    FOREIGN KEY (project_id, source_snapshot_id) REFERENCES snapshots(project_id, id),
+    FOREIGN KEY (project_id, candidate_snapshot_id) REFERENCES snapshots(project_id, id),
+    CHECK ((candidate_sha IS NULL) = (candidate_snapshot_id IS NULL)),
+    CHECK (state NOT IN ('approved', 'publishing', 'published') OR approval_id IS NOT NULL)
+) STRICT;

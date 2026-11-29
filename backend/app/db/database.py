@@ -13,6 +13,7 @@ MIGRATIONS = (
     MIGRATION_ROOT / "001_foundation.sql",
     MIGRATION_ROOT / "002_workspace.sql",
     MIGRATION_ROOT / "003_projects.sql",
+    MIGRATION_ROOT / "004_merge_candidates.sql",
 )
 
 
