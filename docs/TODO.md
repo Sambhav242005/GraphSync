@@ -1,13 +1,12 @@
 # TODO.md — Implementation backlog v2
 
-All tasks unstarted in this specification. IDs retained where practical from v1; new tasks added. Each task has primary owner, dependencies and real evidence. Do not silently mark complete or change contracts. Split tasks into child IDs if necessary. PLAN defines ownership.
+Each task has a primary owner, dependencies, and verification evidence. Record completion and approved contract changes. Split tasks into child IDs if necessary. PLAN defines ownership.
 
 ## Gate 0 — Foundation
-- [ ] **T00 (Lead)** — Freeze v2 contracts, repo layout, ownership, integration ref, API/event/schema and model/capability ports, dependency pins. Depends none. Evidence: bootstrap, type/schema validation.
+- [x] **T00 (Lead)** — Freeze v2 contracts, repo layout, ownership, integration ref, API/event/schema and model/capability ports, dependency pins. Evidence: [bootstrap and contract validation](../README.md#development).
 - [ ] **T01 (Kernel)** — SQLite migrations and repos for project/run/task/attempt/refs/snapshots/graph/evidence/policy/grants/usage/events; transactional outbox. Depends T00. Evidence: migrations, isolation and recovery tests.
 - [ ] **T02 (UI)** — Next.js shell, design tokens, project selector, branch-aware typed client, fixtures labeled. Depends T00. Evidence: screenshot and keyboard checks.
-- [ ] **T03 (Integration)** — Pin RTK, optional Gortex baseline adapter, parser dependencies, SDK/model health probes and license notices. Depends T00. Evidence: real command/query smoke, unavailable state.
-- [ ] **T04 (Eval)** — Freeze dataset, independent gold schema, configurations B/D, same budgets and private grader. Depends T00. Evidence: fixture hash and scorer tests.
+- [ ] **T03 (Integration)** — Pin RTK, parser dependencies, Gemini SDK and opt-in one-request smoke test and license notices. Depends T00. Evidence: real command/parser smoke, unavailable state.
 
 ## Gate 1 — Branch-aware factory
 - [ ] **T10 (Kernel)** — Task DAG/readiness, stage/state/integration status, retry budget. Depends T01. Evidence: cycle/invalid transition/recovery tests.
@@ -45,18 +44,13 @@ All tasks unstarted in this specification. IDs retained where practical from v1;
 - [ ] **T32 (Kernel)** — Test/repair/optimization and merge gating; integrate only verified candidate/approved exception. Depends T14,T17,T30. Evidence: failed check repair, integration state distinct from branch completion.
 - [ ] **T33 (UI)** — Workforce/status, context/manifest timeline, branch/usage, integration health. Depends T02,T13,T25,T37. Evidence: real session and usage source labels.
 
-## Gate 4 — FactoryBench (research scope only)
-- [ ] **T40 (Eval)** — Strong B=Gortex+RTK with native memory/retrieval, D=GraphSync own graph+RTK System1+2; optional C=GraphSync autoregressive-only, A=conventional. Same fixtures/model/budgets/branches; independent sessions. Depends T04,T03,T23,T35. Evidence: pinned configs and actual runs.
-- [ ] **T41 (Eval)** — Target 100 machine-gradable questions, held-out subset allowed, branch-aware exact/set match, abstention. Depends T04. Evidence: frozen gold and scope-specific grader.
-- [ ] **T42 (Eval)** — Measured model usage incl maintenance, payload estimates separately, accuracy, tokens/correct, retrieval time, System 1 costs/latency if available, failures. Depends T40,T41. Evidence: independently reproducible aggregation, unknown not zero.
-- [ ] **T43 (Eval)** — 20 controlled freshness changes incl branch-local/merge/revert/conflict; before/after and unaffected scope; separate graph vs agent answer. Depends T25,T41. Evidence: expected values and revisions, propagation timing.
-- [ ] **T44 (UI/Eval)** — B/D comparison, optional C/A, actual result drilldown/export, freshness. Depends T42,T43,T02. Evidence: real run data or conspicuously labeled fixture.
-- [ ] **T45 (Eval)** — Repeated paired sessions within budget, all failures/timeouts retained, disclose sample and limits. Depends T42,T43. Evidence: immutable raw results; no invented claims.
+## Gate 4 - Hackathon comparison
+- [ ] **T40 (Lead/QA)** - Run one real issue with conventional tools and GraphSync per SPEC. Depends T03,T23. Evidence includes diffs, acceptance results, Gemini usage, time and failures.
 
 ## Gate 5 — Integration and delivery
-- [ ] **T50 (Lead/QA)** — End-to-end project → plan → parallel branches → minimal grants → graph → human Q&A → branch change → clarification → merge/preview → benchmark. Depends T15,T16,T19,T25,T27,T31,T32,T39,T44. Evidence: real walkthrough.
+- [ ] **T50 (Lead/QA)** — End-to-end project → plan → parallel branches → minimal grants → graph → human Q&A → branch change → clarification → merge/preview → real-task comparison. Depends T15,T16,T19,T25,T27,T31,T32,T39,T40. Evidence: real walkthrough.
 - [ ] **T51 (QA)** — Independent security/recovery/branch/screenshot tests, access isolation, grants, secrets, accessibility, model failures. Depends T50. Evidence: actual reports, limitations recorded.
-- [ ] **T52 (Lead)** — Demo instructions, third-party credit, pins, measured pitch evidence and explicit unsupported features. Depends T45,T50,T51.
+- [ ] **T52 (Lead)** — Demo instructions, third-party credit, pins, measured pitch evidence and explicit unsupported features. Depends T50,T51.
 
 ## Future research / non-goals
 - [ ] Annotated collective KG extraction quality and broader semantic accuracy study.
@@ -73,4 +67,16 @@ Decisions and dependencies (scope + status):
 Capability grant/policy version / outstanding request:
 Actual commands and results / artifacts:
 Known uncertainty / clarification / next step:
+```
+
+### T00 handoff
+
+```text
+Task ID / state / attempt: T00 / completed / 1
+Agent / worktree / branch / base SHA / head SHA / target: Codex lead / GraphSync / main / b23a3eaccfe9dc1972388ad04b139246d16d061c / containing commit / main
+Changed paths / evidence spans / snapshot: backend/app/contracts, backend/app/main.py, frontend/lib/api.generated.ts, frontend/app/tokens.css, dependency manifests, and v2 docs.
+Decisions and dependencies (scope + status): local development on main. GraphSync owns its code intelligence engine. Gortex serves as a product reference. User scope confirmed.
+Capability grant/policy version / outstanding request: bootstrap uses local Git and package installation. No factory grants issued.
+Actual commands and results / artifacts: locked offline Python contract suite (4 passed), TypeScript strict check, OpenAPI generation, Git worktree inventory, RTK 1.2.0 and Codex CLI version probes.
+Known uncertainty / clarification / next step: provider and sandbox enforcement are unverified. T01 owns persistence, T02 owns the web shell, and T03 owns parser and integration probes.
 ```

@@ -1,0 +1,13 @@
+.venv/
+.graphsync/
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+test-results/
+playwright-report/

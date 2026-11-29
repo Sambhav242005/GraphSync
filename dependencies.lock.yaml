@@ -1,0 +1,9 @@
+# Package versions, transitive pins and hashes are recorded in these manifests.
+python: backend/uv.lock
+frontend: frontend/package-lock.json
+toolchains:
+  python: "3.12.16"
+  uv: "0.13.10"
+  git: "2.56.0.windows.4"
+  node: "26.12.1"
+  npm: "11.20.0"

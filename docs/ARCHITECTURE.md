@@ -61,16 +61,14 @@ graphsync/
       context/              # manifests, subscriptions, invalidation
       capabilities/         # catalog, policy, grants, enforcement gateway
       notifications/        # clarification and deduplication
-      integrations/         # rtk, optional gortex, models, mcp, skills
+      integrations/         # rtk, models, mcp, skills
       verification/         # builds/tests/preview/artifacts
       telemetry/            # outbox/SSE/model usage
     tests/
   frontend/
     app/ components/ lib/ tests/
     features/               # board, agents, architecture, knowledge, branches,
-                            # decisions, capabilities, verification, benchmarks
-  factorybench/
-    fixtures/ adapters/ private_grader/ runner.py metrics.py results/
+                            # decisions, capabilities, verification
   scripts/ dependencies.lock.yaml THIRD_PARTY_NOTICES.md .env.example
 ```
 Lead owns contracts and migrations; modules communicate via typed ports, not each other's private tables. No shared mutable state in UI. Python 3.12+ proposed, uv; Next.js/TypeScript/Bun. Pin actual compatible versions at setup.
@@ -105,7 +103,6 @@ SQLite local disk, WAL, foreign keys, bounded busy timeout, migrations, one logi
 | artifacts | id, project, snapshot/commit, task, kind, safe path, hash, created_at |
 | events | seq, project, run, kind, branch/ref/snapshot, actor, payload, timestamp; durable outbox |
 | usage | call_id, provider, model, category, input/output, cached_input_subset, count_source, duration, local resource telemetry? |
-| benchmark_runs | id, config, dataset_hash, state, immutable result artifact |
 
 Use evidence states proposed/observed/verified/disputed/superseded/retracted; validity and freshness separate. A verified approved decision is not verified implementation. A project-wide decision is shared only if authorized and explicitly scoped; code, operational status and unmerged claims are scoped to snapshots. Use content-addressed dedup and base+delta materialization or full small snapshots initially. Do not copy entire graph per edit if avoidable; prove correctness first. Snapshot queries must resolve effective records including deletions/tombstones and historical branch commits. Never union all branch facts by default.
 
@@ -176,16 +173,16 @@ All project routes scoped/authenticated; optimistic expected_version, idempotenc
 | POST /internal/tools/invoke | Attempt-authenticated gateway only |
 | GET /projects/{p}/clarifications; POST /projects/{p}/clarifications/{c}/answer | Inbox + approved decision |
 | GET /projects/{p}/verification; GET /projects/{p}/artifacts/{id} | Actual tests and safe artifacts |
-| GET /projects/{p}/integrations; GET/POST /projects/{p}/benchmarks; GET /projects/{p}/benchmarks/{id} | Health/evals/export |
+| GET /projects/{p}/integrations | Integration health |
 | GET /projects/{p}/events | SSE snapshot/replay after Last-Event-ID |
 
 Example event:
 ```json
 {"seq":42,"project_id":"p1","kind":"knowledge.fact.changed","ref":"refs/heads/feat/auth","snapshot_id":"snap-18","graph_revision":8,"actor_id":"backend-01","payload":{"fact_id":"f12","supersedes_id":"f09","affected_attempts":["a3"],"visibility":"branch_local","evidence_ref":"note-17"}}
 ```
-Event kinds: task.changed, agent.state.changed, branch.head.changed, worktree.overlay.changed, reservation.changed, merge.candidate.changed, merge.published, note.created, graph.index.changed, knowledge.fact.changed, knowledge.extraction.failed, semantic.invalidated, context.invalidated/delivered/ack, capability.selected/granted/denied/revoked, tool.invoked, clarification.created/answered, verification.completed, usage.recorded, integration.health.changed, benchmark.completed. Atomic domain mutation + outbox; SSE dedup by sequence, snapshot on gap, scoped stream (no cross-project leaks). UI shows disconnected/stale.
+Event kinds: task.changed, agent.state.changed, branch.head.changed, worktree.overlay.changed, reservation.changed, merge.candidate.changed, merge.published, note.created, graph.index.changed, knowledge.fact.changed, knowledge.extraction.failed, semantic.invalidated, context.invalidated/delivered/ack, capability.selected/granted/denied/revoked, tool.invoked, clarification.created/answered, verification.completed, usage.recorded, integration.health.changed. Atomic domain mutation + outbox; SSE dedup by sequence, snapshot on gap, scoped stream (no cross-project leaks). UI shows disconnected/stale.
 
 ## 8. Dependencies and verification
-RTK supported command wrappers only, raw test artifacts separately and no duplicate side effects. Gortex optional baseline/adapter via documented interfaces; never modify its internal DB; graph scope not FS security. Pin release/checksums/license, no auto-run unreviewed updates. Model interfaces/license/runtime verified on install, show health/fallback. Use Git and established parsing/SDK libraries; no full Gortex reimplementation. Docker/OS sandbox network/volume rules and server-side credentials; separate preview origin, safe artifact resolution. No provider secrets in notes, logs or worker environment unless explicit narrow credential is required and policy permits.
+Use RTK only for supported command wrappers. Retain raw test artifacts and avoid duplicating side effects. Pin releases, checksums, and licenses. Verify model interfaces, licensing, and runtime on install and expose adapter health. Use Git and established parsing libraries for GraphSync's own graph. Enforce network and volume scope at the sandbox, keep credentials server-side, and serve previews on a separate origin with safe artifact resolution. Keep provider secrets out of notes, logs, and worker environments unless policy permits a required, narrowly scoped credential.
 
-Independent FactoryBench per SPEC: frozen fixtures/gold, same inputs across configurations, model usage incl maintenance, local System 1 costs separately, measured/estimated labels, raw immutable runs. No hidden tests in worker mounts. Normal tests cover branch isolation, merge conflicts, evidence scope, stale graph, policy deny/revoke/path escape, clarification, event replay, adapter failure. These are engineering checks not extra research benchmarks.
+Use the Gemini SDK through a backend adapter with a server-only key, a hard request budget checked before dispatch, bounded input and output, and no retries on rate or quota errors. Run routine tests offline. Preserve normal tests for branch isolation, merge conflicts, evidence scope, stale graph, policy enforcement, clarification, event replay and adapter failure. Store the real-task comparison with revision-linked verification evidence.
