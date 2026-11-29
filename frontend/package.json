@@ -6,7 +6,7 @@
     "dev": "next dev --hostname 127.0.0.1",
     "build": "next build",
     "start": "next start",
-    "test": "playwright test"
+    "test": "playwright test && node --test tests/server-workspace.test.mts"
   },
   "dependencies": {
     "next": "16.4.6",

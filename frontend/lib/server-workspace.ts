@@ -6,14 +6,23 @@ export function workspaceApiOrigin(): string | undefined {
   if (/^\d{1,5}$/.test(port) && Number(port) > 0 && Number(port) <= 65_535) return `http://127.0.0.1:${port}`;
 }
 
+/**
+ * The browser origin allowed to use the workspace proxy.
+ *
+ * Embarko is the access gate: a Private app requires an authorized member
+ * sign-in before the app is reached, while a Public app is open to anyone
+ * with the link. Embarko omits its member identity headers on a Public app,
+ * so the proxy must not depend on them. It still binds to the configured app
+ * host and the proxy rechecks same-origin requests, which keeps loopback
+ * development and hosted deployments isolated from unrelated hosts.
+ */
 export function workspaceClientOrigin(request: Request): string | undefined {
   const host = request.headers.get("host") ?? "";
   const hosted = process.env.GRAPHSYNC_PUBLIC_ORIGIN;
   if (!hosted) {
     return loopbackHost.test(host) ? `http://${host}` : undefined;
   }
-  if (hosted && embarkoOrigin.test(hosted) && new URL(hosted).host === host &&
-      request.headers.get("x-embarko-visitor") === "member" && request.headers.get("x-embarko-user-id")) {
+  if (embarkoOrigin.test(hosted) && new URL(hosted).host === host) {
     return hosted;
   }
 }

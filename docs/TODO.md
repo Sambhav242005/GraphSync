@@ -284,3 +284,15 @@ Capability grant/policy version / outstanding request: existing local operator a
 Actual commands and results / artifacts: 10 focused backend checks, 8 database checks, 7 decision-selector checks, TypeScript, and the live Playwright skills flow passed. Browser evidence in .graphsync/evidence/skills covers both themes, keyboard focus, narrow layout and stale-snapshot denial. Clef and Jev wire formats passed offline transport checks.
 Known uncertainty / clarification / next step: no live Cloudflare request was made in this environment. Broader capability catalog, worker delivery, and grant lifecycle remain open under T34 and T37.
 ```
+
+### Hosted public workspace handoff
+
+```text
+Task ID / state / attempt: Hosting access policy / implemented on main / 1
+Agent / worktree / branch / base SHA / head SHA / target: OpenCode Hy4 Flash Free / GraphSync / main / dc494cf / containing commit / main
+Changed paths / evidence spans / snapshot: frontend/lib/server-workspace.ts:9-24 (hosted origin guard no longer requires Embarko member headers); frontend/tests/server-workspace.test.mts; frontend/package.json test script; README.md:42-48.
+Decisions and dependencies (scope + status): operator chose full public access. Embarko's Private/Public setting is the single access gate: Private still requires a member sign-in before the app is reached; Public grants every visitor with the URL full workspace access, including imports, plan approvals/runs, task changes and source commits. The proxy still requires the configured app host and rechecks same-origin requests, so foreign hosts and cross-site writes remain denied. No backend token or API change was needed; the shared server-side token is unchanged and never reaches the browser.
+Capability grant/policy version / outstanding request: approved policy expansion for the hosted app only. Local development and the API's local operator bearer requirement are unchanged. No worker grants.
+Actual commands and results / artifacts: node --test tests/server-workspace.test.mts (3 passed: loopback hosts, hosted with and without member headers, invalid hosted origin). npm run build passed TypeScript and the Next production build. Full Playwright suite could not start because an existing `next dev` server on port 3000 holds the shared .next dev lock; this was not forced. End-to-end production smoke on an isolated port with a temporary API and database returned HTTP 200 `[]` for `/api/workspace/projects` with Host `graphsync.embarko.app` and HTTP 403 `workspace_host_denied` for `evil.example.com`.
+Known uncertainty / clarification / next step: the Embarko app must still be switched from Private to Public in the operator's signed-in Embarko console; that external setting was not changed here. The full Playwright suite should be rerun after the existing local dev server is stopped. Deploying Public exposes all hosted projects to anyone with the link.
+```
