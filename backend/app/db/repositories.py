@@ -467,6 +467,12 @@ class Events:
             for row in rows
         ]
 
+    def head(self) -> int:
+        """Return the latest project-local sequence in this transaction."""
+        return self._connection.execute(
+            "SELECT COALESCE(MAX(seq), 0) FROM events WHERE project_id = ?", (str(self._project_id),),
+        ).fetchone()[0]
+
 
 class UnitOfWork:
     def __init__(self, connection: sqlite3.Connection, project_id: UUID) -> None:
