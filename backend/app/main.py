@@ -16,13 +16,19 @@ from .api.events import router as events_router
 from .api.graph import router as graph_router
 from .api.graph_edit_branch import router as graph_edit_branch_router
 from .api.graph_search import router as graph_search_router
+from .api.knowledge import models_router, router as knowledge_router
 from .api.notes import router as notes_router
 from .api.projects import router as projects_router
 from .api.skills import router as skills_router
 from .capabilities.skills import SkillDetailView, SkillListView, SkillRankView, SkillSelectionView, SkillService
 from .contracts.domain import ApiError, Event, Evidence, GraphRecord, Health, Project, Snapshot, Task, Usage
 from .db import Database, WriteConflict
+from .integrations.ollama import LocalModels
+from .knowledge.ask_service import KnowledgeService
+from .knowledge.ask_types import KnowledgeAnswer, KnowledgeComparison
 from .knowledge.graph import GraphService
+from .knowledge.history import HistoryService
+from .knowledge.history_types import ChangeDetail, MapHistoryView, MapItem, MapView, TimelineView
 from .knowledge.overlay import GraphOverlayService
 from .knowledge.search import GraphSearchService
 from .knowledge.source_edit import GraphSourceService
@@ -43,6 +49,10 @@ async def lifespan(app: FastAPI):
     app.state.graph_overlay_service = GraphOverlayService(GraphSourceService(database, app.state.graph_service))
     app.state.graph_search = GraphSearchService(app.state.graph_service)
     app.state.skill_service = SkillService(database, app.state.project_service)
+    app.state.history_service = HistoryService(database, app.state.project_service)
+    app.state.knowledge_service = KnowledgeService(
+        database, app.state.graph_service, app.state.skill_service, app.state.history_service,
+    )
     yield
 
 
@@ -54,6 +64,8 @@ app.include_router(graph_edit_branch_router)
 app.include_router(graph_search_router)
 app.include_router(notes_router)
 app.include_router(skills_router)
+app.include_router(knowledge_router)
+app.include_router(models_router)
 
 
 def _error(status: int, code: str, message: str, *, retryable: bool = False) -> JSONResponse:
@@ -99,6 +111,8 @@ def contract_openapi() -> dict:
     models = (
         ApiError, Event, Evidence, GraphRecord, Health, Project, Snapshot, Task, Usage,
         SkillDetailView, SkillListView, SkillRankView, SkillSelectionView,
+        TimelineView, ChangeDetail, MapView, MapItem, MapHistoryView,
+        KnowledgeAnswer, KnowledgeComparison, LocalModels,
     )
     _, definitions = models_json_schema(
         [(model, "serialization") for model in models], ref_template="#/components/schemas/{model}"

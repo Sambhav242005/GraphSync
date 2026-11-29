@@ -5,7 +5,7 @@ import type {
 import type { components } from "./api.generated";
 import type {
   SkillDetailView, SkillListView, SkillRankInput, SkillRankView,
-  SkillSelectionInput, SkillSelectionView,
+  SkillSelectionInput, SkillSelectionView, SkillSourceChange, SkillSourceInput,
 } from "./skills";
 
 export class WorkspaceError extends Error {
@@ -14,7 +14,7 @@ export class WorkspaceError extends Error {
   }
 }
 
-async function request<T>(path: string, signal?: AbortSignal, body?: object,
+export async function request<T>(path: string, signal?: AbortSignal, body?: object,
   method: "POST" | "PATCH" = "POST", headers?: Record<string, string>): Promise<T> {
   const response = await fetch(path, {
     signal,
@@ -203,6 +203,36 @@ export async function rankSkills(scope: BoardScope, input: SkillRankInput) {
   if (!sameScope(view?.scope, scope) || !Array.isArray(view.selected_paths) ||
       view.selected_paths.some((path) => !/^[^\s]+$/.test(path))) {
     throw new WorkspaceError(409, "The ranking response did not match the selected branch revision.");
+  }
+  return view;
+}
+
+export async function addSkillSource(scope: BoardScope, input: SkillSourceInput) {
+  const view = await request<SkillListView>(`${skillsUrl(scope)}/sources`, undefined, {
+    snapshot_id: scope.id, ref: scope.ref, commit_sha: scope.commit_sha, ...input,
+  });
+  if (!sameScope(view?.scope, scope) || !Array.isArray(view.sources)) {
+    throw new WorkspaceError(409, "The source response did not match the selected branch revision.");
+  }
+  return view;
+}
+
+export async function refreshSkillSource(scope: BoardScope, input: SkillSourceChange) {
+  const view = await request<SkillListView>(`${skillsUrl(scope)}/sources/refresh`, undefined, {
+    snapshot_id: scope.id, ref: scope.ref, commit_sha: scope.commit_sha, ...input,
+  });
+  if (!sameScope(view?.scope, scope) || !Array.isArray(view.sources)) {
+    throw new WorkspaceError(409, "The refreshed source did not match the selected branch revision.");
+  }
+  return view;
+}
+
+export async function removeSkillSource(scope: BoardScope, input: SkillSourceChange) {
+  const view = await request<SkillListView>(`${skillsUrl(scope)}/sources/remove`, undefined, {
+    snapshot_id: scope.id, ref: scope.ref, commit_sha: scope.commit_sha, ...input,
+  });
+  if (!sameScope(view?.scope, scope) || !Array.isArray(view.sources)) {
+    throw new WorkspaceError(409, "The source response did not match the selected branch revision.");
   }
   return view;
 }

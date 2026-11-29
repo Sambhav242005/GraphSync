@@ -13,6 +13,7 @@ from app.contracts.domain import (
     BranchRef, Contract, Event, EventKind, Evidence, GraphRecord, Project, Snapshot, Task, Usage,
 )
 from app.contracts.ports import Grant
+from app.knowledge.semantic_store import SemanticStore
 from app.projects.store import ProjectStore
 
 from .capability_audit import CapabilityAudit
@@ -496,6 +497,7 @@ class Events:
 
 class UnitOfWork:
     def __init__(self, connection: sqlite3.Connection, project_id: UUID) -> None:
+        self.connection = connection
         self.projects = Projects(connection, project_id)
         self.runs = Runs(connection, project_id)
         self.tasks = Tasks(connection, project_id)
@@ -518,3 +520,4 @@ class UnitOfWork:
         self.capability_audit = CapabilityAudit(connection, project_id)
         self.extractions = ExtractionResults(connection, project_id)
         self.skill_selections = SkillSelections(connection, project_id)
+        self.semantic = SemanticStore(connection, project_id)

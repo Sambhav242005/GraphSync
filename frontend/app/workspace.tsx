@@ -13,6 +13,7 @@ import {
 } from "@/lib/workspace";
 import { PlanWorkbench } from "./plans";
 import { Graph } from "./graph";
+import { Studio, type StudioView, studioPages } from "./studio";
 import { Skills } from "./skills";
 
 const stages: { id: Stage; label: string }[] = [
@@ -48,10 +49,11 @@ function describeProject(project: Project): WorkspaceProject {
 type ProjectResult = { projects: WorkspaceProject[]; selected?: WorkspaceProject } | { error: string };
 type SnapshotSelection = Pick<Snapshot, "id" | "ref">;
 
-export function Workspace({ fixtures, projectId, view = "board" }: {
+export function Workspace({ fixtures, projectId, view = "board", initialRef }: {
   fixtures?: FixtureProject[];
   projectId?: string;
-  view?: "board" | "plans" | "graph" | "skills";
+  view?: "board" | "plans" | "graph" | "skills" | StudioView;
+  initialRef?: string;
 }) {
   const router = useRouter();
   const mode: WorkspaceMode = fixtures ? "fixture" : "live";
@@ -60,7 +62,7 @@ export function Workspace({ fixtures, projectId, view = "board" }: {
   const [healthCheck, setHealthCheck] = useState(0);
   const [projectResult, setProjectResult] = useState<ProjectResult>();
   const [projectCheck, setProjectCheck] = useState(0);
-  const [scope, setScope] = useState<SnapshotSelection>();
+  const [scope, setScope] = useState<SnapshotSelection | undefined>(initialRef ? { id: "", ref: initialRef } : undefined);
   const planApi = useMemo(() => projectId && view === "plans" ? plansFor(projectId) : undefined, [projectId, view]);
 
   useEffect(() => {
@@ -152,6 +154,9 @@ export function Workspace({ fixtures, projectId, view = "board" }: {
               aria-current={view === "plans" ? "page" : undefined}>Plans</Link>}
             {projectId && mode === "live" && <Link href={graphPath(projectId)}
               aria-current={view === "graph" ? "page" : undefined}>Knowledge graph</Link>}
+            {projectId && mode === "live" && Object.entries(studioPages).map(([slug, page]) =>
+              <Link key={slug} href={`/projects/${projectId}/${slug}${scope?.ref ? `?ref=${encodeURIComponent(scope.ref)}` : ""}`}
+                aria-current={view === slug ? "page" : undefined}>{page.title}</Link>)}
             {projectId && mode === "live" && <Link href={skillsPath(projectId)}
               aria-current={view === "skills" ? "page" : undefined}>Project skills</Link>}
           </nav>
@@ -176,8 +181,7 @@ export function Workspace({ fixtures, projectId, view = "board" }: {
             result.selected ? <Board key={result.selected.project.id} selected={result.selected} projects={result.projects}
               mode={mode} scope={scope} view={view === "plans" ? "board" : view}
               onScopeChange={setScope} onRefresh={refreshProjects}
-              onProjectChange={(id) => router.push(view === "skills" ? skillsPath(id) :
-                view === "graph" ? graphPath(id) : boardPath(id))} /> :
+              onProjectChange={(id) => router.push(`/projects/${encodeURIComponent(id)}/${view}`)} /> :
               <Projects projects={result.projects} mode={mode} onRegistered={(id) => router.push(boardPath(id))} />}
         </main>
       </div>
@@ -296,12 +300,13 @@ function Board({ selected, projects, mode, scope, view, onScopeChange, onRefresh
   selected: WorkspaceProject;
   projects: WorkspaceProject[];
   mode: WorkspaceMode;
-  view: "board" | "graph" | "skills";
+  view: "board" | "graph" | "skills" | StudioView;
   scope?: SnapshotSelection;
   onScopeChange: (scope: SnapshotSelection) => void;
   onRefresh: () => void;
   onProjectChange: (id: string) => void;
 }) {
+  const studio = view in studioPages ? view as StudioView : undefined;
   const graph = view === "graph";
   const skills = view === "skills";
   const snapshot = selected.snapshots.find(({ id }) => id === scope?.id) ??
@@ -313,9 +318,9 @@ function Board({ selected, projects, mode, scope, view, onScopeChange, onRefresh
       <header className="page-heading board-heading">
         <div>
           <p className="breadcrumb"><Link href="/projects">Projects</Link><span aria-hidden="true">/</span>{selected.name}</p>
-          <h1>{graph ? "Knowledge graph" : skills ? "Project skills" : "Task board"}</h1>
-          <p>{graph ? "Explore files, definitions, and relationships at the selected Git revision." :
-            skills ? "Review committed skill instructions and select which ones are enabled at this revision." :
+          <h1>{studio ? studioPages[studio].title : graph ? "Knowledge graph" : skills ? "Project skills" : "Task board"}</h1>
+          <p>{studio ? studioPages[studio].description : graph ? "Explore files, definitions, and relationships at the selected Git revision." :
+            skills ? "Review skill sources and choose the instructions available on this branch." :
               "Track tasks for the selected branch and revision."}</p>
         </div>
         <span className="project-context"><span className="project-avatar" aria-hidden="true">{selected.initials}</span>
@@ -350,7 +355,7 @@ function Board({ selected, projects, mode, scope, view, onScopeChange, onRefresh
       </div>
 
       {selected.checkoutDirty && <p className="checkout-note">The repository checkout has uncommitted changes.</p>}
-      {snapshot ? graph ? <Graph key={snapshot.id} snapshot={snapshot} /> :
+      {snapshot ? studio ? <Studio key={snapshot.id + studio} view={studio} snapshot={snapshot} onHeadChange={onRefresh} /> : graph ? <Graph key={snapshot.id} snapshot={snapshot} /> :
         skills ? <Skills key={snapshot.id} snapshot={snapshot} /> :
           <SnapshotBoard key={snapshot.id} mode={mode} snapshot={snapshot} onReset={onRefresh} /> :
         <div className="empty-panel"><h2>No branch snapshots</h2>
@@ -589,6 +594,7 @@ function TaskInspector({ item, snapshot, live, onUpdated, onConflict }: {
       {task.planned_paths.length > 0 && <div><dt>Planned paths</dt><dd>{task.planned_paths.join(", ")}</dd></div>}
       {task.dependency_ids.length > 0 && <div><dt>Dependencies</dt><dd>{task.dependency_ids.join(", ")}</dd></div>}
     </dl>
+    {live && <Link className="scope-refresh" href={`/projects/${snapshot.project_id}/changes?ref=${encodeURIComponent(snapshot.ref)}&task=${task.id}`}>Open branch changes</Link>}
     {live && <TaskActions task={task} snapshot={snapshot} onUpdated={onUpdated} onConflict={onConflict} />}
   </section>;
 }

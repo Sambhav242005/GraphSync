@@ -38,7 +38,10 @@ SOURCE = (
     "def login():\n"
     "    return load_user() + external_helper()\n"
 )
-TOOL_NAMES = {"lookup_symbol", "symbol_references", "trace_relationships", "read_source", "read_shadow_graph", "preview_edit"}
+TOOL_NAMES = {
+    "lookup_symbol", "symbol_references", "trace_relationships", "ask_knowledge", "read_source",
+    "read_shadow_graph", "preview_edit",
+}
 PROMPT_NAMES = {"explain_scope", "assess_impact", "review_edit_preview"}
 
 
@@ -142,7 +145,10 @@ class GraphMCPTests(IsolatedAsyncioTestCase):
             tools = (await client.list_tools()).tools
             self.assertEqual({tool.name for tool in tools}, TOOL_NAMES)
             self.assertTrue(all(tool.annotations.read_only_hint and not tool.annotations.destructive_hint
-                                for tool in tools))
+                                for tool in tools if tool.name != "ask_knowledge"))
+            ask_tool = next(tool for tool in tools if tool.name == "ask_knowledge")
+            self.assertFalse(ask_tool.annotations.read_only_hint)
+            self.assertFalse(ask_tool.annotations.destructive_hint)
             self.assertEqual([str(item.uri) for item in (await client.list_resources()).resources], [RESOURCE_URI])
             self.assertEqual({item.name for item in (await client.list_prompts()).prompts}, PROMPT_NAMES)
 

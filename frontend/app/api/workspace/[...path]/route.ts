@@ -11,6 +11,7 @@ function fail(status: number, code: string, message: string) {
 
 function routeFor(path: string[], method: string): string | null {
   const [group, projectId, resource, recordId, action, operation] = path;
+  if (method === "GET" && path.join("/") === "models/local") return "models/local";
   if (group !== "projects") return null;
   if (path.length === 1 && (method === "GET" || method === "POST")) return "projects";
   if (method === "POST" && path.length === 2 && projectId === "clone") return "projects/clone";
@@ -18,12 +19,17 @@ function routeFor(path: string[], method: string): string | null {
   if (method === "GET" && path.length === 3 && ["branches", "tasks", "events", "plans"].includes(resource)) {
     return `projects/${projectId}/${resource}`;
   }
+  if (resource === "changes" && method === "GET" && (path.length === 3 || (path.length === 4 && recordId === "detail"))) return path.join("/");
+  if (resource === "knowledge" && recordId === "map") {
+    if (method === "GET" && (path.length === 4 || (path.length === 5 && action === "history"))) return path.join("/");
+    if (method === "POST" && path.length === 5 && ["review", "refresh"].includes(action)) return path.join("/");
+  }
   if (resource === "knowledge" && recordId === "graph") {
     if (method === "GET" && path.length === 4) return `projects/${projectId}/knowledge/graph`;
     if (method === "GET" && path.length === 5 && action === "source") {
       return `projects/${projectId}/knowledge/graph/source`;
     }
-    if (method === "POST" && path.length === 5 && (action === "index" || action === "search" || action === "overlays")) {
+    if (method === "POST" && path.length === 5 && ["index", "search", "overlays", "ask", "compare"].includes(action)) {
       return `projects/${projectId}/knowledge/graph/${action}`;
     }
     if (method === "POST" && path.length === 6 && action === "edits" && (operation === "preview" || operation === "commit")) {
@@ -41,6 +47,8 @@ function routeFor(path: string[], method: string): string | null {
     return `projects/${projectId}/${resource}`;
   }
   if (resource === "skills") {
+    if (method === "POST" && recordId === "sources" &&
+        (path.length === 4 || (path.length === 5 && ["refresh", "remove"].includes(action)))) return path.join("/");
     if (method === "GET" && path.length === 3) return `projects/${projectId}/skills`;
     if (method === "GET" && path.length === 4 && recordId === "detail") {
       return `projects/${projectId}/skills/detail`;
@@ -94,7 +102,9 @@ async function forward(request: Request, context: Context) {
   const isGraphIndex = endpoint.endsWith("/knowledge/graph/index");
   const isSkills = endpoint.includes("/skills");
   const isSkillDetail = endpoint.endsWith("/skills/detail");
-  const timeout = endpoint === "projects/clone" ? 100_000 : isGraphIndex ? 60_000 : 10_000;
+  const inference = /\/(ask|compare|skills\/rank)$/.test(endpoint);
+  const mapBuild = endpoint.endsWith("/knowledge/map/refresh");
+  const timeout = inference || mapBuild ? 300_000 : endpoint.includes("/skills/sources") ? 100_000 : endpoint === "projects/clone" ? 100_000 : isGraphIndex ? 60_000 : 10_000;
   const headers = new Headers({
     Authorization: `Bearer ${token}`,
     Accept: isEvents ? "text/event-stream" : "application/json",
@@ -107,6 +117,13 @@ async function forward(request: Request, context: Context) {
     if (cursor) headers.set("Last-Event-ID", cursor);
   }
   const search = new URL(request.url).searchParams;
+  if (request.method === "GET" && (endpoint.includes("/changes") || endpoint.includes("/knowledge/map"))) {
+    for (const key of ["ref", "commit", "parent", "overlay", "generation", "item"]) {
+      const values = search.getAll(key);
+      if (values.length > 1 || (values[0]?.length ?? 0) > 1024) return fail(400, "invalid_scope", "Invalid revision selection.");
+      if (values.length) upstream.searchParams.set(key, values[0]);
+    }
+  }
   if (isEvents || isGraph || isGraphSource || isOverlayRead ||
       (request.method === "GET" && (isSkills || endpoint.endsWith("/tasks")))) {
     for (const key of ["snapshot", "ref", "commit"]) {

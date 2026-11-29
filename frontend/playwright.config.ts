@@ -12,18 +12,20 @@ const plans = process.env.GRAPHSYNC_TEST_LIVE === "plans";
 const graph = process.env.GRAPHSYNC_TEST_LIVE === "graph";
 const github = process.env.GRAPHSYNC_TEST_LIVE === "github";
 const skills = process.env.GRAPHSYNC_TEST_LIVE === "skills";
-const live = process.env.GRAPHSYNC_TEST_LIVE === "1" || events || plans || graph || github || skills;
+const studio = process.env.GRAPHSYNC_TEST_LIVE === "studio";
+const live = process.env.GRAPHSYNC_TEST_LIVE === "1" || events || plans || graph || github || skills || studio;
 const token = process.env.GRAPHSYNC_TEST_TOKEN ??= randomUUID();
 const apiEnvironment = {
   GRAPHSYNC_API_TOKEN: token,
   GRAPHSYNC_DB_PATH: join(tmpdir(), `graphsync-playwright-${randomUUID()}.sqlite3`),
+  ...(studio ? { GRAPHSYNC_SKILL_ROOTS: join(tmpdir(), "graphsync-studio-skills") } : {}),
 };
 
 export default defineConfig({
   testDir: "./tests",
   testMatch: github ? "**/github-import.spec.ts" : plans ? "**/plans.spec.ts" :
-    graph ? "**/graph.spec.ts" : skills ? "**/skills.spec.ts" : events ? "**/event-stream.spec.ts" :
-    live ? "**/live-board.spec.ts" : "**/workspace.spec.ts",
+    graph ? "**/graph.spec.ts" : skills ? "**/skills.spec.ts" : studio ? "**/studio.spec.ts" :
+    events ? "**/event-stream.spec.ts" : live ? "**/live-board.spec.ts" : "**/workspace.spec.ts",
   workers: 1,
   use: { baseURL: origin, viewport: { width: 1440, height: 900 }, colorScheme: "light" },
   webServer: [
