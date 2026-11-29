@@ -330,5 +330,17 @@ Changed paths / evidence spans / snapshot: docs/CONTRACT_WAVE2.md freezes owners
 Decisions and dependencies (scope + status): wave 2 builds on the wave 1 facts and hosted-model foundation. Every view stays bound to one ref/commit. No skill or MCP output expands authority. No task is marked verified until integrated and checked on the lead branch.
 Capability grant/policy version / outstanding request: existing local operator authentication and deterministic policy. No production keys, real Codex process, or hosted provider call is used in routine verification.
 Actual commands and results / artifacts: wave 2 agents launched in isolated worktrees. Lead has not integrated or verified wave 2 code yet.
-Known uncertainty / clarification / next step: wave 2 was integrated after 187 backend tests, TypeScript, production build, and every Playwright mode (fixture, live board, plans, events, graph, studio, chat, skills, living, capabilities) passed. Manifest tables were promoted from lazy DDL to additive migration 013. Wave 3 remains for T40, T50, T51 and T52 with the end-to-end comparison and delivery evidence.
+Known uncertainty / clarification / next step: wave 2 was integrated as 0fff769 after 187 backend tests, TypeScript, production build, and every Playwright mode (fixture, live board, plans, events, graph, studio, chat, skills, living, capabilities) passed. Manifest tables were promoted from lazy DDL to additive migration 013. Wave 3 remains for T40, T50, T51 and T52 with the end-to-end comparison and delivery evidence.
+```
+
+### Full-factory completion wave 3 (in progress)
+
+```text
+Task ID / state / attempt: T40, T50, T51, T52 / running / 1
+Agent / worktree / branch / base SHA / head SHA / target: lead plus three specialist agents / isolated worktrees under .local/share/opencode/worktree/2b7313 / codex/full-factory-build and agent/* / 0fff769 / pending / main after integration
+Changed paths / evidence spans / snapshot: Agent E2E owns comparison harness, end-to-end backend/Playwright tests and docs/COMPARISON.md. Agent QA owns security/recovery tests and docs/QA_REPORT.md. Agent Docs owns docs/DEMO.md and docs/UNSUPPORTED.md. Lead owns README.md, docs/TODO.md and config.
+Decisions and dependencies (scope + status): final verification must be honest about simulated workers, absent hosted keys and absent real Codex process. No fabricated timings, pass values or provider usage. All views remain revision-bound.
+Capability grant/policy version / outstanding request: existing local operator authentication and deterministic policy. No production key or remote deployment is exercised.
+Actual commands and results / artifacts: wave 3 agents launched; lead has not integrated or verified their code yet.
+Known uncertainty / clarification / next step: integrate wave 3, run the complete backend and browser suites, record final evidence, then merge the lead branch to main.
 ```

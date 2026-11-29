@@ -16,7 +16,9 @@ const studio = process.env.GRAPHSYNC_TEST_LIVE === "studio";
 const chat = process.env.GRAPHSYNC_TEST_LIVE === "chat";
 const capabilities = process.env.GRAPHSYNC_TEST_LIVE === "capabilities";
 const living = process.env.GRAPHSYNC_TEST_LIVE === "living";
-const live = process.env.GRAPHSYNC_TEST_LIVE === "1" || events || plans || graph || github || skills || studio || chat || capabilities || living;
+const e2e = process.env.GRAPHSYNC_TEST_LIVE === "e2e";
+const security = process.env.GRAPHSYNC_TEST_LIVE === "security";
+const live = process.env.GRAPHSYNC_TEST_LIVE === "1" || events || plans || graph || github || skills || studio || chat || capabilities || living || e2e || security;
 const token = process.env.GRAPHSYNC_TEST_TOKEN ??= randomUUID();
 const apiEnvironment = {
   GRAPHSYNC_API_TOKEN: token,
@@ -29,6 +31,7 @@ export default defineConfig({
   testMatch: github ? "**/github-import.spec.ts" : plans ? "**/plans.spec.ts" :
     graph ? "**/graph.spec.ts" : skills ? "**/skills.spec.ts" : studio ? "**/studio.spec.ts" : chat ? "**/chat.spec.ts" :
     capabilities ? "**/capabilities.spec.ts" : living ? "**/living.spec.ts" :
+    e2e ? "**/e2e.spec.ts" : security ? "**/security.spec.ts" :
     events ? "**/event-stream.spec.ts" : live ? "**/live-board.spec.ts" : "**/workspace.spec.ts",
   workers: 1,
   use: { baseURL: origin, viewport: { width: 1440, height: 900 }, colorScheme: "light" },
