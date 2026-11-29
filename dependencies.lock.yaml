@@ -7,3 +7,8 @@ toolchains:
   git: "2.56.0.windows.4"
   node: "26.12.1"
   npm: "11.20.0"
+optional_tools:
+  rtk:
+    version: "1.2.0"
+    source: https://github.com/rtk-ai/rtk/releases/tag/v1.2.0
+    windows_x64_winget_executable_sha256: 3eefef1010cb3aa77a20b51a4d185f85c7d9fee0647607f5fa9c20cbd8b4bed2

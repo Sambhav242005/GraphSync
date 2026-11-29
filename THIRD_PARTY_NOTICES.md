@@ -12,3 +12,8 @@ The bootstrap uses FastAPI, Pydantic, Uvicorn, Next.js and React. The pinned pac
 | [Playwright](https://github.com/microsoft/playwright/blob/v1.65.1/LICENSE) | Apache-2.0 |
 | [openapi-typescript](https://github.com/openapi-ts/openapi-typescript/blob/main/LICENSE) | MIT |
 | [TypeScript](https://github.com/microsoft/TypeScript/blob/v5.9.3/LICENSE.txt) | Apache-2.0 |
+| [Tree-sitter Python bindings](https://pypi.org/project/tree-sitter/0.27.0/) | MIT |
+| [Tree-sitter JavaScript grammar](https://pypi.org/project/tree-sitter-javascript/0.25.0/) | MIT |
+| [Tree-sitter TypeScript and TSX grammars](https://pypi.org/project/tree-sitter-typescript/0.23.2/) | MIT |
+| [Google Gen AI SDK](https://pypi.org/project/google-genai/3.6.1/) (optional) | Apache-2.0 |
+| [RTK v1.2.0](https://github.com/rtk-ai/rtk/blob/v1.2.0/DISCLAIMER.md) (external, optional) | Apache-2.0 CLI source. Upstream prebuilt binaries also contain the BUSL-1.1 engine. |
