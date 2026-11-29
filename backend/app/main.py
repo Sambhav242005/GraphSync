@@ -13,10 +13,12 @@ from fastapi.responses import JSONResponse
 from pydantic.json_schema import models_json_schema
 
 from .api.events import router as events_router
+from .api.graph import router as graph_router
 from .api.notes import router as notes_router
 from .api.projects import router as projects_router
 from .contracts.domain import ApiError, Event, Evidence, GraphRecord, Health, Project, Snapshot, Task, Usage
 from .db import Database, WriteConflict
+from .knowledge.graph import GraphService
 from .projects.service import ProjectError, ProjectService
 from .scheduler import SchedulerError
 from .telemetry.replay import ReplayService
@@ -30,12 +32,14 @@ async def lifespan(app: FastAPI):
     app.state.database = database
     app.state.project_service = ProjectService(database)
     app.state.event_replay = ReplayService(database, app.state.project_service)
+    app.state.graph_service = GraphService(database, app.state.project_service)
     yield
 
 
 app = FastAPI(title="GraphSync", version="1.0.0", lifespan=lifespan)
 app.include_router(projects_router)
 app.include_router(events_router)
+app.include_router(graph_router)
 app.include_router(notes_router)
 
 

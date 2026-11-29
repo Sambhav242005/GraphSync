@@ -27,6 +27,7 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 - [ ] **T29 (Indexer)** — Incremental index from commit/overlay, affected dependencies, deletion/tombstone, stale job discard. Depends T28,T16. Evidence: changed file, rename/delete, ref move, branch merge/revert and no stale snapshot publication.
 - [x] **T21 (Cognition)** — Fenced extraction worker, exact typed evidence spans, credential masking, deterministic fallback and abstention. Evidence: [offline extraction tests](../backend/tests/test_extraction.py). Hosted extraction remains disabled by default.
 - [ ] **T22 (Knowledge)** — Four-layer graph storage, fact status/supersession/conflicts, scoped effective snapshot, reverse dependency index. Depends T20,T28,T21. Evidence: old/main/feature values separate, explicit project decision sharing.
+- [x] **T22.1 (Knowledge)** — Publish and read the structural graph for an exact Git revision. Evidence: [real Git and API publication tests](../backend/tests/test_graph_publication.py).
 - [x] **T35 (Cognition)** — Bounded advisory selection, health and versioned deterministic fallback. Evidence: [offline selector tests](../backend/tests/test_decision.py). A hosted decision model remains unconfigured.
 - [ ] **T36 (Knowledge/Cognition)** — Semantic units with source-backed synthesis, System/Feature/Code projections and invalidation. Depends T22,T29,T35. Evidence: readable auth flow, exact source drilldown, stale unit invalidated and regenerated only as needed.
 - [ ] **T23 (Knowledge)** — Hybrid retrieval/graph traversal, routing, compact agent output and human answer with sources/abstention; optional cross-branch compare. Depends T22,T35,T36. Evidence: same evidence for human/agent, no leakage of unmerged fact into integration view.
@@ -200,6 +201,18 @@ Decisions and dependencies (scope + status): server sends a consistent scoped bo
 Capability grant/policy version / outstanding request: existing server-only operator token. No new grant.
 Actual commands and results / artifacts: seven offline replay tests, real FastAPI/Next SSE Playwright, live board fallback and two fixture regressions, production build, and inspected desktop, dark, mobile, and stale screenshots under .graphsync/evidence/t16.
 Known uncertainty / clarification / next step: the current board invalidates and refreshes matching task changes. T29 can consume revision change events for index invalidation.
+```
+
+### T22.1 handoff
+
+```text
+Task ID / state / attempt: T22.1 / verified on main / 1
+Agent / worktree / branch / base SHA / head SHA / target: Knowledge agent and lead / GraphSync / main / 0478130 / containing commit / main
+Changed paths / evidence spans / snapshot: backend/app/knowledge/graph*.py, authenticated graph API, snapshot publication CAS, generated schema and test_graph_publication.py.
+Decisions and dependencies (scope + status): structural facts use T28's own Git and AST/Tree-sitter index, persist via the shared typed evidence tables, and use one exact project/ref/SHA. Unresolved relations remain explicit. Publication stages work outside SQLite and rechecks the ref and graph revision before committing.
+Capability grant/policy version / outstanding request: local operator authentication and Git object reads. No hosted calls or source modifications.
+Actual commands and results / artifacts: six focused backend tests passed. A real HTTP smoke indexed GraphSync's main at e133d16 and returned 800 nodes and 2,000 relationships with partial coverage at the configured caps, then reproduced the same result from SQLite.
+Known uncertainty / clarification / next step: full T22 four-layer effective graph and T36 semantic explanations remain open. Coverage limits and dirty overlay unavailability are visible.
 ```
 
 ### T21 handoff

@@ -213,6 +213,22 @@ class Snapshots(_Rows[Snapshot, UUID]):
     def for_ref(self, ref: BranchRef) -> list[Snapshot]:
         return [self._decode(row) for row in self._rows("AND ref = ?", (ref,))]
 
+    def publish_graph(self, record: Snapshot, *, expected_revision: int) -> None:
+        if record.project_id != self.project_id or record.graph_revision != expected_revision + 1 or (
+            record.state not in {"ready", "partial"}
+        ):
+            raise ValueError("Graph publication requires a newer revision in the transaction scope")
+        result = self.connection.execute(
+            """UPDATE snapshots SET graph_revision=:graph_revision, state=:state
+               WHERE project_id=:project_id AND id=:id AND ref=:ref AND commit_sha=:commit_sha
+                 AND worktree_id IS :worktree_id AND overlay_hash IS :overlay_hash
+                 AND overlay_generation IS :overlay_generation AND graph_revision=:expected_revision
+                 AND state <> 'unavailable'""",
+            {**record.model_dump(mode="json"), "expected_revision": expected_revision},
+        )
+        if result.rowcount != 1:
+            raise WriteConflict("This snapshot has a newer graph revision or is unavailable")
+
 
 class Runs(_Rows[Run, UUID]):
     def __init__(self, connection: sqlite3.Connection, project_id: UUID) -> None:
