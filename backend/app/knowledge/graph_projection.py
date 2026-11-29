@@ -6,6 +6,7 @@ from uuid import UUID, uuid5
 
 from app.cognition.redaction import redact_excerpt
 from app.contracts.domain import Evidence, Snapshot, SourceSpan
+from app.ingestion.incremental import local_import_candidates
 from app.ingestion.models import IndexedFile, StructuralIndex, StructuralRecord
 
 from .graph_types import EdgeKind, GraphEdge, GraphNode, GraphView, NodeKind, Resolution, SourceColumns
@@ -119,6 +120,18 @@ def project_index(index: StructuralIndex) -> GraphView:
     projection = _Projection(index)
     for file in index.files:
         projection.file(file)
+    indexed_files = {file.path: file for file in index.files if file.language is not None}
+    file_nodes = {node.path: node.id for node in projection.nodes if node.kind == "file" and node.path in indexed_files}
+    for number, edge in enumerate(projection.edges):
+        if edge.kind != "import" or edge.evidence.span is None:
+            continue
+        path = edge.evidence.span.path
+        source = indexed_files.get(path)
+        if source is None:
+            continue
+        matches = (local_import_candidates(source, edge.name) & file_nodes.keys()) - {path}
+        if len(matches) == 1:
+            projection.edges[number] = edge.model_copy(update={"target_id": file_nodes[matches.pop()], "resolution": "heuristic"})
     return GraphView(
         scope=index.snapshot, nodes=tuple(projection.nodes), edges=tuple(projection.edges), truncated=projection.partial,
     )

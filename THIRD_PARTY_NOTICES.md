@@ -16,4 +16,5 @@ The bootstrap uses FastAPI, Pydantic, Uvicorn, Next.js and React. The pinned pac
 | [Tree-sitter JavaScript grammar](https://pypi.org/project/tree-sitter-javascript/0.25.0/) | MIT |
 | [Tree-sitter TypeScript and TSX grammars](https://pypi.org/project/tree-sitter-typescript/0.23.2/) | MIT |
 | [Google Gen AI SDK](https://pypi.org/project/google-genai/3.6.1/) (optional) | Apache-2.0 |
+| [MCP Python SDK](https://pypi.org/project/mcp/2.3.0/) (optional) | MIT |
 | [RTK v1.2.0](https://github.com/rtk-ai/rtk/blob/v1.2.0/DISCLAIMER.md) (external, optional) | Apache-2.0 CLI source. Upstream prebuilt binaries also contain the BUSL-1.1 engine. |

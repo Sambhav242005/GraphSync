@@ -13,6 +13,7 @@ dependencies = [
 
 [project.optional-dependencies]
 gemini = ["google-genai==3.6.1"]
+mcp = ["mcp==2.3.0"]
 
 [tool.uv]
 package = false

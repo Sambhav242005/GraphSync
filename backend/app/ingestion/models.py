@@ -6,7 +6,7 @@ from typing import Literal
 from ..contracts.domain import CommitSha, ContentHash, Contract, Nonnegative, RepoPath, Snapshot, SourceSpan
 from ..contracts.ports import IndexResult
 
-RecordKind = Literal["definition", "import", "export", "call", "route", "test"]
+RecordKind = Literal["definition", "import", "export", "call", "render", "route", "test"]
 Language = Literal["python", "javascript", "typescript", "tsx"]
 
 

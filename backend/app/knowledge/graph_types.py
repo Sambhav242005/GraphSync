@@ -6,7 +6,7 @@ from uuid import UUID
 from app.contracts.domain import BranchRef, CommitSha, Contract, Evidence, Nonnegative, RepoPath, Snapshot
 
 NodeKind = Literal["file", "definition", "route", "test"]
-EdgeKind = Literal["contains", "import", "export", "call", "route", "test"]
+EdgeKind = Literal["contains", "import", "export", "call", "render", "route", "test"]
 Resolution = Literal["observed", "heuristic", "unresolved"]
 
 

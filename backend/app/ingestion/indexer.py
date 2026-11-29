@@ -16,7 +16,7 @@ from .python_structure import python_records
 from .tree_structure import tree_records
 
 _PATH = TypeAdapter(RepoPath)
-_STRUCTURAL_FORMAT = "graphsync-structural-1"
+_STRUCTURAL_FORMAT = "graphsync-structural-2"
 _LANGUAGES: dict[str, Language] = {
     ".py": "python", ".pyi": "python", ".ts": "typescript", ".mts": "typescript",
     ".cts": "typescript", ".tsx": "tsx", ".js": "javascript", ".jsx": "javascript",

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
-  applyTaskAction, openBoardEvents, parseBoardSnapshot, plansFor, readBoard, readBranches, readHealth, readProjects,
+  applyTaskAction, cloneProject, openBoardEvents, parseBoardSnapshot, plansFor, readBoard, readBranches, readHealth, readProjects,
   registerProject, WorkspaceError,
 } from "@/lib/client";
 import {
@@ -31,7 +31,10 @@ function graphPath(projectId: string): string {
 }
 
 function describeProject(project: Project): WorkspaceProject {
-  const name = project.repo_root.split(/[\\/]/).filter(Boolean).at(-1) ?? project.repo_root;
+  const segments = project.repo_root.split(/[\\/]/).filter(Boolean);
+  const directory = segments.at(-1) ?? project.repo_root;
+  const clone = segments.at(-2) === "clones" ? /^([a-z0-9-]+?)--(.+)--[a-f0-9]{20}$/.exec(directory) : null;
+  const name = clone ? `${clone[1]}/${clone[2]}` : directory;
   const parts = name.split(/[-_\s]+/).filter(Boolean);
   const initials = (parts.length >= 2 ? parts[0][0] + parts[1][0] : name.slice(0, 2)).toUpperCase();
   return { project, name, initials, snapshots: [] };
@@ -196,28 +199,43 @@ function Projects({ projects, mode, onRegistered }: {
           </Link>
         ))}
       </section> : <div className="empty-panel"><h2>No projects</h2>
-        <p>Register a local Git repository to open its task board.</p>
+        <p>Import a public GitHub repository or open an existing local checkout.</p>
       </div>}
-      {mode === "live" && <RegisterProject onRegistered={onRegistered} />}
+      {mode === "live" && <section className="project-setup" aria-label="Add a project">
+        <RegisterProject source="github" onRegistered={onRegistered} />
+        <RegisterProject source="local" onRegistered={onRegistered} />
+      </section>}
     </>
   );
 }
 
-function RegisterProject({ onRegistered }: { onRegistered: (id: string) => void }) {
+function githubRepositoryUrl(value: string): string {
+  if (/^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(value)) return `https://github.com/${value}`;
+  if (/^https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+\/?$/i.test(value)) return value;
+  throw new Error("Enter an owner/repository pair or a public https://github.com repository URL.");
+}
+
+function RegisterProject({ source, onRegistered }: {
+  source: "github" | "local";
+  onRegistered: (id: string) => void;
+}) {
+  const github = source === "github";
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending) return;
     const fields = new FormData(event.currentTarget);
+    const repository = String(fields.get("repository") ?? "").trim();
+    const integration_ref = String(fields.get("integration_ref") ?? "").trim();
+    const goal = String(fields.get("goal") ?? "").trim();
     setPending(true);
     setError("");
     try {
-      const project = await registerProject({
-        repo_root: String(fields.get("repo_root") ?? "").trim(),
-        integration_ref: String(fields.get("integration_ref") ?? "").trim(),
-        goal: String(fields.get("goal") ?? "").trim(),
-      });
+      const project = github ? await cloneProject({
+        github_url: githubRepositoryUrl(repository), integration_ref: integration_ref || null, goal,
+      }) : await registerProject({ repo_root: repository, integration_ref, goal });
       onRegistered(project.id);
     } catch (reason) {
       setError((reason as Error).message);
@@ -226,13 +244,29 @@ function RegisterProject({ onRegistered }: { onRegistered: (id: string) => void 
   }
 
   return <details className="registration empty-panel">
-    <summary>Register project</summary>
-    <form className="registration-form" onSubmit={submit}>
-      <label>Repository path<input name="repo_root" required autoComplete="off" /></label>
-      <label>Integration ref<input name="integration_ref" required defaultValue="refs/heads/main" /></label>
-      <label>Project goal<textarea name="goal" required rows={3} /></label>
+    <summary>{github ? "Import from GitHub" : "Register project"}</summary>
+    <p>{github ? "Clone a public repository into a GraphSync-managed checkout." : "Use an existing local checkout."}</p>
+    <form onSubmit={submit}>
+      <fieldset className="registration-form" disabled={pending}>
+        <label>
+          {github ? "GitHub repository" : "Repository path"}
+          <input name="repository" required autoComplete="off" spellCheck={false}
+            maxLength={github ? 512 : undefined} placeholder={github ? "owner/repository" : undefined} />
+        </label>
+        <label>
+          Integration ref
+          <input name="integration_ref" required={!github} defaultValue={github ? "" : "refs/heads/main"}
+            autoComplete="off" spellCheck={false} placeholder={github ? "Use the default branch" : undefined}
+            aria-describedby={github ? "github-integration-ref-help" : undefined} />
+        </label>
+        {github && <p id="github-integration-ref-help" className="registration-hint">
+          Leave blank for the default branch, or enter a full ref such as <code>refs/heads/main</code>.
+        </p>}
+        <label>Project goal<textarea name="goal" required maxLength={4000} rows={3} /></label>
+        <button type="submit">{github ? "Import repository" : "Register repository"}</button>
+      </fieldset>
       {error && <p className="inline-error" role="alert">{error}</p>}
-      <button type="submit" disabled={pending}>{pending ? "Registering…" : "Register repository"}</button>
+      {pending && <p role="status">{github ? "Cloning repository…" : "Registering repository…"}</p>}
     </form>
   </details>;
 }

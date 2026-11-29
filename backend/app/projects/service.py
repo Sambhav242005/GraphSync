@@ -10,9 +10,10 @@ from app.db import Database, Policy, Ref, Run, UnitOfWork, WriteConflict
 from app.scheduler import Scheduler, SchedulerError, register_tasks
 from app.scheduler.dag import ordered_tasks
 
+from .clone import CloneError, GitHubCloner
 from .git import ProjectRepository
 from .models import (
-    Board, BranchList, Plan, PlanDraft, PlanEdit, ProjectRegistration, RunRequest, TaskAction,
+    Board, BranchList, Plan, PlanDraft, PlanEdit, ProjectClone, ProjectRegistration, RunRequest, TaskAction,
 )
 from .runs import StartedRun
 
@@ -80,6 +81,7 @@ class ProjectService:
     def __init__(self, database: Database) -> None:
         self._database = database
         self._managed_root = database.path.parent / "workspaces"
+        self._cloner = GitHubCloner(database.path.parent / "clones", self._managed_root)
 
     def _checkout(self, root: Path) -> ProjectRepository:
         return ProjectRepository(root, self._managed_root)
@@ -87,6 +89,13 @@ class ProjectService:
     def projects(self) -> tuple[Project, ...]:
         with self._database.read(UUID(int=0)) as repos:
             return repos.planning.list_projects()
+
+    def clone(self, request: ProjectClone) -> Registration:
+        try:
+            with self._cloner.checkout(request.github_url, request.integration_ref) as (path, ref):
+                return self.register(ProjectRegistration(repo_root=str(path), integration_ref=ref, goal=request.goal))
+        except CloneError as error:
+            raise ProjectError(error.code, str(error), status=error.status) from None
 
     def register(self, request: ProjectRegistration) -> Registration:
         try:

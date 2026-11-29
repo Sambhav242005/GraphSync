@@ -86,6 +86,10 @@ def tree_records(source: bytes, path: str, grammar: Grammar) -> Iterator[Structu
                 yield _record(path, node, "import" if node.type == "import_statement" else "export",
                               label, container=container, target=target,
                               resolution="unresolved" if target else "observed")
+        elif node.type in {"jsx_opening_element", "jsx_self_closing_element"}:
+            target = _text(node.child_by_field_name("name"))
+            if target and target[0].isupper():
+                yield _record(path, node, "render", target, container=container, target=target, resolution="unresolved")
         elif node.type == "call_expression":
             function = node.child_by_field_name("function")
             target = _text(function) if function is not None and function.type in {"identifier", "member_expression"} else None

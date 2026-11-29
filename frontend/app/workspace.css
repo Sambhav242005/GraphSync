@@ -205,9 +205,11 @@ main:focus { outline: none; }
   border-radius: 6px; background: var(--panel); color: var(--accent-text);
 }
 .stream-notice button:hover { background: var(--tint); }
-.registration { max-width: 580px; }
+.project-setup { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 12px; max-width: 850px; }
+.registration { min-width: 0; align-self: start; }
 .registration summary { font-weight: 650; width: fit-content; cursor: pointer; }
-.registration-form { display: grid; gap: 10px; margin-top: 12px; }
+.registration-form { display: grid; gap: 10px; margin: 12px 0 0; padding: 0; border: 0; min-width: 0; }
+.registration-form .registration-hint { margin: -4px 0 0; font-size: 12px; overflow-wrap: anywhere; }
 .registration-form button { justify-self: start; }
 .task-controls { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
 .task-action-row, .reassign-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }

@@ -59,7 +59,7 @@ test("loads a real project board and enforces revision, state, and action versio
     await expect(page.getByText("Fixture mode", { exact: true })).toHaveCount(0);
     await page.getByText("Register project", { exact: true }).click();
     await page.getByLabel("Repository path").fill(repo);
-    await page.getByLabel("Project goal").fill("Check inventory reliably.");
+    await page.getByRole("textbox", { name: "Project goal" }).fill("Check inventory reliably.");
     const registered = page.waitForResponse((response) =>
       response.url().endsWith("/api/workspace/projects") && response.request().method() === "POST");
     await page.getByRole("button", { name: "Register repository" }).click();

@@ -9,17 +9,27 @@ function fail(status: number, code: string, message: string) {
 }
 
 function routeFor(path: string[], method: string): string | null {
-  const [group, projectId, resource, recordId, action] = path;
+  const [group, projectId, resource, recordId, action, operation] = path;
   if (group !== "projects") return null;
   if (path.length === 1 && (method === "GET" || method === "POST")) return "projects";
+  if (method === "POST" && path.length === 2 && projectId === "clone") return "projects/clone";
   if (!projectIdPattern.test(projectId)) return null;
   if (method === "GET" && path.length === 3 && ["branches", "tasks", "events", "plans"].includes(resource)) {
     return `projects/${projectId}/${resource}`;
   }
   if (resource === "knowledge" && recordId === "graph") {
     if (method === "GET" && path.length === 4) return `projects/${projectId}/knowledge/graph`;
-    if (method === "POST" && path.length === 5 && action === "index") {
-      return `projects/${projectId}/knowledge/graph/index`;
+    if (method === "GET" && path.length === 5 && action === "source") {
+      return `projects/${projectId}/knowledge/graph/source`;
+    }
+    if (method === "POST" && path.length === 5 && (action === "index" || action === "search" || action === "overlays")) {
+      return `projects/${projectId}/knowledge/graph/${action}`;
+    }
+    if (method === "POST" && path.length === 6 && action === "edits" && (operation === "preview" || operation === "commit")) {
+      return `projects/${projectId}/knowledge/graph/edits/${operation}`;
+    }
+    if ((method === "GET" || method === "POST") && path.length === 6 && action === "overlays" && projectIdPattern.test(operation)) {
+      return `projects/${projectId}/knowledge/graph/overlays/${operation}`;
     }
   }
   if (method === "POST" && path.length === 5 && resource === "tasks" &&
@@ -70,7 +80,10 @@ async function forward(request: Request, context: Context) {
   const upstream = new URL(`http://127.0.0.1:${port}/api/v1/${endpoint}`);
   const isEvents = endpoint.endsWith("/events");
   const isGraph = endpoint.endsWith("/knowledge/graph");
+  const isGraphSource = endpoint.endsWith("/knowledge/graph/source");
+  const isOverlayRead = request.method === "GET" && endpoint.includes("/knowledge/graph/overlays/");
   const isGraphIndex = endpoint.endsWith("/knowledge/graph/index");
+  const timeout = endpoint === "projects/clone" ? 100_000 : isGraphIndex ? 60_000 : 10_000;
   const headers = new Headers({
     Authorization: `Bearer ${token}`,
     Accept: isEvents ? "text/event-stream" : "application/json",
@@ -83,7 +96,7 @@ async function forward(request: Request, context: Context) {
     if (cursor) headers.set("Last-Event-ID", cursor);
   }
   const search = new URL(request.url).searchParams;
-  if (isEvents || isGraph || (request.method === "GET" && endpoint.endsWith("/tasks"))) {
+  if (isEvents || isGraph || isGraphSource || isOverlayRead || (request.method === "GET" && endpoint.endsWith("/tasks"))) {
     for (const key of ["snapshot", "ref", "commit"]) {
       const values = search.getAll(key);
       if (values.length !== 1 || values[0].length > 1024) {
@@ -91,6 +104,13 @@ async function forward(request: Request, context: Context) {
       }
       upstream.searchParams.set(key, values[0]);
     }
+  }
+  if (isGraphSource) {
+    const evidence = search.getAll("evidence");
+    if (evidence.length !== 1 || !projectIdPattern.test(evidence[0])) {
+      return fail(400, "workspace_evidence_required", "Select a source evidence record.");
+    }
+    upstream.searchParams.set("evidence", evidence[0]);
   }
   let body: string | undefined;
   if (writes) {
@@ -109,7 +129,8 @@ async function forward(request: Request, context: Context) {
     if (!stream) return fail(400, "workspace_body_required", "A request body is required.");
     const decoder = new TextDecoder();
     body = "";
-    const maxBytes = endpoint.split("/")[2] === "plans" ? 262_144 : 16_384;
+    const isGraphDraft = endpoint.includes("/knowledge/graph/edits/") || endpoint.includes("/knowledge/graph/overlays");
+    const maxBytes = endpoint.split("/")[2] === "plans" ? 262_144 : isGraphDraft ? 65_536 : 16_384;
     let total = 0;
     for (let part = await stream.read(); !part.done; part = await stream.read()) {
       total += part.value.byteLength;
@@ -128,7 +149,7 @@ async function forward(request: Request, context: Context) {
       body,
       cache: "no-store",
       redirect: "error",
-      signal: isEvents ? request.signal : AbortSignal.any([request.signal, AbortSignal.timeout(isGraphIndex ? 60_000 : 10_000)]),
+      signal: isEvents ? request.signal : AbortSignal.any([request.signal, AbortSignal.timeout(timeout)]),
     });
     if (isEvents && response.ok) {
       if (!response.body || !/^text\/event-stream(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")) {

@@ -10,7 +10,8 @@ const backend = python ? `"${python}" -B -m uvicorn` : "uv run --offline --locke
 const events = process.env.GRAPHSYNC_TEST_LIVE === "events";
 const plans = process.env.GRAPHSYNC_TEST_LIVE === "plans";
 const graph = process.env.GRAPHSYNC_TEST_LIVE === "graph";
-const live = process.env.GRAPHSYNC_TEST_LIVE === "1" || events || plans || graph;
+const github = process.env.GRAPHSYNC_TEST_LIVE === "github";
+const live = process.env.GRAPHSYNC_TEST_LIVE === "1" || events || plans || graph || github;
 const token = process.env.GRAPHSYNC_TEST_TOKEN ??= randomUUID();
 const apiEnvironment = {
   GRAPHSYNC_API_TOKEN: token,
@@ -19,7 +20,8 @@ const apiEnvironment = {
 
 export default defineConfig({
   testDir: "./tests",
-  testMatch: plans ? "**/plans.spec.ts" : graph ? "**/graph.spec.ts" : events ? "**/event-stream.spec.ts" :
+  testMatch: github ? "**/github-import.spec.ts" : plans ? "**/plans.spec.ts" :
+    graph ? "**/graph.spec.ts" : events ? "**/event-stream.spec.ts" :
     live ? "**/live-board.spec.ts" : "**/workspace.spec.ts",
   workers: 1,
   use: { baseURL: origin, viewport: { width: 1440, height: 900 }, colorScheme: "light" },

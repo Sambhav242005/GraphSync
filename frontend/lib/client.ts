@@ -39,6 +39,10 @@ export function registerProject(input: ProjectRegistration) {
   return request<Project>("/api/workspace/projects", undefined, input);
 }
 
+export function cloneProject(input: components["schemas"]["ProjectClone"]) {
+  return request<Project>("/api/workspace/projects/clone", undefined, input);
+}
+
 function projectPath(id: string): string {
   return `/api/workspace/projects/${encodeURIComponent(id)}`;
 }
@@ -91,9 +95,78 @@ export async function indexGraph(scope: BoardScope, signal?: AbortSignal) {
   return assertGraphScope(result, scope);
 }
 
+export async function readGraphSource(scope: BoardScope, evidenceId: string, signal: AbortSignal) {
+  const query = scopeQuery(scope);
+  query.set("evidence", evidenceId);
+  const result = await request<components["schemas"]["GraphSourceView"]>(
+    `${projectPath(scope.project_id)}/knowledge/graph/source?${query}`, signal);
+  if (!sameScope(result?.scope, scope) || result.evidence?.id !== evidenceId ||
+      result.evidence.snapshot_id !== scope.id || result.evidence.project_id !== scope.project_id) {
+    throw new WorkspaceError(409, "The source response did not match the selected evidence.");
+  }
+  return result;
+}
+
+export async function previewGraphEdit(scope: BoardScope, evidenceId: string, hash: string, replacement: string,
+  signal: AbortSignal) {
+  const result = await request<components["schemas"]["GraphEditPreview"]>(
+    `${projectPath(scope.project_id)}/knowledge/graph/edits/preview`, signal,
+    { snapshot_id: scope.id, ref: scope.ref, commit_sha: scope.commit_sha, evidence_id: evidenceId,
+      expected_content_hash: hash, replacement } satisfies components["schemas"]["GraphEditPreviewRequest"]);
+  if (!sameScope(result?.scope, scope) || result.evidence_id !== evidenceId) {
+    throw new WorkspaceError(409, "The preview did not match the selected evidence.");
+  }
+  return result;
+}
+
+export async function commitGraphEdit(scope: BoardScope, evidenceId: string, hash: string, replacement: string,
+  previewHash: string, signal: AbortSignal) {
+  const input: components["schemas"]["GraphEditCommitRequest"] = {
+    snapshot_id: scope.id, ref: scope.ref, commit_sha: scope.commit_sha, evidence_id: evidenceId,
+    expected_content_hash: hash, replacement, expected_preview_hash: previewHash, approve: true,
+  };
+  const result = await request<components["schemas"]["GraphEditCommitResult"]>(
+    `${projectPath(scope.project_id)}/knowledge/graph/edits/commit`, signal, input);
+  if (!sameScope(result?.scope, scope) || result.preview_hash !== previewHash) {
+    throw new WorkspaceError(409, "The branch response did not match the approved preview.");
+  }
+  return result;
+}
+
+export async function pushGraphOverlay(scope: BoardScope, evidenceId: string, hash: string, replacement: string,
+  signal: AbortSignal, session?: { session_id: string; generation: number }) {
+  const endpoint = `${projectPath(scope.project_id)}/knowledge/graph/overlays`;
+  const result = await request<components["schemas"]["GraphOverlayView"]>(
+    session ? `${endpoint}/${encodeURIComponent(session.session_id)}` : endpoint, signal,
+    { snapshot_id: scope.id, ref: scope.ref, commit_sha: scope.commit_sha, evidence_id: evidenceId,
+      expected_content_hash: hash, replacement, ...(session && { expected_generation: session.generation }) });
+  if (!sameScope(result?.scope, scope) || result.evidence_id !== evidenceId ||
+      (session && (result.session_id !== session.session_id || result.generation !== session.generation + 1))) {
+    throw new WorkspaceError(409, "The overlay response did not match the selected session.");
+  }
+  return result;
+}
+
+export async function searchGraph(scope: BoardScope, query: string, hosted: boolean, signal: AbortSignal) {
+  const input: components["schemas"]["GraphSearchRequest"] = {
+    snapshot_id: scope.id, ref: scope.ref, commit_sha: scope.commit_sha, query, hosted, limit: 12,
+  };
+  const result = await request<components["schemas"]["GraphSearchView"]>(
+    `${projectPath(scope.project_id)}/knowledge/graph/search`, signal, input);
+  if (!sameScope(result?.scope, scope) || !Array.isArray(result.hits) || result.hits.some(({ node }) =>
+    node.evidence?.snapshot_id !== scope.id || node.evidence.project_id !== scope.project_id)) {
+    throw new WorkspaceError(409, "The search response did not match the selected branch revision.");
+  }
+  return result;
+}
+
+function sameScope(received: BoardScope | undefined, expected: BoardScope): boolean {
+  return received?.id === expected.id && received.project_id === expected.project_id &&
+    received.ref === expected.ref && received.commit_sha === expected.commit_sha;
+}
+
 function assertGraphScope(graph: GraphSnapshot, scope: BoardScope): GraphSnapshot {
-  if (graph?.scope?.id !== scope.id || graph.scope.project_id !== scope.project_id || graph.scope.ref !== scope.ref ||
-      graph.scope.commit_sha !== scope.commit_sha || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges) ||
+  if (!sameScope(graph?.scope, scope) || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges) ||
       graph.nodes.some(({ evidence }) => evidence && (evidence.project_id !== scope.project_id || evidence.snapshot_id !== scope.id)) ||
       graph.edges.some(({ evidence }) => evidence?.project_id !== scope.project_id || evidence.snapshot_id !== scope.id)) {
     throw new WorkspaceError(409, "The graph response did not match the selected branch revision.");

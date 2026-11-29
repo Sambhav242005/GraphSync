@@ -14,11 +14,16 @@ from pydantic.json_schema import models_json_schema
 
 from .api.events import router as events_router
 from .api.graph import router as graph_router
+from .api.graph_edit_branch import router as graph_edit_branch_router
+from .api.graph_search import router as graph_search_router
 from .api.notes import router as notes_router
 from .api.projects import router as projects_router
 from .contracts.domain import ApiError, Event, Evidence, GraphRecord, Health, Project, Snapshot, Task, Usage
 from .db import Database, WriteConflict
 from .knowledge.graph import GraphService
+from .knowledge.overlay import GraphOverlayService
+from .knowledge.search import GraphSearchService
+from .knowledge.source_edit import GraphSourceService
 from .projects.service import ProjectError, ProjectService
 from .scheduler import SchedulerError
 from .telemetry.replay import ReplayService
@@ -33,6 +38,8 @@ async def lifespan(app: FastAPI):
     app.state.project_service = ProjectService(database)
     app.state.event_replay = ReplayService(database, app.state.project_service)
     app.state.graph_service = GraphService(database, app.state.project_service)
+    app.state.graph_overlay_service = GraphOverlayService(GraphSourceService(database, app.state.graph_service))
+    app.state.graph_search = GraphSearchService(app.state.graph_service)
     yield
 
 
@@ -40,6 +47,8 @@ app = FastAPI(title="GraphSync", version="1.0.0", lifespan=lifespan)
 app.include_router(projects_router)
 app.include_router(events_router)
 app.include_router(graph_router)
+app.include_router(graph_edit_branch_router)
+app.include_router(graph_search_router)
 app.include_router(notes_router)
 
 

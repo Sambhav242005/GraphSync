@@ -36,6 +36,9 @@ class GraphPublicationTest(unittest.TestCase):
         self.git("init", "--initial-branch=main")
         self.write(SOURCE, CODE)
         self.write("README.md", "Unsupported prose")
+        self.write("web/view.jsx", 'import { chart } from "./chart";\nconst Child = () => <b />;\n'
+                  'export const View = () => <Child value={chart()} />;\n')
+        self.write("web/chart.ts", "export function chart(): number { return 42; }\n")
         self.git("add", "--all")
         self.git("commit", "-m", "Main source")
         self.git("checkout", "-b", "feature")
@@ -94,6 +97,12 @@ class GraphPublicationTest(unittest.TestCase):
         self.assertEqual((dynamic.target_id, dynamic.resolution), (None, "unresolved"))
         self.assertEqual(known.evidence.span.start_line, 5)
         self.assertGreater(known.columns.start_utf8, 0)
+        imported = next(edge for edge in graph.edges if edge.kind == "import" and edge.name == "./chart")
+        chart_file = next(node for node in graph.nodes if node.kind == "file" and node.path == "web/chart.ts")
+        rendered = next(edge for edge in graph.edges if edge.kind == "render" and edge.name == "Child")
+        child = next(node for node in graph.nodes if node.name == "Child")
+        self.assertEqual((imported.target_id, imported.resolution), (chart_file.id, "heuristic"))
+        self.assertEqual((rendered.target_id, rendered.evidence.span.start_line), (child.id, 3))
 
         reopened = GraphService(Database(self.path), ProjectService(Database(self.path)))
         self.assertEqual(reopened.get(self.project.id, request), graph)

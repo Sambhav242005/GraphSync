@@ -17,6 +17,12 @@ class ProjectRegistration(Contract):
     goal: Text
 
 
+class ProjectClone(Contract):
+    github_url: Annotated[str, Field(min_length=1, max_length=512)]
+    goal: Text
+    integration_ref: BranchRef | None = None
+
+
 class BranchHead(Contract):
     ref: BranchRef
     commit_sha: CommitSha

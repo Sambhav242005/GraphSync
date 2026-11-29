@@ -11,6 +11,7 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 ## Gate 1 — Branch-aware factory
 - [x] **T10 (Kernel)** — Task DAG/readiness, stage, execution and integration state, and retry budgets. Evidence: [scheduler tests](../backend/tests/test_scheduler.py).
 - [x] **T11 (Kernel)** — Authenticated Git registration, plan approval and run APIs, integration ref selection, and snapshot-scoped task actions. Evidence: [protocol tests](../backend/tests/test_projects.py).
+- [x] **T11.1 (Kernel/UI)** — Import public GitHub projects into managed local checkouts with the default or an explicit branch. Evidence: [clone service](../backend/tests/test_project_clone.py) and [browser registration](../frontend/tests/github-import.spec.ts).
 - [x] **T12 (Execution)** — Attempt-owned worktrees, head and overlay identity, approved existing branch adoption, scoped reservations, dirty human checkout protection. Evidence: [real Git workspace tests](../backend/tests/test_workspace.py).
 - [x] **T17 (Execution)** — Immutable merge candidates, expected target SHA, exact approval binding, conflict detection, and conditional publication. Evidence: [real Git merge tests](../backend/tests/test_merge_queue.py).
 - [x] **T18 (Capabilities)** — Deterministic policy, authenticated expiring grants, and a local read-only gateway. Evidence: [scope, revoke and denial tests](../backend/tests/test_capability_gateway.py). Unsupported worker hosts remain disabled.
@@ -32,14 +33,19 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 - [x] **T35 (Cognition)** — Bounded advisory selection, health and versioned deterministic fallback. Evidence: [offline selector tests](../backend/tests/test_decision.py). A hosted decision model remains unconfigured.
 - [ ] **T36 (Knowledge/Cognition)** — Semantic units with source-backed synthesis, System/Feature/Code projections and invalidation. Depends T22,T29,T35. Evidence: readable auth flow, exact source drilldown, stale unit invalidated and regenerated only as needed.
 - [ ] **T23 (Knowledge)** — Hybrid retrieval/graph traversal, routing, compact agent output and human answer with sources/abstention; optional cross-branch compare. Depends T22,T35,T36. Evidence: same evidence for human/agent, no leakage of unmerged fact into integration view.
+- [x] **T23.1 (Knowledge/UI)** — Snapshot-bound concept search with local FTS5 ranking and optional Google AI Studio reranking. Evidence: [branch isolation, default search and provider transport tests](../backend/tests/test_graph_search.py).
 - [ ] **T24 (Knowledge)** — Restricted read-only SQL interface, authorized materialized views, limits. Depends T22. Evidence: allowed query, denied mutation/cross-scope access.
 - [ ] **T25 (Knowledge/Execution)** — Versioned manifests, branch-aware subscriptions, invalidation, next-turn delta delivery/ack. Depends T22,T13,T16,T29. Evidence: affected worker updated, unaffected branch unchanged, pending vs delivered honest.
 - [ ] **T26 (UI)** — Living Architecture System/Feature/Code, graph explorer, source inspector, history and branch compare. Depends T02,T22,T36. Evidence: real graph projections and screenshots.
 - [x] **T26.1 (UI)** — Interactive structural graph and source spans for a selected branch revision. Evidence: [live graph and scope denial](../frontend/tests/graph.spec.ts).
+- [x] **T26.2 (UI)** — Interactive directory map, React render and local import edges, and bounded directional impact analysis. Evidence: [browser graph flow](../frontend/tests/graph.spec.ts) and [adjacency and traversal tests](../frontend/tests/graph-impact.test.cjs).
+- [x] **T26.3 (Knowledge/UI)** — Read exact source, preview a replacement with a grammar check, and create an explicitly approved isolated local branch. Evidence: [source tests](../backend/tests/test_graph_source.py) and [actual Git branch commit tests](../backend/tests/test_graph_edit_branch.py).
+- [x] **T26.4 (Knowledge/UI)** — Separate versioned speculative sessions for a single unsaved file, with generation fences and expiry. Evidence: [overlay integration tests](../backend/tests/test_graph_source.py).
 - [ ] **T27 (UI)** — Human Q&A panel/SQL, branch/revision context, uncertainty and sources. Depends T23,T26; SQL T24. Evidence: real answer, unknown case abstains.
 
 ## Gate 3 — Selective capabilities, human decisions, verification
 - [ ] **T34 (Integration/Capabilities)** — Discover MCP/skills/native catalog, compact metadata/hash/version, permission scopes, scoped adapters. Depends T03,T18. Evidence: actual discover and scoped invocation, unavailable adapter visible.
+- [x] **T34.1 (Integration)** — Snapshot-bound local stdio MCP for symbol lookup, references, directional paths, exact excerpts, edit previews, and shadow graph reads. Evidence: [real SDK protocol tests](../backend/tests/test_graph_mcp.py).
 - [ ] **T37 (Capabilities/Cognition)** — Policy prefilter, JEV candidate selection, minimum capability manifest, lazy schemas/skills, additional request and revocation refresh. Depends T18,T34,T35. Evidence: frontend gets relevant tools only where host supports, denied DB/deploy remains denied even if suggested; audit actual exposure.
 - [ ] **T38 (Kernel/Cognition)** — Log triage and clarification inbox: extract error, classify route, deterministic policy, dedup/cooldown, affected tasks block, approved response updates intent. Depends T20,T21,T35,T10,T22. Evidence: actual structured failure, human answer, unrelated tasks continue.
 - [ ] **T39 (UI)** — Capabilities/policy/agent grant inspector, selected vs granted vs exposed vs used, denial/expiry/revoke, clarification inbox/answer. Depends T02,T34,T37,T38. Evidence: live audit and decisions, permission error visual test.
@@ -83,6 +89,18 @@ Decisions and dependencies (scope + status): the browser uses the authenticated 
 Capability grant/policy version / outstanding request: local API operator and Git reads. No external services used.
 Actual commands and results / artifacts: 106 backend unittest checks passed. Next production build and live plan and graph Playwright flows passed. Light, dark, focus, narrow layout, validation and scope denial captures were checked in .graphsync/evidence/graph and .graphsync/evidence/t15-plans. The self-index ran at 7362968 and displayed partial coverage at 800 nodes and 2,000 relationships.
 Known uncertainty / clarification / next step: T29 still needs dirty overlay capture and automatic publication. T26 still needs semantic projections, history and branch comparison.
+```
+
+### GitHub import and graph development workflow handoff
+
+```text
+Task ID / state / attempt: T11.1, T23.1, T26.2–T26.4, T34.1 / verified and integrated on local main / 1
+Agent / worktree / branch / base SHA / head SHA / target: contracts, frontend, tooling agents and lead / GraphSync / main / 0c1a21e / containing commit / main
+Changed paths / evidence spans / snapshot: managed GitHub clone and project registration, native graph grammar and projection, scoped graph source, search, overlay and edit-branch API, MCP stdio, and the live Next.js workspace.
+Decisions and dependencies (scope + status): public HTTPS clones are separate from human checkouts. Python AST and Tree-sitter JS, TS and TSX parse selected revisions and candidate edits. Review hashes bind exact diffs to a local branch. Shadow graphs have independent generations and expire after 15 minutes. Impact queries reuse bounded local adjacency.
+Capability grant/policy version / outstanding request: local operator authorizes clone and branch creation. MCP is explicitly bound to one committed snapshot. Google reranking requires backend enablement, a private key, and per-query opt-in.
+Actual commands and results / artifacts: public pypa/sampleproject cloned and indexed through the real API. Live Playwright covered GitHub and local registration, light/dark map, branch and permission isolation, source and syntax errors, shadow generations, approved Git commit, and search. Separate MCP SDK stdio verified real API calls and denied foreign scope. Hosted ranking was exercised with offline transport. Browser captures are in .graphsync/evidence/graph and .graphsync/evidence/github-import.
+Known uncertainty / clarification / next step: hosted embedding credentials were unavailable. Local search uses concepts and text ranking. Dataflow, clone detection, automated verification and merge, broader MCP surface, and multi-file editor sessions remain open.
 ```
 
 ### T00 handoff

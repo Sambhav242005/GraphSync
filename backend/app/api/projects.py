@@ -10,7 +10,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.contracts.domain import ApiError, BranchRef, CommitSha, Project, Task
 from app.projects.models import (
-    Board, BranchList, Plan, PlanDraft, PlanEdit, ProjectRegistration, RunRequest, TaskAction, VersionRequest,
+    Board, BranchList, Plan, PlanDraft, PlanEdit, ProjectClone, ProjectRegistration, RunRequest, TaskAction, VersionRequest,
 )
 from app.projects.runs import StartedRun
 from app.projects.service import ProjectError, ProjectService
@@ -47,6 +47,16 @@ def list_projects(service: Service) -> tuple[Project, ...]:
 @router.post("", status_code=201, responses={200: {"model": Project}})
 def register_project(registration: ProjectRegistration, service: Service, response: Response) -> Project:
     project, created = service.register(registration)
+    if not created:
+        response.status_code = 200
+    return project
+
+
+@router.post("/clone", status_code=201, responses={
+    200: {"model": Project}, 502: {"model": ApiError}, 504: {"model": ApiError},
+})
+def clone_project(clone: ProjectClone, service: Service, response: Response) -> Project:
+    project, created = service.clone(clone)
     if not created:
         response.status_code = 200
     return project

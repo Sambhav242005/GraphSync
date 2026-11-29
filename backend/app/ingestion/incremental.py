@@ -148,7 +148,7 @@ def _affected(
         if number == _MAX_IMPORTS:
             capped = True
             break
-        for dependency in _import_paths(file, target) & paths:
+        for dependency in local_import_candidates(file, target) & paths:
             importers[dependency].add(file.path)
 
     visited = set(changed)
@@ -161,7 +161,7 @@ def _affected(
     return tuple(sorted((visited - changed) & surviving)), capped
 
 
-def _import_paths(file: IndexedFile, target: str) -> set[str]:
+def local_import_candidates(file: IndexedFile, target: str) -> set[str]:
     if not 0 < len(target) <= 256:
         return set()
     parent = PurePosixPath(file.path).parent

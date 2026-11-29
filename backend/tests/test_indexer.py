@@ -95,6 +95,8 @@ class IndexerTests(TestCase):
         self.write("web/api.js", 'import { login } from "./auth";\napp.post("/login", login);\n')
         self.write("web/app/api/users/[name]/route.ts", 'export async function GET() { return list(); }\n')
         self.write("web/check.spec.tsx", 'export const Hello = () => <span>Hello</span>;\ntest("renders", () => Hello());\n')
+        self.write("web/card.jsx", 'const Label = () => <b>Label</b>;\nexport const Card = () => <Label />;\n')
+        self.write("web/typed.tsx", 'const Child = () => <i />;\nexport const Parent = (): JSX.Element => <Child />;\n')
         result = StructuralIndexer(self.project).index(self.commit())
         files = {file.path: file for file in result.files}
         for path, kind, name, line in (
@@ -106,11 +108,14 @@ class IndexerTests(TestCase):
             ("web/check.spec.tsx", "definition", "Hello", 1),
             ("web/check.spec.tsx", "export", "Hello", 1),
             ("web/check.spec.tsx", "test", "renders", 2),
+            ("web/card.jsx", "render", "Label", 2),
+            ("web/typed.tsx", "render", "Child", 2),
         ):
             record = next(item for item in files[path].records if (item.kind, item.name) == (kind, name))
             self.assertEqual(record.span.start_line, line)
             self.assertTrue(files[path].parser_version.startswith("tree-sitter "))
         self.assertEqual(files["web/check.spec.tsx"].language, "tsx")
+        self.assertEqual(files["web/card.jsx"].language, "javascript")
         calls = [item for item in files["web/api.js"].records if item.kind == "call"]
         self.assertEqual([(call.target, call.resolution) for call in calls], [("app.post", "unresolved")])
 

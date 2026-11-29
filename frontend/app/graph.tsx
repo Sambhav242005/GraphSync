@@ -3,6 +3,10 @@
 import { useEffect, useState } from "react";
 import { indexGraph, readGraph } from "@/lib/client";
 import type { GraphEdge, GraphNode, GraphSnapshot, Snapshot } from "@/lib/workspace";
+import { GraphMap, primaryGraphNode } from "./graph-map";
+import { GraphImpactPanel } from "./graph-impact-panel";
+import { GraphSource } from "./graph-source";
+import { GraphSearch } from "./graph-search";
 import "./graph.css";
 
 type GraphResult = { graph: GraphSnapshot } | { error: string };
@@ -15,7 +19,7 @@ const nodeTypes: Record<GraphNode["kind"], string> = {
   file: "File", definition: "Definition", route: "Route", test: "Test",
 };
 const relationshipTypes: Record<GraphEdge["kind"], string> = {
-  contains: "Contains", import: "Import", export: "Export", call: "Call", route: "Route", test: "Test",
+  contains: "Contains", import: "Import", export: "Export", call: "Call", render: "Renders", route: "Route", test: "Test",
 };
 const resolutions: Record<GraphEdge["resolution"], string> = {
   observed: "Observed", heuristic: "Heuristic", unresolved: "Unresolved",
@@ -78,8 +82,9 @@ function GraphExplorer({ graph }: { graph: GraphSnapshot }) {
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<GraphNode["kind"] | "">("");
   const [shown, setShown] = useState(nodePageSize);
-  const [nodeId, setNodeId] = useState<string>();
+  const [nodeId, setNodeId] = useState(() => primaryGraphNode(graph)?.id);
   const [edgePosition, setEdgePosition] = useState<number>();
+  const [impactEvidence, setImpactEvidence] = useState<GraphEdge>();
   const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
   const central = (nodeId && nodes.get(nodeId)) || graph.nodes[0];
   const search = query.trim().toLowerCase();
@@ -90,6 +95,7 @@ function GraphExplorer({ graph }: { graph: GraphSnapshot }) {
   function focusNode(node: GraphNode) {
     setNodeId(node.id);
     setEdgePosition(undefined);
+    setImpactEvidence(undefined);
   }
 
   const outbound: Relationship[] = [];
@@ -105,8 +111,9 @@ function GraphExplorer({ graph }: { graph: GraphSnapshot }) {
   }
   const relationship = edgePosition === undefined ? undefined :
     [...inbound, ...outbound].find(({ position }) => position === edgePosition);
-  const evidence = relationship?.edge.evidence ?? central?.evidence;
-  const columns = relationship ? relationship.edge.columns : central?.columns;
+  const selectedEdge = impactEvidence ?? relationship?.edge;
+  const evidence = selectedEdge?.evidence ?? central?.evidence;
+  const columns = selectedEdge ? selectedEdge.columns : central?.columns;
   const span = evidence?.span;
 
   return <>
@@ -119,11 +126,13 @@ function GraphExplorer({ graph }: { graph: GraphSnapshot }) {
     {!central ? <div className="kg-empty"><h2>No indexed code</h2>
       <p>The index returned no supported code nodes for this commit.</p></div> :
       <div className="kg-layout">
+        <GraphMap graph={graph} selected={central.id} onSelect={focusNode} />
         <section className="kg-panel kg-node-panel" aria-label="Node browser">
           <div className="kg-panel-head">
             <h2>Nodes</h2>
             <span>{matches.length} {matches.length === 1 ? "match" : "matches"}</span>
           </div>
+          <GraphSearch scope={graph.scope} onSelect={focusNode} />
           <div className="kg-filters">
             <label>Find a node<input type="search" placeholder="Name or path" value={query}
               onChange={(event) => { setQuery(event.target.value); setShown(nodePageSize); }} /></label>
@@ -159,32 +168,30 @@ function GraphExplorer({ graph }: { graph: GraphSnapshot }) {
             <h2>Relationships</h2>
             <span>{outbound.length + inbound.length} connected</span>
           </div>
-          <div className="kg-canvas">
-            <div className="kg-center">
-              <span className="kg-node-mark" data-kind={central.kind} aria-hidden="true" />
-              <div><strong>{central.name}</strong><small>{nodeTypes[central.kind]} · Selected node</small></div>
-            </div>
-            {inbound.length + outbound.length > 0 ?
+          {inbound.length + outbound.length > 0 ?
               <div className="kg-neighborhood" data-split={inbound.length > 0 && outbound.length > 0}>
                 {inbound.length > 0 && <RelationshipList key={`${central.id}-in`} title="Incoming"
-                  relationships={inbound} active={edgePosition} onSelect={setEdgePosition} />}
+                  relationships={inbound} active={edgePosition} onSelect={(position) => {
+                    setImpactEvidence(undefined); setEdgePosition(position);
+                  }} />}
                 {outbound.length > 0 && <RelationshipList key={`${central.id}-out`} title="Outgoing"
-                  relationships={outbound} active={edgePosition} onSelect={setEdgePosition} />}
+                  relationships={outbound} active={edgePosition} onSelect={(position) => {
+                    setImpactEvidence(undefined); setEdgePosition(position);
+                  }} />}
               </div> :
               <p className="kg-no-relations">No indexed relationships for this node.</p>}
-          </div>
         </section>
 
         <aside className="kg-panel kg-evidence" aria-label="Source evidence">
           <div className="kg-panel-head"><h2>Source evidence</h2>
-            {relationship && <span className="kg-resolution" data-resolution={relationship.edge.resolution}>
-              {resolutions[relationship.edge.resolution]}
+            {selectedEdge && <span className="kg-resolution" data-resolution={selectedEdge.resolution}>
+              {resolutions[selectedEdge.resolution]}
             </span>}
           </div>
           <div className="kg-evidence-body">
-            <h3>{relationship ? relationship.edge.name : central.name}</h3>
-            <p>{relationship ? relationshipTypes[relationship.edge.kind] : nodeTypes[central.kind]}</p>
-            {relationship?.edge.resolution === "unresolved" && <p className="kg-coverage">
+            <h3>{selectedEdge ? selectedEdge.name : central.name}</h3>
+            <p>{selectedEdge ? relationshipTypes[selectedEdge.kind] : nodeTypes[central.kind]}</p>
+            {selectedEdge?.resolution === "unresolved" && <p className="kg-coverage">
               The reference has no resolved target in this index.
             </p>}
             {span ? <div className="kg-source">
@@ -197,14 +204,22 @@ function GraphExplorer({ graph }: { graph: GraphSnapshot }) {
               <div><dt>Commit</dt><dd><code title={graph.scope.commit_sha}>{graph.scope.commit_sha.slice(0, 12)}</code></dd></div>
               {evidence && <div><dt>Content hash</dt><dd><code>{evidence.content_hash}</code></dd></div>}
             </dl>
-            {relationship && <div className="kg-evidence-actions">
-              {relationship.neighbor && relationship.neighbor.id !== central.id && <button
+            {span && evidence && <GraphSource key={evidence.id} scope={graph.scope} evidenceId={evidence.id} />}
+            {selectedEdge && <div className="kg-evidence-actions">
+              {relationship?.neighbor && relationship.neighbor.id !== central.id && <button
                 type="button" className="kg-button" onClick={() => focusNode(relationship.neighbor!)}
               >Explore {relationship.neighbor.name}</button>}
-              <button type="button" className="kg-button" onClick={() => setEdgePosition(undefined)}>View node evidence</button>
+              <button type="button" className="kg-button" onClick={() => {
+                setEdgePosition(undefined); setImpactEvidence(undefined);
+              }}>View node evidence</button>
             </div>}
           </div>
         </aside>
+        <GraphImpactPanel key={central.id} graph={graph} selected={central} onSelect={(node, edge) => {
+          setEdgePosition(undefined);
+          setImpactEvidence(edge);
+          setNodeId(node.id);
+        }} />
       </div>}
   </>;
 }
