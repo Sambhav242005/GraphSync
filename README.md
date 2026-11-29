@@ -8,6 +8,10 @@ GraphSync is a branch-aware software factory under development. Its Python backe
 - [Frontend design](docs/DESIGN.md)
 - [Implementation plan](docs/PLAN.md)
 - [Task backlog](docs/TODO.md)
+- [Operator demo](docs/DEMO.md)
+- [Same-task comparison](docs/COMPARISON.md)
+- [QA report](docs/QA_REPORT.md)
+- [Unsupported and unverified claims](docs/UNSUPPORTED.md)
 - [Agent instructions](AGENTS.md)
 
 ## Development
@@ -41,7 +45,7 @@ Open **Project skills** to review committed `SKILL.md` files under `.agents/skil
 
 ## Embarko deployment
 
-Run `pwsh -File deploy/embarko/package.ps1 -OutputPath graphsync.tar.gz` to package the committed revision. Upload the archive to one Embarko app and set `GRAPHSYNC_PUBLIC_ORIGIN` to its HTTPS app origin. Embarko supplies `PORT` and `DATA_DIR`. The locked app exposes Next.js, starts the Python API on loopback with a process-generated token, and stores projects under `DATA_DIR`.
+Run `pwsh -File deploy/embarko/package.ps1 -OutputPath graphsync.tar.gz` to package the committed revision. Upload the archive to one Embarko app and set `GRAPHSYNC_PUBLIC_ORIGIN` to its HTTPS app origin. Embarko supplies `PORT` and `DATA_DIR`. The app exposes Next.js, starts the Python API on loopback with a process-generated token, and stores projects under `DATA_DIR`. The repository manifest uses `lock: false` so a later deploy cannot re-lock the app.
 
 The Embarko app's Private/Public setting is the access control. **Private** requires a sign-in with an authorized workspace account. **Public** gives anyone with the app URL full workspace access, including repository imports, plan approvals and runs, task changes, and source commits; do not publish a Public app backed by sensitive projects. The workspace proxy only requires requests to arrive at the configured app host, because Embarko does not supply member identity headers on a Public app.
 
