@@ -1,4 +1,5 @@
 import { projectIdPattern, type ApiError } from "@/lib/workspace";
+import { workspaceApiOrigin, workspaceClientOrigin } from "@/lib/server-workspace";
 
 type Context = { params: Promise<{ path: string[] }> };
 const responseHeaders = { "Cache-Control": "no-store" };
@@ -68,25 +69,24 @@ function retryStream() {
 }
 
 async function forward(request: Request, context: Context) {
-  const host = request.headers.get("host") ?? "";
-  if (!/^(127\.0\.0\.1|localhost)(:[1-9][0-9]{0,4})?$/.test(host) ||
-      request.headers.get("sec-fetch-site") === "cross-site") {
-    return fail(403, "workspace_host_denied", "Workspace access is limited to the local application.");
+  const clientOrigin = workspaceClientOrigin(request);
+  if (!clientOrigin || request.headers.get("sec-fetch-site") === "cross-site") {
+    return fail(403, "workspace_host_denied", "Workspace access requires an authorized application address.");
   }
   const origin = request.headers.get("origin");
   const writes = request.method === "POST" || request.method === "PATCH";
-  if ((writes || origin !== null) && origin !== `http://${host}`) {
+  if ((writes || origin !== null) && origin !== clientOrigin) {
     return fail(403, "workspace_origin_denied", "Workspace requests must come from the application origin.");
   }
   const endpoint = routeFor((await context.params).path, request.method);
   if (!endpoint) return fail(404, "workspace_route_unavailable", "Workspace route unavailable.");
 
   const token = process.env.GRAPHSYNC_API_TOKEN;
-  const port = process.env.GRAPHSYNC_API_PORT ?? "8000";
-  if (!token || !/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
-    return fail(503, "workspace_not_configured", "The local workspace API is not configured.");
+  const apiOrigin = workspaceApiOrigin();
+  if (!token || !apiOrigin) {
+    return fail(503, "workspace_not_configured", "The workspace API is not configured.");
   }
-  const upstream = new URL(`http://127.0.0.1:${port}/api/v1/${endpoint}`);
+  const upstream = new URL(`/api/v1/${endpoint}`, apiOrigin);
   const isEvents = endpoint.endsWith("/events");
   const isGraph = endpoint.endsWith("/knowledge/graph");
   const isGraphSource = endpoint.endsWith("/knowledge/graph/source");

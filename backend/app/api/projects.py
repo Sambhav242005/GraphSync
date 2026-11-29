@@ -46,6 +46,8 @@ def list_projects(service: Service) -> tuple[Project, ...]:
 
 @router.post("", status_code=201, responses={200: {"model": Project}})
 def register_project(registration: ProjectRegistration, service: Service, response: Response) -> Project:
+    if os.environ.get("GRAPHSYNC_HOSTED") == "1":
+        raise ProjectError("local_checkout_unavailable", "Import a public GitHub repository in the hosted workspace", status=403)
     project, created = service.register(registration)
     if not created:
         response.status_code = 200

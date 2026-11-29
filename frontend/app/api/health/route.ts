@@ -1,11 +1,13 @@
 import type { ApiError, Health } from "@/lib/workspace";
+import { workspaceApiOrigin } from "@/lib/server-workspace";
 
 export async function GET() {
-  const port = process.env.GRAPHSYNC_API_PORT ?? "8000";
-  if (/^\d{1,5}$/.test(port) && Number(port) > 0 && Number(port) <= 65535) {
+  const origin = workspaceApiOrigin();
+  if (origin) {
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/api/v1/health`, {
+      const response = await fetch(new URL("/api/v1/health", origin), {
         cache: "no-store",
+        redirect: "error",
         signal: AbortSignal.timeout(2_000),
       });
       if (response.ok) {
