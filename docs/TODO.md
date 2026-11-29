@@ -26,7 +26,7 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 - [ ] **T29 (Indexer)** — Incremental index from commit/overlay, affected dependencies, deletion/tombstone, stale job discard. Depends T28,T16. Evidence: changed file, rename/delete, ref move, branch merge/revert and no stale snapshot publication.
 - [ ] **T21 (Cognition)** — Extraction adapter (Clairic-like or supported lightweight alternative), typed span/value candidates, validation, redaction, safe fallback. Depends T03,T20. Evidence: real model extraction where available, invalid evidence rejected; no privileged tools.
 - [ ] **T22 (Knowledge)** — Four-layer graph storage, fact status/supersession/conflicts, scoped effective snapshot, reverse dependency index. Depends T20,T28,T21. Evidence: old/main/feature values separate, explicit project decision sharing.
-- [ ] **T35 (Cognition)** — JEV-like decision adapter, bounded candidate selection/classification, health/fallback, version/latency. Depends T03,T01. Evidence: actual supported model contract tested or labeled deterministic fallback; unknown IDs rejected.
+- [x] **T35 (Cognition)** — Bounded advisory selection, health and versioned deterministic fallback. Evidence: [offline selector tests](../backend/tests/test_decision.py). A hosted decision model remains unconfigured.
 - [ ] **T36 (Knowledge/Cognition)** — Semantic units with source-backed synthesis, System/Feature/Code projections and invalidation. Depends T22,T29,T35. Evidence: readable auth flow, exact source drilldown, stale unit invalidated and regenerated only as needed.
 - [ ] **T23 (Knowledge)** — Hybrid retrieval/graph traversal, routing, compact agent output and human answer with sources/abstention; optional cross-branch compare. Depends T22,T35,T36. Evidence: same evidence for human/agent, no leakage of unmerged fact into integration view.
 - [ ] **T24 (Knowledge)** — Restricted read-only SQL interface, authorized materialized views, limits. Depends T22. Evidence: allowed query, denied mutation/cross-scope access.
@@ -91,4 +91,16 @@ Decisions and dependencies (scope + status): fixture board requires development 
 Capability grant/policy version / outstanding request: local test tooling only. No factory grants or live provider requests.
 Actual commands and results / artifacts: main backend offline suite with Gemini SDK (27 passed), real AST/JS/TS/TSX and RTK probes passed, Next production build passed, Playwright (2 passed). Visually inspected light, dark, mobile and real scope-denial screenshots under .graphsync/evidence/t02 in the main checkout.
 Known uncertainty / clarification / next step: live Gemini access, live board data, and runtime worker enforcement remain pending. Continue T10 and T12 on main.
+```
+
+### T35 handoff
+
+```text
+Task ID / state / attempt: T35 / verified on main with deterministic fallback / 1
+Agent / worktree / branch / base SHA / head SHA / target: Cognition agent / GraphSync / main / c83774f / containing commit / main
+Changed paths / evidence spans / snapshot: backend/app/cognition/decision.py and backend/tests/test_decision.py.
+Decisions and dependencies (scope + status): only caller-provided candidate IDs can be selected. Invalid provider responses fall back or abstain. Selection never issues grants.
+Capability grant/policy version / outstanding request: no factory grants or provider calls.
+Actual commands and results / artifacts: offline selector suite (7 passed), including unknown IDs, byte budget, no retry, and labeled deterministic fallback.
+Known uncertainty / clarification / next step: hosted decision model remains unconfigured. Retrieval and capability routing can consume the advisory port.
 ```
