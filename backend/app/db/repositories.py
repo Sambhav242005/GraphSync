@@ -1,5 +1,7 @@
 """Typed persistence operations for a single project."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
 import sqlite3
@@ -7,7 +9,104 @@ from uuid import UUID
 
 from pydantic import JsonValue
 
-from app.contracts.domain import BranchRef, Event, EventKind, Project
+from app.contracts.domain import (
+    BranchRef, Contract, Event, EventKind, Evidence, GraphRecord, Project, Snapshot, Task, Usage,
+)
+from app.contracts.ports import Grant
+
+from .records import Attempt, Entity, Policy, Ref, Run
+
+
+class WriteConflict(ValueError):
+    """An optimistic update no longer matches its expected version."""
+
+
+@contextmanager
+def _savepoint(connection: sqlite3.Connection) -> Iterator[None]:
+    connection.execute("SAVEPOINT repository_write")
+    try:
+        yield
+    except BaseException:
+        connection.execute("ROLLBACK TO repository_write")
+        raise
+    finally:
+        connection.execute("RELEASE repository_write")
+
+
+class _Rows[Record: Contract, Key]:
+    """Maps an internal table to its contract and scopes every operation."""
+
+    def __init__(
+        self,
+        connection: sqlite3.Connection,
+        project_id: UUID,
+        table: str,
+        model: type[Record],
+        *,
+        key: str = "id",
+        json_columns: tuple[str, ...] = (),
+    ) -> None:
+        self.connection = connection
+        self.project_id = project_id
+        self.scope = str(project_id)
+        self.table = table
+        self.model = model
+        self.key = key
+        self.json_columns = json_columns
+
+    def _encode(self, record: Record) -> dict:
+        fields = record.model_dump(mode="json")
+        for column in self.json_columns:
+            value = fields[column]
+            if value is not None:
+                fields[column] = json.dumps(value, allow_nan=False)
+        return fields
+
+    def _decode_fields(self, row: sqlite3.Row) -> dict:
+        fields = dict(row)
+        for column in self.json_columns:
+            if fields[column] is not None:
+                fields[column] = json.loads(fields[column])
+        return fields
+
+    def _decode(self, row: sqlite3.Row) -> Record:
+        fields = self._decode_fields(row)
+        return self.model.model_validate({name: fields[name] for name in self.model.model_fields})
+
+    def _insert(self, fields: dict) -> None:
+        if fields["project_id"] != self.scope:
+            raise ValueError("Record is outside the transaction scope")
+        columns = ", ".join(fields)
+        placeholders = ", ".join(f":{column}" for column in fields)
+        self.connection.execute(f"INSERT INTO {self.table} ({columns}) VALUES ({placeholders})", fields)
+
+    def _rows(self, condition: str = "", parameters: tuple = ()) -> Iterator[sqlite3.Row]:
+        return iter(self.connection.execute(
+            f"SELECT * FROM {self.table} WHERE project_id = ? {condition} ORDER BY {self.key}",
+            (self.scope, *parameters),
+        ))
+
+    def add(self, record: Record) -> None:
+        self._insert(self._encode(record))
+
+    def _replace(self, record: Record, columns: tuple[str, ...]) -> None:
+        fields = self._encode(record)
+        if fields["project_id"] != self.scope:
+            raise ValueError("Record is outside the transaction scope")
+        assignments = ", ".join(f"{column} = :{column}" for column in columns)
+        row = self.connection.execute(
+            f"UPDATE {self.table} SET {assignments} WHERE project_id = :project_id AND {self.key} = :{self.key}",
+            fields,
+        )
+        if row.rowcount != 1:
+            raise WriteConflict("Record does not exist in the project")
+
+    def get(self, key: Key) -> Record | None:
+        row = next(self._rows(f"AND {self.key} = ?", (str(key),)), None)
+        return self._decode(row) if row is not None else None
+
+    def list(self) -> list[Record]:
+        return [self._decode(row) for row in self._rows()]
 
 
 class Projects:
@@ -29,6 +128,281 @@ class Projects:
             "SELECT * FROM projects WHERE id = ?", (str(self._project_id),)
         ).fetchone()
         return Project.model_validate(dict(row)) if row is not None else None
+
+    def activate_policy(self, version: int, *, expected_version: int) -> None:
+        if version <= expected_version:
+            raise ValueError("Policy versions must advance")
+        cursor = self._connection.execute(
+            """UPDATE projects SET policy_version = ? WHERE id = ? AND policy_version = ?
+               AND EXISTS (SELECT 1 FROM policies WHERE project_id = projects.id AND version = ?)""",
+            (version, str(self._project_id), expected_version, version),
+        )
+        if cursor.rowcount != 1:
+            raise WriteConflict("Project or policy version changed")
+
+
+class Tasks(_Rows[Task, UUID]):
+    def __init__(self, connection: sqlite3.Connection, project_id: UUID) -> None:
+        super().__init__(connection, project_id, "tasks", Task, json_columns=("acceptance", "planned_paths"))
+
+    def _encode(self, record: Task) -> dict:
+        fields = super()._encode(record)
+        del fields["dependency_ids"]
+        return fields
+
+    def _decode(self, row: sqlite3.Row) -> Task:
+        fields = self._decode_fields(row)
+        fields["dependency_ids"] = [
+            dependency[0] for dependency in self.connection.execute(
+                """SELECT dependency_id FROM task_dependencies
+                   WHERE project_id = ? AND task_id = ? ORDER BY position""",
+                (self.scope, row["id"]),
+            )
+        ]
+        return Task.model_validate(fields)
+
+    def _add_dependencies(self, record: Task) -> None:
+        self.connection.executemany(
+            """INSERT INTO task_dependencies(project_id, task_id, dependency_id, position)
+               VALUES (?, ?, ?, ?)""",
+            (
+                (self.scope, str(record.id), str(dependency), position)
+                for position, dependency in enumerate(record.dependency_ids)
+            ),
+        )
+
+    def add(self, record: Task) -> None:
+        with _savepoint(self.connection):
+            super().add(record)
+            self._add_dependencies(record)
+
+    def update(self, record: Task, *, expected_version: int) -> None:
+        if record.project_id != self.project_id:
+            raise ValueError("Record is outside the transaction scope")
+        if record.version != expected_version + 1:
+            raise ValueError("A task update must advance its version by one")
+        fields = self._encode(record)
+        columns = ", ".join(f"{key} = :{key}" for key in fields if key not in {"id", "project_id"})
+        with _savepoint(self.connection):
+            cursor = self.connection.execute(
+                f"UPDATE tasks SET {columns} WHERE project_id = :project_id AND id = :id AND version = :expected",
+                {**fields, "expected": expected_version},
+            )
+            if cursor.rowcount != 1:
+                raise WriteConflict("Task version changed")
+            self.connection.execute(
+                "DELETE FROM task_dependencies WHERE project_id = ? AND task_id = ?",
+                (self.scope, str(record.id)),
+            )
+            self._add_dependencies(record)
+
+    def for_ref(self, ref: BranchRef) -> list[Task]:
+        return [self._decode(row) for row in self._rows("AND target_ref = ?", (ref,))]
+
+
+class Snapshots(_Rows[Snapshot, UUID]):
+    def __init__(self, connection: sqlite3.Connection, project_id: UUID) -> None:
+        super().__init__(connection, project_id, "snapshots", Snapshot)
+
+    def for_ref(self, ref: BranchRef) -> list[Snapshot]:
+        return [self._decode(row) for row in self._rows("AND ref = ?", (ref,))]
+
+
+class Runs(_Rows[Run, UUID]):
+    def __init__(self, connection: sqlite3.Connection, project_id: UUID) -> None:
+        super().__init__(connection, project_id, "runs", Run, json_columns=("budgets",))
+
+    def update(self, record: Run) -> None:
+        current = self.get(record.id)
+        if current is not None and current.created_at != record.created_at:
+            raise ValueError("Run creation time is immutable")
+        self._replace(record, ("state", "budgets", "finished_at"))
+
+
+class Attempts(_Rows[Attempt, UUID]):
+    def __init__(self, connection: sqlite3.Connection, project_id: UUID) -> None:
+        super().__init__(connection, project_id, "attempts", Attempt)
+
+    def add(self, record: Attempt) -> None:
+        task = self.connection.execute(
+            "SELECT run_id FROM tasks WHERE project_id = ? AND id = ?",
+            (self.scope, str(record.task_id)),
+        ).fetchone()
+        snapshot = self.connection.execute(
+            "SELECT worktree_id FROM snapshots WHERE project_id = ? AND id = ?",
+            (self.scope, str(record.snapshot_id)),
+        ).fetchone()
+        if task is None or snapshot is None:
+            raise ValueError("Attempt task and snapshot must belong to the project")
+        if task["run_id"] is not None and task["run_id"] != (str(record.run_id) if record.run_id else None):
+            raise ValueError("Attempt run must match its task's run")
+        if snapshot["worktree_id"] is not None and snapshot["worktree_id"] != (
+            str(record.worktree_id) if record.worktree_id else None
+        ):
+            raise ValueError("Attempt worktree must match its snapshot's worktree")
+        super().add(record)
+
+    def update(self, record: Attempt) -> None:
+        current = self.get(record.id)
+        if current is not None and (
+            current.task_id, current.run_id, current.snapshot_id, current.worktree_id, current.created_at
+        ) != (record.task_id, record.run_id, record.snapshot_id, record.worktree_id, record.created_at):
+            raise ValueError("Attempt scope and creation time are immutable")
+        self._replace(record, (
+            "agent_id", "session_id", "state", "provider", "model", "context_manifest_id", "finished_at",
+        ))
+
+    def for_task(self, task_id: UUID) -> list[Attempt]:
+        return [self._decode(row) for row in self._rows("AND task_id = ?", (str(task_id),))]
+
+
+class Refs(_Rows[Ref, str]):
+    def __init__(self, connection: sqlite3.Connection, project_id: UUID) -> None:
+        super().__init__(connection, project_id, "refs", Ref, key="full_ref")
+
+    def add(self, record: Ref) -> None:
+        self.observe(record)
+
+    def observe(self, record: Ref) -> None:
+        if record.project_id != self.project_id:
+            raise ValueError("Record is outside the transaction scope")
+        fields = self._encode(record)
+        fields["observed_at"] = record.observed_at.isoformat(timespec="microseconds")
+        with _savepoint(self.connection):
+            self.connection.execute(
+                """INSERT INTO refs(project_id, full_ref, observed_head_sha, state, observed_at)
+                   VALUES (:project_id, :full_ref, :observed_head_sha, :state, :observed_at)
+                   ON CONFLICT (project_id, full_ref) DO UPDATE SET
+                       observed_head_sha = excluded.observed_head_sha, state = excluded.state,
+                       observed_at = excluded.observed_at
+                   WHERE excluded.observed_at > refs.observed_at""",
+                fields,
+            )
+            self.connection.execute(
+                """INSERT INTO ref_observations(project_id, full_ref, observed_head_sha, state, observed_at)
+                   VALUES (:project_id, :full_ref, :observed_head_sha, :state, :observed_at)""",
+                fields,
+            )
+
+    def history(self, ref: BranchRef) -> list[Ref]:
+        rows = self.connection.execute(
+            """SELECT * FROM ref_observations WHERE project_id = ? AND full_ref = ?
+               ORDER BY observed_at""", (self.scope, ref),
+        )
+        return [self._decode(row) for row in rows]
+
+
+class EvidenceRows(_Rows[Evidence, UUID]):
+    def __init__(self, connection: sqlite3.Connection, project_id: UUID) -> None:
+        super().__init__(connection, project_id, "evidence", Evidence, json_columns=("span",))
+
+    def for_snapshot(self, snapshot_id: UUID) -> list[Evidence]:
+        return [self._decode(row) for row in self._rows("AND snapshot_id = ?", (str(snapshot_id),))]
+
+
+class Graph(_Rows[GraphRecord, UUID]):
+    def __init__(self, connection: sqlite3.Connection, project_id: UUID) -> None:
+        super().__init__(connection, project_id, "graph_records", GraphRecord, json_columns=("value",))
+
+    def _encode(self, record: GraphRecord) -> dict:
+        fields = super()._encode(record)
+        del fields["evidence_ids"]
+        return fields
+
+    def _decode(self, row: sqlite3.Row) -> GraphRecord:
+        fields = self._decode_fields(row)
+        fields["evidence_ids"] = [
+            evidence[0] for evidence in self.connection.execute(
+                """SELECT evidence_id FROM graph_evidence
+                   WHERE project_id = ? AND record_id = ? ORDER BY position""",
+                (self.scope, row["id"]),
+            )
+        ]
+        return GraphRecord.model_validate(fields)
+
+    def add(self, record: GraphRecord) -> None:
+        if record.project_id != self.project_id:
+            raise ValueError("Record is outside the transaction scope")
+        evidence = [self.connection.execute(
+            "SELECT snapshot_id, kind, source_id FROM evidence WHERE project_id = ? AND id = ?",
+            (self.scope, str(evidence_id)),
+        ).fetchone() for evidence_id in record.evidence_ids]
+        if any(row is None for row in evidence):
+            raise ValueError("Graph evidence must belong to the project")
+        if record.snapshot_id is not None:
+            if any(row["snapshot_id"] != str(record.snapshot_id) for row in evidence):
+                raise ValueError("Graph evidence must belong to the record snapshot")
+        elif not any(row["kind"] == "decision" and row["source_id"] == str(record.approved_decision_id)
+                     for row in evidence):
+            raise ValueError("Project-wide records require evidence of the approved decision")
+        if record.supersedes_id is not None:
+            prior = self.get(record.supersedes_id)
+            if prior is None or (
+                prior.snapshot_id, prior.layer, prior.subject_id, prior.predicate
+            ) != (record.snapshot_id, record.layer, record.subject_id, record.predicate):
+                raise ValueError("Superseded record must belong to the same fact and scope")
+            if prior.revision >= record.revision:
+                raise ValueError("Superseding record must advance the fact revision")
+        with _savepoint(self.connection):
+            super().add(record)
+            self.connection.executemany(
+                "INSERT INTO graph_evidence(project_id, record_id, evidence_id, position) VALUES (?, ?, ?, ?)",
+                ((self.scope, str(record.id), str(evidence_id), index)
+                 for index, evidence_id in enumerate(record.evidence_ids)),
+            )
+
+    def for_snapshot(self, snapshot_id: UUID, *, include_project_intent: bool = False) -> list[GraphRecord]:
+        if include_project_intent and self.connection.execute(
+            "SELECT 1 FROM snapshots WHERE project_id = ? AND id = ?",
+            (self.scope, str(snapshot_id)),
+        ).fetchone() is None:
+            return []
+        predicate = "AND (snapshot_id = ? OR snapshot_id IS NULL)" if include_project_intent else "AND snapshot_id = ?"
+        return [self._decode(row) for row in self._rows(predicate, (str(snapshot_id),))]
+
+
+class Grants(_Rows[Grant, UUID]):
+    def __init__(self, connection: sqlite3.Connection, project_id: UUID) -> None:
+        super().__init__(
+            connection, project_id, "grants", Grant,
+            json_columns=("capability_ids", "allowed_paths", "argument_constraints"),
+        )
+
+    def _encode(self, record: Grant) -> dict:
+        fields = super()._encode(record)
+        fields.update(fields.pop("identity"))
+        return fields
+
+    def _decode(self, row: sqlite3.Row) -> Grant:
+        fields = self._decode_fields(row)
+        fields["identity"] = {
+            column: fields.pop(column) for column in ("project_id", "task_id", "attempt_id", "snapshot_id")
+        }
+        return Grant.model_validate(fields)
+
+    def for_attempt(self, attempt_id: UUID) -> list[Grant]:
+        return [self._decode(row) for row in self._rows("AND attempt_id = ?", (str(attempt_id),))]
+
+    def revoke(self, grant_id: UUID) -> bool:
+        row = self.connection.execute(
+            "UPDATE grants SET state = 'revoked' WHERE project_id = ? AND id = ? AND state = 'active'",
+            (self.scope, str(grant_id)),
+        )
+        return row.rowcount == 1
+
+
+class UsageRows(_Rows[Usage, UUID]):
+    def __init__(self, connection: sqlite3.Connection, project_id: UUID) -> None:
+        super().__init__(connection, project_id, "usage", Usage, key="call_id")
+
+    def add(self, record: Usage, *, attempt_id: UUID | None = None) -> None:
+        self._insert({
+            **self._encode(record), "project_id": self.scope,
+            "attempt_id": str(attempt_id) if attempt_id is not None else None,
+        })
+
+    def for_attempt(self, attempt_id: UUID) -> list[Usage]:
+        return [self._decode(row) for row in self._rows("AND attempt_id = ?", (str(attempt_id),))]
 
 
 class Events:
@@ -94,4 +468,17 @@ class Events:
 class UnitOfWork:
     def __init__(self, connection: sqlite3.Connection, project_id: UUID) -> None:
         self.projects = Projects(connection, project_id)
+        self.runs = Runs(connection, project_id)
+        self.tasks = Tasks(connection, project_id)
+        self.attempts = Attempts(connection, project_id)
+        self.refs = Refs(connection, project_id)
+        self.snapshots = Snapshots(connection, project_id)
+        self.entities = _Rows[Entity, UUID](connection, project_id, "entities", Entity)
+        self.evidence = EvidenceRows(connection, project_id)
+        self.graph = Graph(connection, project_id)
+        self.policies = _Rows[Policy, int](
+            connection, project_id, "policies", Policy, key="version", json_columns=("rules", "limits"),
+        )
+        self.grants = Grants(connection, project_id)
+        self.usage = UsageRows(connection, project_id)
         self.events = Events(connection, project_id)
