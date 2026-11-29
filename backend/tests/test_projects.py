@@ -1,0 +1,251 @@
+"""Exercise the authenticated ASGI API against real temporary Git repositories."""
+
+import asyncio
+import json
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+from urllib.parse import urlencode
+from uuid import UUID, uuid4
+
+from app.db import Database
+from app.main import app
+
+PROJECTS = "/api/v1/projects"
+TOKEN = "test-local-token"
+MAIN = "refs/heads/main"
+FEATURE = "refs/heads/feature"
+
+
+class ProjectApiTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        work = Path(temporary.name)
+        self.db_path = work / "app" / "state.sqlite3"
+        settings = patch.dict(os.environ, {"GRAPHSYNC_API_TOKEN": TOKEN, "GRAPHSYNC_DB_PATH": str(self.db_path)})
+        settings.start()
+        self.addCleanup(settings.stop)
+        lifespan = app.router.lifespan_context(app)
+        await lifespan.__aenter__()
+        self.addAsyncCleanup(lifespan.__aexit__, None, None, None)
+
+        self.repo = work / "repo"
+        self.repo.mkdir()
+        self.main_sha = await asyncio.to_thread(self.init_checkout)
+
+    def init_checkout(self):
+        self.git("init", "--initial-branch=main")
+        (self.repo / "tracked.txt").write_text("original", encoding="utf-8")
+        self.git("add", "tracked.txt")
+        self.git("commit", "-m", "Start")
+        commit = self.git("rev-parse", "HEAD")
+        self.git("branch", "feature")
+        return commit
+
+    def git(self, *args):
+        environment = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
+        environment.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        result = subprocess.run(
+            ["git", "-c", "user.name=GraphSync Test", "-c", "user.email=tests@example.invalid",
+             "-C", str(self.repo), *args], check=False, text=True, capture_output=True, env=environment,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    async def request(self, method, path, *, body=None, query=None, token=TOKEN, key=None):
+        headers = []
+        if token is not None:
+            headers.append((b"authorization", f"Bearer {token}".encode()))
+        if body is not None:
+            headers.append((b"content-type", b"application/json"))
+        if key is not None:
+            headers.append((b"idempotency-key", key.encode()))
+        sent = []
+
+        async def receive():
+            return {"type": "http.request", "body": json.dumps(body).encode() if body is not None else b""}
+
+        async def send(message):
+            sent.append(message)
+
+        await app({
+            "type": "http", "method": method, "path": path, "headers": headers,
+            "query_string": urlencode(query or {}).encode(), "scheme": "http",
+            "http_version": "1.1", "client": ("127.0.0.1", 4567), "server": ("127.0.0.1", 8000),
+        }, receive, send)
+        payload = b"".join(message.get("body", b"") for message in sent[1:])
+        return sent[0]["status"], json.loads(payload)
+
+    async def register(self, **fields):
+        return await self.request("POST", PROJECTS, body={
+            "repo_root": str(self.repo), "integration_ref": MAIN, "goal": "Build the project", **fields,
+        })
+
+    def draft(self, *tasks):
+        return {
+            "requirements": "Keep the workspace scoped", "max_attempts": 2,
+            "tasks": list(tasks) or [self.task()],
+        }
+
+    def task(self, **fields):
+        return {"id": str(uuid4()), "title": "Implement feature", "acceptance": ["Checks pass"], **fields}
+
+    async def approved_run(self, path, draft, key):
+        status, plan = await self.request("POST", f"{path}/plans", body=draft)
+        self.assertEqual(status, 201, plan)
+        status, approved = await self.request(
+            "POST", f"{path}/plans/{plan['id']}/approve", body={"expected_version": plan["version"]},
+        )
+        self.assertEqual(status, 200, approved)
+        status, run = await self.request("POST", f"{path}/runs", key=key, body={
+            "plan_id": plan["id"], "expected_version": approved["version"],
+        })
+        self.assertEqual(status, 201, run)
+        return run
+
+    async def board(self, path, scope):
+        return await self.request("GET", f"{path}/tasks", query={
+            "snapshot": scope["id"], "ref": scope["ref"], "commit": scope["commit_sha"],
+        })
+
+    async def test_local_api_auth_fails_closed_and_health_remains_public(self):
+        status, health = await self.request("GET", "/api/v1/health", token=None)
+        self.assertEqual((status, health["status"]), (200, "ok"))
+        status, problem = await self.request("GET", PROJECTS, token=None)
+        self.assertEqual((status, problem["code"]), (401, "authentication_required"))
+        status, problem = await self.request("GET", PROJECTS, token="incorrect")
+        self.assertEqual((status, problem["code"]), (403, "access_denied"))
+        with patch.dict(os.environ, {"GRAPHSYNC_API_TOKEN": ""}):
+            status, problem = await self.request("GET", PROJECTS)
+        self.assertEqual((status, problem["code"]), (503, "api_unconfigured"))
+        status, problem = await self.register(integration_ref="main")
+        self.assertEqual((status, problem["code"]), (422, "invalid_request"))
+
+    async def test_registration_pins_explicit_branch_and_preserves_dirty_checkout(self):
+        (self.repo / "tracked.txt").write_text("staged", encoding="utf-8")
+        self.git("add", "tracked.txt")
+        (self.repo / "tracked.txt").write_text("unstaged", encoding="utf-8")
+        (self.repo / "untracked.txt").write_text("untracked", encoding="utf-8")
+        index = (self.repo / ".git" / "index").read_bytes()
+        status, problem = await self.register(integration_ref="refs/heads/missing")
+        self.assertEqual((status, problem["code"]), (422, "invalid_integration_ref"))
+        status, project = await self.register(integration_ref=FEATURE)
+        self.assertEqual(status, 201, project)
+        self.assertEqual(project["integration_ref"], FEATURE)
+        self.assertEqual(await self.register(integration_ref=FEATURE), (200, project))
+        self.assertEqual((await self.request("GET", PROJECTS))[1], [project])
+        status, branches = await self.request("GET", f"{PROJECTS}/{project['id']}/branches")
+        self.assertEqual(status, 200, branches)
+        self.assertTrue(branches["human_checkout_dirty"])
+        self.assertEqual([item["ref"] for item in branches["snapshots"]], [FEATURE, MAIN])
+        self.assertEqual((self.repo / ".git" / "index").read_bytes(), index)
+        self.assertEqual((self.repo / "tracked.txt").read_text(encoding="utf-8"), "unstaged")
+        self.assertEqual(self.git("symbolic-ref", "HEAD"), MAIN)
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.main_sha)
+
+    async def test_run_requires_approval_and_replays_concurrent_same_key(self):
+        status, project = await self.register()
+        self.assertEqual(status, 201, project)
+        path = f"{PROJECTS}/{project['id']}"
+        first, second = self.task(), self.task()
+        first["dependency_ids"] = [second["id"]]
+        second["dependency_ids"] = [first["id"]]
+        status, problem = await self.request("POST", f"{path}/plans", body=self.draft(first, second))
+        self.assertEqual((status, problem["code"]), (409, "dependency_cycle"))
+        second.pop("dependency_ids")
+        status, plan = await self.request("POST", f"{path}/plans", body=self.draft(first, second))
+        self.assertEqual(status, 201, plan)
+        body = {"plan_id": plan["id"], "expected_version": plan["version"]}
+        status, problem = await self.request("POST", f"{path}/runs", key="once", body=body)
+        self.assertEqual((status, problem["code"]), (409, "plan_not_approved"))
+        with Database(self.db_path).read(UUID(project["id"])) as repos:
+            self.assertEqual((repos.runs.list(), repos.tasks.list(), repos.events.after()), ([], [], []))
+
+        plan_path = f"{path}/plans/{plan['id']}"
+        status, edited = await self.request(
+            "PATCH", plan_path, body={"expected_version": 1, "draft": self.draft(first, second)},
+        )
+        self.assertEqual((status, edited["version"]), (200, 2))
+        status, problem = await self.request("POST", f"{plan_path}/approve", body={"expected_version": 1})
+        self.assertEqual((status, problem["code"]), (409, "version_conflict"))
+        status, approved = await self.request("POST", f"{plan_path}/approve", body={"expected_version": 2})
+        self.assertEqual((status, approved["version"]), (200, 3))
+        body["expected_version"] = approved["version"]
+        status, problem = await self.request("POST", f"{path}/runs", body=body)
+        self.assertEqual((status, problem["code"]), (422, "invalid_request"))
+
+        one, two = await asyncio.gather(*(
+            self.request("POST", f"{path}/runs", key="once", body=body) for _ in range(2)
+        ))
+        self.assertCountEqual([one[0], two[0]], [200, 201])
+        self.assertEqual(one[1]["run"]["id"], two[1]["run"]["id"])
+        self.assertEqual(one[1]["integration_snapshot"]["commit_sha"], self.main_sha)
+        self.assertCountEqual([task["execution_state"] for task in one[1]["tasks"]], ["ready", "queued"])
+        status, problem = await self.request("POST", f"{path}/runs", key="another", body=body)
+        self.assertEqual((status, problem["code"]), (409, "run_exists"))
+        status, problem = await self.request("POST", f"{path}/runs", key="once", body={
+            **body, "expected_version": 2,
+        })
+        self.assertEqual((status, problem["code"]), (409, "idempotency_conflict"))
+        with Database(self.db_path).read(UUID(project["id"])) as repos:
+            self.assertEqual((len(repos.runs.list()), len(repos.tasks.list())), (1, 2))
+
+    async def test_board_is_branch_scoped_and_rejects_snapshot_mismatch(self):
+        status, project = await self.register()
+        self.assertEqual(status, 201, project)
+        path = f"{PROJECTS}/{project['id']}"
+        await self.approved_run(path, self.draft(
+            self.task(title="Main task", target_ref=MAIN), self.task(title="Feature task", target_ref=FEATURE),
+        ), "board-seed")
+        status, inventory = await self.request("GET", f"{path}/branches")
+        self.assertEqual(status, 200, inventory)
+        main, feature = inventory["snapshots"]
+        for snapshot, title in [(main, "Main task"), (feature, "Feature task")]:
+            status, board = await self.board(path, snapshot)
+            self.assertEqual((status, board["mode"], board["scope"]), (200, "live", snapshot))
+            self.assertEqual([task["title"] for task in board["tasks"]], [title])
+        status, problem = await self.board(path, {**feature, "id": main["id"]})
+        self.assertEqual((status, problem["code"]), (409, "snapshot_changed"))
+        status, problem = await self.board(f"{PROJECTS}/{uuid4()}", main)
+        self.assertEqual((status, problem["code"]), (404, "project_not_found"))
+
+        self.git("commit", "--allow-empty", "-m", "Move main")
+        status, problem = await self.board(path, main)
+        self.assertEqual((status, problem["code"]), (409, "snapshot_changed"))
+        self.assertEqual((await self.board(path, feature))[0], 200)
+
+    async def test_task_actions_use_scheduler_validation_and_current_version(self):
+        _, project = await self.register()
+        path = f"{PROJECTS}/{project['id']}"
+        run = await self.approved_run(path, self.draft(), "actions-seed")
+        task = run["tasks"][0]
+        actions = f"{path}/tasks/{task['id']}/actions"
+        _, inventory = await self.request("GET", f"{path}/branches")
+        main, feature = inventory["snapshots"]
+        scope = {"snapshot_id": main["id"], "ref": main["ref"], "commit_sha": main["commit_sha"]}
+        status, problem = await self.request("POST", actions, body={
+            "action": "pause", "expected_version": task["version"],
+            "snapshot_id": feature["id"], "ref": feature["ref"], "commit_sha": feature["commit_sha"],
+        })
+        self.assertEqual((status, problem["code"]), (409, "scope_mismatch"))
+        status, problem = await self.request("POST", actions, body={
+            "action": "retry", "expected_version": task["version"], **scope,
+        })
+        self.assertEqual((status, problem["code"]), (409, "invalid_transition"))
+        status, paused = await self.request("POST", actions, body={
+            "action": "pause", "expected_version": task["version"], **scope,
+        })
+        self.assertEqual((status, paused["execution_state"]), (200, "paused"))
+        status, problem = await self.request("POST", actions, body={
+            "action": "resume", "expected_version": task["version"], **scope,
+        })
+        self.assertEqual((status, problem["code"]), (409, "version_conflict"))
+        self.git("commit", "--allow-empty", "-m", "Change selected snapshot")
+        status, problem = await self.request("POST", actions, body={
+            "action": "resume", "expected_version": paused["version"], **scope,
+        })
+        self.assertEqual((status, problem["code"]), (409, "snapshot_changed"))

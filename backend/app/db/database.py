@@ -9,7 +9,11 @@ from uuid import UUID
 from .repositories import UnitOfWork
 
 MIGRATION_ROOT = Path(__file__).with_name("migrations")
-MIGRATIONS = (MIGRATION_ROOT / "001_foundation.sql", MIGRATION_ROOT / "002_workspace.sql")
+MIGRATIONS = (
+    MIGRATION_ROOT / "001_foundation.sql",
+    MIGRATION_ROOT / "002_workspace.sql",
+    MIGRATION_ROOT / "003_projects.sql",
+)
 
 
 def _statements(path: Path) -> Iterator[str]:

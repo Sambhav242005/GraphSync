@@ -43,7 +43,9 @@ class ContractTest(unittest.TestCase):
     def test_openapi_publishes_health_and_shared_types(self):
         schema = contract_openapi()
         self.assertEqual(health().status, "ok")
-        self.assertEqual(set(schema["paths"]), {"/api/v1/health"})
+        self.assertTrue({
+            "/api/v1/health", "/api/v1/projects", "/api/v1/projects/{project_id}/tasks",
+        }.issubset(schema["paths"]))
         models = schema["components"]["schemas"]
         self.assertIn("Snapshot", models)
         self.assertIn("Event", models)

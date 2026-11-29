@@ -16,6 +16,7 @@ from app.contracts.ports import Grant
 
 from .records import Attempt, Entity, Policy, Ref, Run
 from .workspaces import Workspaces
+from app.projects.store import ProjectStore
 
 
 class WriteConflict(ValueError):
@@ -484,3 +485,4 @@ class UnitOfWork:
         self.usage = UsageRows(connection, project_id)
         self.events = Events(connection, project_id)
         self.workspaces = Workspaces(connection, project_id)
+        self.planning = ProjectStore(connection, project_id)

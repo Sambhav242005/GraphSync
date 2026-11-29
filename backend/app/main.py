@@ -1,14 +1,67 @@
 """FastAPI entry point and v1 contract publication."""
 
 import json
+from contextlib import asynccontextmanager
 from copy import deepcopy
+import os
+from pathlib import Path
+import sqlite3
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from pydantic.json_schema import models_json_schema
 
+from .api.projects import router as projects_router
 from .contracts.domain import ApiError, Event, Evidence, GraphRecord, Health, Project, Snapshot, Task, Usage
+from .db import Database, WriteConflict
+from .projects.service import ProjectError, ProjectService
+from .scheduler import SchedulerError
 
-app = FastAPI(title="GraphSync", version="1.0.0")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    default_path = Path(__file__).resolve().parents[2] / ".graphsync" / "factory.sqlite3"
+    database = Database(Path(os.environ.get("GRAPHSYNC_DB_PATH", default_path)))
+    database.migrate()
+    app.state.project_service = ProjectService(database)
+    yield
+
+
+app = FastAPI(title="GraphSync", version="1.0.0", lifespan=lifespan)
+app.include_router(projects_router)
+
+
+def _error(status: int, code: str, message: str, *, retryable: bool = False) -> JSONResponse:
+    headers = {"WWW-Authenticate": "Bearer"} if status == 401 else None
+    problem = ApiError(code=code, message=message, retryable=retryable)
+    return JSONResponse(problem.model_dump(mode="json"), status_code=status, headers=headers)
+
+
+@app.exception_handler(ProjectError)
+def project_error(_request: Request, error: ProjectError) -> JSONResponse:
+    return _error(error.status, error.code, str(error))
+
+
+@app.exception_handler(SchedulerError)
+def scheduler_error(_request: Request, error: SchedulerError) -> JSONResponse:
+    status = 404 if error.code in {"project_not_found", "task_not_found", "run_not_found"} else 409
+    return _error(status, error.code, str(error))
+
+
+@app.exception_handler(WriteConflict)
+def write_conflict(_request: Request, error: WriteConflict) -> JSONResponse:
+    return _error(409, "version_conflict", str(error), retryable=True)
+
+
+@app.exception_handler(RequestValidationError)
+def invalid_request(_request: Request, _error_details: RequestValidationError) -> JSONResponse:
+    return _error(422, "invalid_request", "Check the project request fields and required parameters")
+
+
+@app.exception_handler(sqlite3.Error)
+def storage_error(_request: Request, _error_details: sqlite3.Error) -> JSONResponse:
+    return _error(503, "storage_unavailable", "Project storage is temporarily unavailable", retryable=True)
 
 
 @app.get("/api/v1/health", response_model=Health)

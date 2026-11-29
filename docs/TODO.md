@@ -10,7 +10,7 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 
 ## Gate 1 — Branch-aware factory
 - [x] **T10 (Kernel)** — Task DAG/readiness, stage, execution and integration state, and retry budgets. Evidence: [scheduler tests](../backend/tests/test_scheduler.py).
-- [ ] **T11 (Kernel)** — Project, plan approval, run APIs and integration ref selection. Depends T01,T10. Evidence: cannot execute unapproved plan.
+- [x] **T11 (Kernel)** — Authenticated Git registration, plan approval and run APIs, integration ref selection, and snapshot-scoped task actions. Evidence: [protocol tests](../backend/tests/test_projects.py).
 - [x] **T12 (Execution)** — Attempt-owned worktrees, head and overlay identity, approved existing branch adoption, scoped reservations, dirty human checkout protection. Evidence: [real Git workspace tests](../backend/tests/test_workspace.py).
 - [ ] **T17 (Execution)** — Candidate merge queue, expected target SHA, conflict detection, approval binding, safe publish and reverify if target moves. Depends T12. Evidence: clean merge, conflicting merge blocked, stale target rejected; main unchanged on failure.
 - [ ] **T18 (Capabilities)** — Deterministic policy engine, authenticated attempt-bound grants, expiry/revoke, scoped gateway and sandbox enforcement. Depends T01,T03,T12. Evidence: deny, revoked grant, path escape, direct bypass and side-effect checks; no unsupported privileged host.
@@ -139,4 +139,16 @@ Decisions and dependencies (scope + status): immutable Git objects and native pa
 Capability grant/policy version / outstanding request: local Git object reads only. No provider calls.
 Actual commands and results / artifacts: 5 focused index tests passed, including SHA-1/SHA-256, actual distinct Git branches, a dirty checkout, Latin-1 Python, native JS/TS/TSX, and bounded history.
 Known uncertainty / clarification / next step: T29 owns captured dirty overlays and incremental invalidation. T22 publishes effective graph records. T28 makes no runtime call-completeness claims.
+```
+
+### T11 handoff
+
+```text
+Task ID / state / attempt: T11 / verified on main / 1
+Agent / worktree / branch / base SHA / head SHA / target: Kernel agent / GraphSync / main / 81f5da9 / containing commit / main
+Changed paths / evidence spans / snapshot: backend/app/projects, backend/app/api/projects.py, migration 003_projects.sql, backend/tests/test_projects.py, and generated frontend API types.
+Decisions and dependencies (scope + status): local single-operator authentication, read-only checkout discovery, sealed approved plan versions, snapshot-bound task actions, and idempotent single run per approved plan.
+Capability grant/policy version / outstanding request: server-side operator token required. No worker grants or remote calls.
+Actual commands and results / artifacts: five focused API tests passed, including rejected unapproved runs, same-key concurrent run creation, dirty checkout preservation, and wrong-branch and stale-head task denial.
+Known uncertainty / clarification / next step: scheduler readiness is live. Worker dispatch remains in T14. T15 connects the browser board.
 ```
