@@ -16,6 +16,7 @@ from .python_structure import python_records
 from .tree_structure import tree_records
 
 _PATH = TypeAdapter(RepoPath)
+_STRUCTURAL_FORMAT = "graphsync-structural-1"
 _LANGUAGES: dict[str, Language] = {
     ".py": "python", ".pyi": "python", ".ts": "typescript", ".mts": "typescript",
     ".cts": "typescript", ".tsx": "tsx", ".js": "javascript", ".jsx": "javascript",
@@ -41,9 +42,9 @@ def _excluded(path: PurePosixPath) -> bool:
 @cache
 def _parser_version(language: Language) -> str:
     if language == "python":
-        return f"python-ast {python_version()}"
+        return f"python-ast {python_version()} / {_STRUCTURAL_FORMAT}"
     package = "tree-sitter-javascript" if language == "javascript" else "tree-sitter-typescript"
-    return f"tree-sitter {version('tree-sitter')} / {package} {version(package)}"
+    return f"tree-sitter {version('tree-sitter')} / {package} {version(package)} / {_STRUCTURAL_FORMAT}"
 
 
 class StructuralIndexer:
@@ -54,8 +55,17 @@ class StructuralIndexer:
         self._source = GitSource(Path(project.repo_root))
         self._limits = limits
 
-    def index(self, snapshot: Snapshot, paths: tuple[RepoPath, ...] = ()) -> StructuralIndex:
+    def index(
+        self, snapshot: Snapshot, paths: tuple[RepoPath, ...] = (), *, previous: StructuralIndex | None = None,
+    ) -> StructuralIndex:
+        """Index the snapshot, optionally reusing trusted observations from the same branch."""
         self._validate_snapshot(snapshot)
+        reusable = {}
+        if previous is not None:
+            self._validate_snapshot(previous.snapshot)
+            if previous.snapshot.ref != snapshot.ref or previous.snapshot_id != previous.snapshot.id:
+                raise ValueError("The preceding index must belong to the same branch")
+            reusable = {file.path: file for file in previous.files}
         if len(paths) > self._limits.max_files or sum(map(len, paths)) > 8000:
             raise ValueError("Path selection exceeds the index limit")
         selected_paths = tuple(dict.fromkeys(_PATH.validate_python(path) for path in paths))
@@ -88,8 +98,16 @@ class StructuralIndexer:
                     path=path, git_oid=entry.oid, size_bytes=entry.size, language=language, state="file_limit",
                 )
             else:
-                pending[path] = (entry, language)
                 bytes_remaining -= entry.size
+                cached = reusable.get(path)
+                if cached is not None and (
+                    cached.git_oid == entry.oid and cached.size_bytes == entry.size and cached.language == language
+                    and cached.parser_version == _parser_version(language) and cached.state in {"indexed", "parse_error"}
+                    and len(cached.records) <= self._limits.max_records_per_file
+                ):
+                    files[path] = cached
+                else:
+                    pending[path] = (entry, language)
 
         blobs = self._source.blobs(entry for entry, _ in pending.values())
         for path, (entry, language) in pending.items():

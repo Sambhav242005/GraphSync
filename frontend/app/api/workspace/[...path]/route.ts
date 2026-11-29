@@ -9,16 +9,31 @@ function fail(status: number, code: string, message: string) {
 }
 
 function routeFor(path: string[], method: string): string | null {
-  const [group, projectId, resource, taskId, action] = path;
+  const [group, projectId, resource, recordId, action] = path;
   if (group !== "projects") return null;
-  if (path.length === 1) return "projects";
+  if (path.length === 1 && (method === "GET" || method === "POST")) return "projects";
   if (!projectIdPattern.test(projectId)) return null;
-  if (method === "GET" && path.length === 3 && ["branches", "tasks", "events"].includes(resource)) {
+  if (method === "GET" && path.length === 3 && ["branches", "tasks", "events", "plans"].includes(resource)) {
     return `projects/${projectId}/${resource}`;
   }
+  if (resource === "knowledge" && recordId === "graph") {
+    if (method === "GET" && path.length === 4) return `projects/${projectId}/knowledge/graph`;
+    if (method === "POST" && path.length === 5 && action === "index") {
+      return `projects/${projectId}/knowledge/graph/index`;
+    }
+  }
   if (method === "POST" && path.length === 5 && resource === "tasks" &&
-      projectIdPattern.test(taskId) && action === "actions") {
-    return `projects/${projectId}/tasks/${taskId}/actions`;
+      projectIdPattern.test(recordId) && action === "actions") {
+    return `projects/${projectId}/tasks/${recordId}/actions`;
+  }
+  if (method === "POST" && path.length === 3 && (resource === "plans" || resource === "runs")) {
+    return `projects/${projectId}/${resource}`;
+  }
+  if (resource === "plans" && projectIdPattern.test(recordId)) {
+    if (method === "PATCH" && path.length === 4) return `projects/${projectId}/plans/${recordId}`;
+    if (method === "POST" && path.length === 5 && action === "approve") {
+      return `projects/${projectId}/plans/${recordId}/approve`;
+    }
   }
   return null;
 }
@@ -40,7 +55,8 @@ async function forward(request: Request, context: Context) {
     return fail(403, "workspace_host_denied", "Workspace access is limited to the local application.");
   }
   const origin = request.headers.get("origin");
-  if ((request.method === "POST" || origin !== null) && origin !== `http://${host}`) {
+  const writes = request.method === "POST" || request.method === "PATCH";
+  if ((writes || origin !== null) && origin !== `http://${host}`) {
     return fail(403, "workspace_origin_denied", "Workspace requests must come from the application origin.");
   }
   const endpoint = routeFor((await context.params).path, request.method);
@@ -53,6 +69,8 @@ async function forward(request: Request, context: Context) {
   }
   const upstream = new URL(`http://127.0.0.1:${port}/api/v1/${endpoint}`);
   const isEvents = endpoint.endsWith("/events");
+  const isGraph = endpoint.endsWith("/knowledge/graph");
+  const isGraphIndex = endpoint.endsWith("/knowledge/graph/index");
   const headers = new Headers({
     Authorization: `Bearer ${token}`,
     Accept: isEvents ? "text/event-stream" : "application/json",
@@ -65,7 +83,7 @@ async function forward(request: Request, context: Context) {
     if (cursor) headers.set("Last-Event-ID", cursor);
   }
   const search = new URL(request.url).searchParams;
-  if (isEvents || (request.method === "GET" && endpoint.endsWith("/tasks"))) {
+  if (isEvents || isGraph || (request.method === "GET" && endpoint.endsWith("/tasks"))) {
     for (const key of ["snapshot", "ref", "commit"]) {
       const values = search.getAll(key);
       if (values.length !== 1 || values[0].length > 1024) {
@@ -75,19 +93,27 @@ async function forward(request: Request, context: Context) {
     }
   }
   let body: string | undefined;
-  if (request.method === "POST") {
+  if (writes) {
     if (request.headers.get("content-type")?.split(";")[0].trim() !== "application/json") {
       return fail(415, "workspace_content_type", "Workspace writes require JSON.");
     }
     headers.set("Content-Type", "application/json");
+    if (endpoint.endsWith("/runs")) {
+      const key = request.headers.get("idempotency-key") ?? "";
+      if (!/^[A-Za-z0-9_.-]{1,128}$/.test(key)) {
+        return fail(400, "workspace_run_key_required", "Run requests require a valid idempotency key.");
+      }
+      headers.set("Idempotency-Key", key);
+    }
     const stream = request.body?.getReader();
     if (!stream) return fail(400, "workspace_body_required", "A request body is required.");
     const decoder = new TextDecoder();
     body = "";
+    const maxBytes = endpoint.split("/")[2] === "plans" ? 262_144 : 16_384;
     let total = 0;
     for (let part = await stream.read(); !part.done; part = await stream.read()) {
       total += part.value.byteLength;
-      if (total > 16_384) {
+      if (total > maxBytes) {
         await stream.cancel();
         return fail(413, "workspace_body_limit", "Workspace request is too large.");
       }
@@ -102,7 +128,7 @@ async function forward(request: Request, context: Context) {
       body,
       cache: "no-store",
       redirect: "error",
-      signal: isEvents ? request.signal : AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]),
+      signal: isEvents ? request.signal : AbortSignal.any([request.signal, AbortSignal.timeout(isGraphIndex ? 60_000 : 10_000)]),
     });
     if (isEvents && response.ok) {
       if (!response.body || !/^text\/event-stream(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")) {
@@ -131,3 +157,4 @@ async function forward(request: Request, context: Context) {
 
 export const GET = forward;
 export const POST = forward;
+export const PATCH = forward;

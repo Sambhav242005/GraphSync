@@ -29,6 +29,10 @@ export type ProjectRegistration = Schema["ProjectRegistration"];
 export type TaskActionInput = Schema["TaskAction"];
 export type TaskAction = TaskActionInput["action"];
 
+export type GraphNode = Schema["GraphNode"];
+export type GraphEdge = Schema["GraphEdge"];
+export type GraphSnapshot = Schema["GraphView"];
+
 export const projectIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function shortRef(ref: string): string {

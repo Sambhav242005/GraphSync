@@ -17,7 +17,7 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 - [ ] **T13 (Execution)** — Real Codex adapter + sandbox, session lifecycle, budget/usage, scoped gateway, capability/turn support probe, cancellation. Depends T12,T18. Evidence: real worker smoke, unauthorized action denied, unknown usage truthful.
 - [ ] **T14 (Kernel)** — Dispatch ready workers with branch snapshot and minimum policy-safe capability set; restart/cancel reconciliation. Depends T10,T13,T18. Evidence: two real concurrent workers on distinct branches.
 - [x] **T15 (UI)** — Live Kanban, branch and run filters, execution and integration state, and versioned task actions. Evidence: [end-to-end live board test](../frontend/tests/live-board.spec.ts).
-- [ ] **T15.1 (UI)** — Draft, edit, approve, and start a plan in the live workspace. Depends T11,T15. Evidence: real browser plan-to-board flow and rejected invalid dependencies.
+- [x] **T15.1 (UI)** — Draft, edit, approve, and start a plan in the live workspace. Evidence: [live plan-to-board flow and dependency validation](../frontend/tests/plans.spec.ts).
 - [x] **T16 (Kernel/UI)** — Branch-scoped board snapshots, durable SSE replay, reconnect and stale-state recovery. Evidence: [backend replay](../backend/tests/test_event_replay.py) and [native browser reconnect](../frontend/tests/event-stream.spec.ts).
 - [ ] **T19 (UI)** — Branch/worktree table, diffs, candidate queue, compare and conflict/approval states. Depends T02,T12,T17. Evidence: real branch change and blocked conflict view.
 
@@ -25,6 +25,7 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 - [x] **T20 (Knowledge)** — Revision-anchored note, log and decision proposal intake, immutable originals, deduplication, and a durable extraction queue. Evidence: [intake and recovery tests](../backend/tests/test_knowledge_intake.py) and [HTTP scope test](../backend/tests/test_projects.py).
 - [x] **T28 (Indexer)** — GraphSync structural index for Python and JS/TS/TSX with Git history, exact spans, and unresolved and unsupported states. Evidence: [real Git index tests](../backend/tests/test_indexer.py).
 - [ ] **T29 (Indexer)** — Incremental index from commit/overlay, affected dependencies, deletion/tombstone, stale job discard. Depends T28,T16. Evidence: changed file, rename/delete, ref move, branch merge/revert and no stale snapshot publication.
+- [x] **T29.1 (Indexer)** — Incremental preparation for committed branch revisions. Evidence: [real Git incremental tests](../backend/tests/test_incremental_index.py).
 - [x] **T21 (Cognition)** — Fenced extraction worker, exact typed evidence spans, credential masking, deterministic fallback and abstention. Evidence: [offline extraction tests](../backend/tests/test_extraction.py). Hosted extraction remains disabled by default.
 - [ ] **T22 (Knowledge)** — Four-layer graph storage, fact status/supersession/conflicts, scoped effective snapshot, reverse dependency index. Depends T20,T28,T21. Evidence: old/main/feature values separate, explicit project decision sharing.
 - [x] **T22.1 (Knowledge)** — Publish and read the structural graph for an exact Git revision. Evidence: [real Git and API publication tests](../backend/tests/test_graph_publication.py).
@@ -34,6 +35,7 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 - [ ] **T24 (Knowledge)** — Restricted read-only SQL interface, authorized materialized views, limits. Depends T22. Evidence: allowed query, denied mutation/cross-scope access.
 - [ ] **T25 (Knowledge/Execution)** — Versioned manifests, branch-aware subscriptions, invalidation, next-turn delta delivery/ack. Depends T22,T13,T16,T29. Evidence: affected worker updated, unaffected branch unchanged, pending vs delivered honest.
 - [ ] **T26 (UI)** — Living Architecture System/Feature/Code, graph explorer, source inspector, history and branch compare. Depends T02,T22,T36. Evidence: real graph projections and screenshots.
+- [x] **T26.1 (UI)** — Interactive structural graph and source spans for a selected branch revision. Evidence: [live graph and scope denial](../frontend/tests/graph.spec.ts).
 - [ ] **T27 (UI)** — Human Q&A panel/SQL, branch/revision context, uncertainty and sources. Depends T23,T26; SQL T24. Evidence: real answer, unknown case abstains.
 
 ## Gate 3 — Selective capabilities, human decisions, verification
@@ -69,6 +71,18 @@ Decisions and dependencies (scope + status):
 Capability grant/policy version / outstanding request:
 Actual commands and results / artifacts:
 Known uncertainty / clarification / next step:
+```
+
+### T15.1, T26.1 and T29.1 handoff
+
+```text
+Task ID / state / attempt: T15.1, T26.1, T29.1 / verified and integrated on local main / 1
+Agent / worktree / branch / base SHA / head SHA / target: frontend and indexer agents with lead / GraphSync / main / 7362968 integration base / containing commit / main
+Changed paths / evidence spans / snapshot: frontend graph and plan routes, workspace proxy and client, graph and plan Playwright suites, backend/app/ingestion and test_incremental_index.py.
+Decisions and dependencies (scope + status): the browser uses the authenticated local API. Graph evidence is bound to the selected snapshot. T29.1 prepares bounded same-branch deltas with reuse, tombstones, and stale-ref rejection.
+Capability grant/policy version / outstanding request: local API operator and Git reads. No external services used.
+Actual commands and results / artifacts: 106 backend unittest checks passed. Next production build and live plan and graph Playwright flows passed. Light, dark, focus, narrow layout, validation and scope denial captures were checked in .graphsync/evidence/graph and .graphsync/evidence/t15-plans. The self-index ran at 7362968 and displayed partial coverage at 800 nodes and 2,000 relationships.
+Known uncertainty / clarification / next step: T29 still needs dirty overlay capture and automatic publication. T26 still needs semantic projections, history and branch comparison.
 ```
 
 ### T00 handoff

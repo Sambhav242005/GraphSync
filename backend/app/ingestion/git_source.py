@@ -21,6 +21,13 @@ class TreeEntry:
     size: int | None
 
 
+@dataclass(frozen=True)
+class TreeChange:
+    status: str
+    path: bytes
+    former_path: bytes | None = None
+
+
 class GitSource:
     def __init__(self, root: Path) -> None:
         self._root = root.resolve(strict=True)
@@ -46,6 +53,40 @@ class GitSource:
         ).decode("ascii").strip()
         if actual != commit:
             raise GitSourceError("The snapshot identity must be an exact Git commit")
+
+    def ref_head(self, ref: str) -> str:
+        return self._read(
+            ("rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"), max_bytes=256,
+        ).decode("ascii").strip()
+
+    def changes(self, before: str, after: str, *, max_bytes: int) -> tuple[TreeChange, ...]:
+        self._verify_commit(before)
+        self._verify_commit(after)
+        output = self._read(
+            ("diff-tree", "--no-commit-id", "-r", "--name-status", "-z", "--no-ext-diff", "--no-textconv",
+             "--find-renames=100%", "--ignore-submodules=none", "-l512", before, after, "--"),
+            max_bytes=max_bytes,
+        )
+        if not output:
+            return ()
+        if not output.endswith(b"\0"):
+            raise GitSourceError("Git returned an incomplete change list")
+        fields = iter(output[:-1].split(b"\0"))
+        result = []
+        for status in fields:
+            path = next(fields, None)
+            if path is None:
+                raise GitSourceError("Git returned a change without a path")
+            if status == b"R100":
+                destination = next(fields, None)
+                if destination is None:
+                    raise GitSourceError("Git returned a rename without a destination")
+                result.append(TreeChange("R", destination, former_path=path))
+            elif status in {b"A", b"D", b"M", b"T"}:
+                result.append(TreeChange(status.decode("ascii"), path))
+            else:
+                raise GitSourceError("Git returned an unexpected tracked change")
+        return tuple(result)
 
     def history(self, commit: str, path: str, *, limit: int) -> tuple[tuple[str, ...], bool]:
         self._verify_commit(commit)

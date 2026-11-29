@@ -27,9 +27,13 @@ From the repository root, use PowerShell 7.2 or newer to start the local API and
 .\scripts\dev.ps1
 ```
 
-Open the workspace and register an existing repository with its absolute path and integration ref, such as `refs/heads/main`. The board reads tasks from the selected Git snapshot and SQLite. Draft and approve plans through the local API to create real tasks. Set `GRAPHSYNC_API_TOKEN` before launching if you also want to use the authenticated API directly. The launcher otherwise creates a temporary token shared only by the two local server processes. [Local workspace](http://127.0.0.1:3000) · [API docs](http://127.0.0.1:8000/docs)
+Open the workspace and register an existing repository with its absolute path and integration ref, such as `refs/heads/main`. Open **Plans** to draft, approve, and start a run. The task board shows the resulting tasks for the selected Git snapshot.
 
-Use `.\scripts\dev.ps1 -Fixtures` for a labeled sample board. Install Chromium once with `npx playwright install chromium`. Run `npm.cmd test` from `frontend` for fixture checks or set `GRAPHSYNC_TEST_LIVE=1` to test against a temporary Git repository and SQLite database. Run `npm.cmd run build` for a production build.
+Open **Knowledge graph**, select a branch snapshot, and click **Index revision**. The explorer shows structural nodes, incoming and outgoing relationships, and evidence tied to the selected commit. If the index hits its limits, the explorer labels the coverage as partial.
+
+Set `GRAPHSYNC_API_TOKEN` before launching if you also want to use the authenticated API directly. The launcher otherwise creates a temporary token shared only by the two local server processes. [Local workspace](http://127.0.0.1:3000) · [API docs](http://127.0.0.1:8000/docs)
+
+Use `.\scripts\dev.ps1 -Fixtures` for a labeled sample board. Install Chromium once with `npx playwright install chromium`. Run `npm.cmd test` from `frontend` for fixture checks. Set `GRAPHSYNC_TEST_LIVE` to `1`, `events`, `plans`, or `graph` to test the corresponding live flow against a temporary Git repository and SQLite database. Run `npm.cmd run build` for a production build.
 
 Run `uv run --locked python -B -m app.integrations` from `backend` to check the local parser and RTK dependencies. The [integration guide](backend/app/integrations/README.md) describes the optional Gemini smoke test.
 

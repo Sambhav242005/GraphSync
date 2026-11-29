@@ -225,7 +225,7 @@ p.inline-error { color: var(--danger); }
   .sidebar nav { display: flex; align-items: center; flex-wrap: wrap; }
   .sidebar nav a { padding-inline: 7px; gap: 6px; }
   .nav-heading, .connection div span, .project-context { display: none; }
-  .connection { border: 0; padding: 3px 0; }
+  .connection { border: 0; padding: 3px 0; flex-shrink: 0; flex-wrap: nowrap; white-space: nowrap; }
   main { padding: 24px 16px; }
 }
 @media (max-width: 480px) {
