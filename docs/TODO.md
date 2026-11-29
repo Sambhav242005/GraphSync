@@ -11,7 +11,7 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 ## Gate 1 — Branch-aware factory
 - [x] **T10 (Kernel)** — Task DAG/readiness, stage, execution and integration state, and retry budgets. Evidence: [scheduler tests](../backend/tests/test_scheduler.py).
 - [ ] **T11 (Kernel)** — Project, plan approval, run APIs and integration ref selection. Depends T01,T10. Evidence: cannot execute unapproved plan.
-- [ ] **T12 (Execution)** — Worktree/branch per attempt, head/overlay identity, safe existing branch adoption, scoped reservations, dirty human checkout protection. Depends T01. Evidence: same relative path concurrently modified on two isolated branches; no cross-write; restart reconciliation.
+- [x] **T12 (Execution)** — Attempt-owned worktrees, head and overlay identity, approved existing branch adoption, scoped reservations, dirty human checkout protection. Evidence: [real Git workspace tests](../backend/tests/test_workspace.py).
 - [ ] **T17 (Execution)** — Candidate merge queue, expected target SHA, conflict detection, approval binding, safe publish and reverify if target moves. Depends T12. Evidence: clean merge, conflicting merge blocked, stale target rejected; main unchanged on failure.
 - [ ] **T18 (Capabilities)** — Deterministic policy engine, authenticated attempt-bound grants, expiry/revoke, scoped gateway and sandbox enforcement. Depends T01,T03,T12. Evidence: deny, revoked grant, path escape, direct bypass and side-effect checks; no unsupported privileged host.
 - [ ] **T13 (Execution)** — Real Codex adapter + sandbox, session lifecycle, budget/usage, scoped gateway, capability/turn support probe, cancellation. Depends T12,T18. Evidence: real worker smoke, unauthorized action denied, unknown usage truthful.
@@ -115,4 +115,16 @@ Decisions and dependencies (scope + status): queued tasks require an active run.
 Capability grant/policy version / outstanding request: no grants or worker launches.
 Actual commands and results / artifacts: 7 scheduler tests passed, including cycle rejection, optimistic transitions, budget recovery, and merge gating.
 Known uncertainty / clarification / next step: T11 API owns approved runs. Actual worker dispatch, check execution and candidate validation remain in T14, T30, T17 and T32.
+```
+
+### T12 handoff
+
+```text
+Task ID / state / attempt: T12 / verified on main / 1
+Agent / worktree / branch / base SHA / head SHA / target: Codex lead / GraphSync / main / c83774f / containing commit / main
+Changed paths / evidence spans / snapshot: backend/app/workspace, backend/app/db/workspaces.py, migration 002_workspace.sql and backend/tests/test_workspace.py.
+Decisions and dependencies (scope + status): persist allocation before Git, reconcile without reset or cleanup, bind branch adoption to an externally approved exact head, and scope fenced path reservations to each branch.
+Capability grant/policy version / outstanding request: trusted local Git service. Worker sandbox and execution permissions are separate T18 requirements.
+Actual commands and results / artifacts: main backend suite (45 passed). Four real Git tests covered parallel changes to the same relative path, distinct overlays, unchanged dirty human checkout, held-branch denial, and recovery after an interrupted checkout.
+Known uncertainty / clarification / next step: dispatch must connect attempt bookkeeping to provisioning before launch. External Git content filters are unsupported for these operations. T28 can index the revision identities.
 ```

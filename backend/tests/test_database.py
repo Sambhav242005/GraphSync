@@ -66,7 +66,7 @@ class DatabaseTest(unittest.TestCase):
     def test_migration_is_atomic_idempotent_and_persists_wal(self):
         self.db.migrate()
         with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 1)
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], len(MIGRATIONS))
             self.assertEqual(connection.execute("PRAGMA journal_mode").fetchone()[0], "wal")
         broken = self.path.with_suffix(".sql")
         broken.write_text(
@@ -76,7 +76,7 @@ class DatabaseTest(unittest.TestCase):
             with self.assertRaises(sqlite3.OperationalError):
                 self.db.migrate()
         with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 1)
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], len(MIGRATIONS))
             self.assertIsNone(connection.execute(
                 "SELECT name FROM sqlite_master WHERE name = 'must_rollback'"
             ).fetchone())
