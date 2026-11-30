@@ -70,7 +70,7 @@ test("indexes real branch snapshots and opens their structural evidence", async 
     await expect(map).toContainText("connections shown");
     await expect(map.getByRole("list", { name: "Connection styles" })).toContainText("Heuristic");
     expect(await map.locator(".kg-map-group").first().evaluate(group =>
-      parseFloat(getComputedStyle(group, "::before").width))).toBeGreaterThan(50);
+      group.getBoundingClientRect().width)).toBeGreaterThan(50);
     await map.getByRole("button", { name: "Zoom in" }).click();
     await expect(map.getByRole("button", { name: "Reset graph zoom" })).toHaveText("125%");
     await map.getByRole("button", { name: "Reset graph zoom" }).click();
@@ -203,10 +203,24 @@ test("captures the repository map for GraphSync itself", async ({ page, request 
   const map = page.getByRole("region", { name: "Repository map" });
   await expect(map).toBeVisible({ timeout: 60_000 });
   await expect(map.getByRole("button", { pressed: true }).first()).toBeVisible();
+  const expand = map.getByRole("button", { name: /^Expand / }).first();
+  await expand.focus();
+  await page.keyboard.press("Enter");
+  const collapse = map.getByRole("button", { name: /^Collapse / }).first();
+  await expect(collapse).toHaveAttribute("aria-expanded", "true");
+  await collapse.click();
+  await map.getByRole("heading", { name: "Repository map" }).click();
+  await map.screenshot({ path: resolve(evidence, "repository-diagram-light.png") });
   await page.screenshot({ path: resolve(evidence, "graphsync-repository-map-light.png") });
   await page.getByRole("button", { name: "Switch to dark theme" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.screenshot({ path: resolve(evidence, "graphsync-repository-map-dark.png") });
+
+  await map.screenshot({ path: resolve(evidence, "repository-diagram-dark.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(map.locator(".kg-map-group").first()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await map.screenshot({ path: resolve(evidence, "repository-diagram-mobile.png") });
 
   const start = performance.now();
   const adjacency = buildGraphAdjacency(graph);
