@@ -62,8 +62,14 @@ class FakeProvider:
             symbols = data.get("symbols") or [{"id": ""}]
             return ModelReply({
                 "features": [{
-                    "anchor": symbols[0]["id"], "name": "Login feature",
-                    "description": "Routes authentication through helper.",
+                    "symbol": symbols[0]["id"], "title": symbols[0]["name"],
+                    "summary": "Route authentication through helper.",
+                }, {
+                    "symbol": symbols[0]["id"], "title": "loads -> loads -> loads",
+                    "summary": "Repeated tokens.",
+                }, {
+                    "symbol": symbols[0]["id"], "title": "observed_relationship_candidates: []",
+                    "summary": "Echoes packet metadata.",
                 }],
                 "relationships": [],
             }, self.chat_tag, 3, 6, 2)
@@ -166,7 +172,7 @@ class HistoryAskTest(TestCase):
         self.assertEqual((view.ref, view.commit, view.generation), (MAIN, self.commit, 0))
         self.assertEqual(view.state, "ready")
         features = [item for item in view.items if item.kind == "feature"]
-        self.assertTrue(features)
+        self.assertEqual([item.name for item in features], ["Route authentication through helper"])
         feature = features[0]
         self.assertEqual(feature.model, "fake-extractor:latest@" + "e" * 64)
         self.assertTrue(any(item.kind == "edge" and item.relation == "implemented_by"

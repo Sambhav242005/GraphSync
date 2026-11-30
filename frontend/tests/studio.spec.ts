@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import type { KnowledgeMap } from "../app/studio-data";
 import type { BranchInventory, Project } from "../lib/workspace";
 
 const api = "http://127.0.0.1:8042/api/v1/projects";
@@ -159,4 +160,84 @@ test("reviews branch changes, semantic history, answers and local models from li
       await rm(target, { recursive: true, force: true });
     }
   }
+});
+
+test("generates and reopens a feature map with the local extraction model", async ({ page, request }) => {
+  test.skip(process.env.GRAPHSYNC_CAPTURE_FEATURES !== "1", "Opt in to real model inference on a local repository");
+  test.setTimeout(360_000);
+  const repo = resolve(process.env.GRAPHSYNC_FEATURE_REPO || "..");
+  const ref = git(repo, "symbolic-ref", "HEAD");
+  const capture = join(evidence, basename(repo));
+  await mkdir(capture, { recursive: true });
+  const registered = await request.post(api, {
+    headers: { Authorization: `Bearer ${process.env.GRAPHSYNC_TEST_TOKEN}` },
+    data: { repo_root: repo, integration_ref: ref, goal: "Review model-proposed project features." },
+  });
+  expect(registered.status(), await registered.text()).toBe(201);
+  const project: Project = await registered.json();
+  await page.goto(`/projects/${project.id}/graph`);
+  await page.getByRole("link", { name: "Open feature map" }).click();
+  const panel = page.getByRole("region", { name: "Feature map", exact: true });
+  const generate = panel.getByRole("button", { name: "Generate feature map" });
+  await expect(generate).toBeEnabled();
+  const generated = page.waitForResponse(response => response.url().endsWith("/knowledge/map/refresh"), { timeout: 300_000 });
+  await generate.click();
+  const response = await generated;
+  expect(response.status(), await response.text()).toBe(200);
+  const map: KnowledgeMap = await response.json();
+  expect(map.ref).toBe(ref);
+  expect(map.commit).toBe(git(repo, "rev-parse", ref));
+  const proposals = (map.items ?? []).filter(item => item.kind === "feature" && item.model);
+  expect(proposals.length, map.error ?? "local extractor produced no anchored features").toBeGreaterThan(0);
+  const tree = new Set(git(repo, "ls-tree", "-r", "--name-only", map.commit).split("\n"));
+  const items = map.items ?? [];
+  for (const feature of proposals) {
+    expect(tree.has(feature.path), feature.path).toBe(true);
+    const edge = items.find(item => item.source === feature.id && item.relation === "implemented_by");
+    const symbol = items.find(item => item.kind === "code" && item.id === edge?.target);
+    expect(symbol?.path).toBe(feature.path);
+    expect(symbol?.start_line).toBe(feature.start_line);
+    expect(symbol?.content_hash).toBe(feature.content_hash);
+  }
+  await writeFile(join(capture, "generation.json"), JSON.stringify({
+    ref, commit: map.commit, state: map.state, features: proposals.map(({ name, path, start_line, model }) => ({ name, path, start_line, model })),
+  }, null, 2));
+  const list = panel.getByRole("list", { name: "Extracted features" });
+  await expect(list.getByRole("button")).toHaveCount(proposals.length);
+  const index = Math.min(1, proposals.length - 1);
+  const button = list.getByRole("button").nth(index);
+  await button.focus();
+  await page.keyboard.press("Enter");
+  await expect(button).toHaveAttribute("aria-pressed", "true");
+  await expect(button).toHaveCSS("outline-style", "solid");
+  const detail = panel.getByRole("article", { name: "Feature implementation" });
+  await expect(detail).toContainText(proposals[index].name);
+  await expect(detail).toContainText(proposals[index].model!.split("@")[0]);
+  await expect(detail).toContainText(proposals[index].path);
+  await expect(detail.getByText("Implemented by", { exact: true })).toBeVisible();
+  await expect(detail.getByLabel("Source excerpt").first()).toBeVisible();
+  await panel.screenshot({ path: resolve(capture, "feature-map-light.png") });
+  await page.reload();
+  await expect(list.getByRole("button")).toHaveCount(proposals.length);
+  await page.getByRole("button", { name: "Switch to dark theme" }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await panel.screenshot({ path: resolve(capture, "feature-map-dark-mobile.png") });
+  const branch = page.getByRole("combobox", { name: "Branch snapshot" });
+  if (await branch.locator("option").count() > 1) {
+    await branch.selectOption({ index: 1 });
+    await expect(generate).toBeEnabled();
+    await expect(list).toHaveCount(0);
+  }
+  await page.route("**/api/workspace/projects/*/knowledge/map?*", route => route.fulfill({
+    status: 403, contentType: "application/json",
+    body: JSON.stringify({ code: "permission_denied", message: "Access denied for this map" }),
+  }));
+  await page.reload();
+  await expect(panel.getByRole("alert")).toHaveText("Access denied for this map");
+  await expect(list).toHaveCount(0);
+  await panel.screenshot({ path: resolve(capture, "feature-map-denied.png") });
+  await page.unroute("**/api/workspace/projects/*/knowledge/map?*");
+  await panel.getByRole("button", { name: "Retry loading" }).click();
+  await expect(panel.getByRole("alert")).toHaveCount(0);
 });

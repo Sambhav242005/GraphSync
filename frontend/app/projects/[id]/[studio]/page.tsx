@@ -12,6 +12,6 @@ export default async function StudioPage({ params, searchParams }: {
   const { id, studio } = await params;
   const { ref } = await searchParams;
   if (!projectIdPattern.test(id) || fixtureProjects().length ||
-      (studio !== "changes" && studio !== "map" && studio !== "ask" && studio !== "models")) notFound();
+      (studio !== "feature-map" && studio !== "changes" && studio !== "map" && studio !== "ask" && studio !== "models")) notFound();
   return <Workspace projectId={id.toLowerCase()} view={studio} initialRef={ref} />;
 }

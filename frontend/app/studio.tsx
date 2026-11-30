@@ -5,11 +5,13 @@ import { useSearchParams } from "next/navigation";
 import type { Snapshot } from "@/lib/workspace";
 import { api, query, useResource, type Models, type Timeline } from "./studio-data";
 import { AskKnowledge } from "./studio-ask";
+import { FeatureMap } from "./feature-map";
 import { Changes } from "./studio-changes";
 import { SemanticMap } from "./studio-map";
 import "./studio.css";
 
 export const studioPages = {
+  "feature-map": { title: "Feature map", description: "Explore the features the local model inferred and inspect their implementation." },
   changes: { title: "Changes", description: "Follow Git history and worktree edits to their evidence." },
   map: { title: "Knowledge map", description: "Explore features, source relationships, and the evidence behind each inference." },
   ask: { title: "Ask Knowledge", description: "Ask about this revision and inspect the sources used to answer." },
@@ -26,6 +28,7 @@ export function Studio({ view, snapshot, onHeadChange }: { view: StudioView; sna
   useEffect(() => {
     if (head && head !== snapshot.commit_sha) onHeadChange();
   }, [head, snapshot.commit_sha, onHeadChange]);
+  if (view === "feature-map") return <FeatureMap key={snapshot.ref + snapshot.commit_sha} snapshot={snapshot} />;
   if (view === "models") return <LocalModels />;
   if (view === "ask") return <AskKnowledge snapshot={snapshot} focus={{ commit: snapshot.commit_sha }} />;
   if (timeline?.error) return <p className="studio-notice" role="alert">{timeline.error}</p>;
