@@ -65,7 +65,7 @@ class CodexChat:
         schema={"type":"object","properties":{
             "kind":{"type":"string","enum":["tool","answer"]},
             "calls":{"type":"array","maxItems":8,"items":{"type":"object","properties":{
-                "name":{"type":"string","enum":names},"arguments":{"type":"string"}},
+                "name":{"type":"string","enum":names or ["none"]},"arguments":{"type":"string"}},
                 "required":["name","arguments"],"additionalProperties":False}},
             "answer":{"type":"string"}},"required":["kind","calls","answer"],"additionalProperties":False}
         schema_path=self.directory/"decision-schema.json"
