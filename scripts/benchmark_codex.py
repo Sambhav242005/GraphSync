@@ -9,11 +9,51 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
+from time import perf_counter, sleep
+from types import SimpleNamespace
 from hashlib import sha256
 import benchmark_ci_triage as bench
 
+def run_codex(command, *, input, cwd, timeout, **kwargs):
+    """Collect completed turns without waiting on inherited child pipe handles."""
+    output=Path(command[command.index('--output-last-message')+1])
+    deadline=perf_counter()+timeout
+    completed_at=None
+    terminated=False
+    with tempfile.TemporaryDirectory(prefix='codex-transport-',dir=cwd,ignore_cleanup_errors=True) as temp:
+        stdout_path=Path(temp)/'stdout.jsonl';stderr_path=Path(temp)/'stderr.log'
+        with stdout_path.open('w',encoding='utf-8') as stdout,stderr_path.open('w',encoding='utf-8') as stderr:
+            process=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=stdout,stderr=stderr,cwd=cwd,
+                                     text=True,encoding='utf-8',creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
+            try:
+                process.stdin.write(input);process.stdin.close()
+                while process.poll() is None:
+                    raw=stdout_path.read_text(encoding='utf-8',errors='replace')
+                    complete=False
+                    for line in raw.splitlines():
+                        try:event=json.loads(line)
+                        except ValueError:continue
+                        if event.get('type')=='turn.completed' and 'usage' in event:complete=True
+                    if complete and output.exists():
+                        completed_at=completed_at or perf_counter()
+                        if perf_counter()-completed_at>=3:terminated=True;break
+                    if perf_counter()>=deadline:terminated=True;break
+                    sleep(0.1)
+            finally:
+                if process.poll() is None:
+                    if os.name=='nt':subprocess.run(['taskkill','/PID',str(process.pid),'/T','/F'],capture_output=True,timeout=10)
+                    else:process.kill()
+                    process.wait(timeout=10)
+        raw=stdout_path.read_text(encoding='utf-8',errors='replace')
+        error=stderr_path.read_text(encoding='utf-8',errors='replace')
+        success=completed_at is not None and output.exists()
+        if terminated:
+            raw+='\n'+json.dumps({'type':'benchmark.cli_shutdown','terminated_after_completed_turn':success})
+        return SimpleNamespace(returncode=0 if success else process.returncode or 0,stdout=raw,stderr=error)
+
 class CodexChat:
-    def __init__(self, directory, runner=subprocess.run):
+    def __init__(self, directory, runner=run_codex):
         self.directory=directory
         self.directory.mkdir(parents=True,exist_ok=True)
         self.runner=runner

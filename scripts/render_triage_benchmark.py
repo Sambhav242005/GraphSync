@@ -25,6 +25,11 @@ def render(folder):
         for i,t in enumerate(events):
             local="step" in t
             label=t.get("step") or t.get("tool") or t.get("target","model")
+            if t.get("tool") in ("run_check","read_source"):
+                try:
+                    arguments=json.loads(t.get("arguments", "{}"))
+                    label+=" / "+arguments.get("revision", "")+" "+arguments.get("check", arguments.get("path", ""))
+                except ValueError:pass
             if local:
                 model=t.get("model","")
                 label=("Clairic / " if "clairic" in model else "D1 / " if "d1" in model else "GraphSync / ")+label
@@ -40,10 +45,12 @@ def render(folder):
         height=70+len(events)*27
         ticks=''.join(f'<text x="{360+i*180}" y="18" fill="#a8b8ca">{i*scale/4000:.1f}s</text>' for i in range(5))
         grade=r.get("grade",{})
-        blocks.append(f'<section><h2>{html.escape(path.stem)} — {r["status"]}</h2><p>{len(primary)} LLM calls · {inputs:,} input ({cached:,} reported cached subset) + {outputs:,} output tokens · {r.get("elapsed_ms",0)/1000:.2f}s elapsed including retries · {active_ms/1000:.2f}s recorded active work · {wait_ms/1000:.2f}s rate-limit waits</p><p>{cost_label} · Local helper tokens: {local_in:,} input + {local_out:,} output · Strict quality pass: {grade.get("passed",False)} · Diagnosis pass: {grade.get("diagnosis_passed",False)}</p><svg viewBox="0 0 1200 {height}" role="img" aria-label="Measured model and tool timeline">{ticks}{"".join(rows)}</svg><p>Helper durations without recorded start offsets: {html.escape(helper_note) or "none"}</p><details><summary>Answer and checks</summary><pre>{html.escape(json.dumps({"answer":r.get("answer"),"grade":grade},indent=2))}</pre></details></section>')
+        blocks.append(f'<section><h2>{html.escape(path.stem)} — {r["status"]}</h2><p>{len(primary)} LLM calls · {inputs:,} input ({cached:,} reported cached subset) + {outputs:,} output tokens · {r.get("elapsed_ms",0)/1000:.2f}s elapsed including retries · {active_ms/1000:.2f}s recorded active work · {wait_ms/1000:.2f}s rate-limit waits</p><p>{cost_label} · Local helper tokens: {local_in:,} input + {local_out:,} output · Strict quality pass: {grade.get("passed",False)} · Diagnosis pass: {grade.get("diagnosis_passed",grade.get("passed",False))}</p><svg viewBox="0 0 1200 {height}" role="img" aria-label="Measured model and tool timeline">{ticks}{"".join(rows)}</svg><p>Helper durations without recorded start offsets: {html.escape(helper_note) or "none"}</p><details><summary>Answer and checks</summary><pre>{html.escape(json.dumps({"answer":r.get("answer"),"grade":grade},indent=2))}</pre></details></section>')
+    real=any(str(r.get("fixture", "")).startswith("real ") for _,r in reports)
+    fixture_label="Real pinned GitHub PR; live local Git and test execution." if real else "Synthetic fixtures."
     codex=any(str(r.get("endpoint", "")).startswith("codex-exec:") for _,r in reports)
     note=("Codex CLI startup and repeated session context are included. Subscription dollar charge is unavailable. " if codex else "Provider and local token counts are separate; local electricity and hardware cost is unmeasured. ")
-    page='<!doctype html><meta charset="utf-8"><title>GraphSync benchmark</title><style>body{background:#101923;color:#eaf0f7;font:17px system-ui;margin:40px}h1{font-size:32px}section{border-top:1px solid #415065;padding:18px 0}p{color:#bac9d8}svg{width:100%;font:14px monospace}pre{white-space:pre-wrap}summary{cursor:pointer}</style><h1>GraphSync · Measured model and tool timeline</h1><p>Synthetic fixtures. Same primary model across arms. Shared time scale; helper events overlap their parent investigate call. Red bars show failures or rate-limit waits. '+note+'This development comparison does not establish general accuracy or speed. Only Qwen hosted estimates use $0.80/M input and $4.00/M output from <a href="https://console.groq.com/docs/model/qwen/qwen3.8-27b">Groq pricing</a>; those rates do not apply to Codex or local models.</p>'+''.join(blocks)
+    page='<!doctype html><meta charset="utf-8"><title>GraphSync benchmark</title><style>body{background:#101923;color:#eaf0f7;font:17px system-ui;margin:40px}h1{font-size:32px}section{border-top:1px solid #415065;padding:18px 0}p{color:#bac9d8}svg{width:100%;font:14px monospace}pre{white-space:pre-wrap}summary{cursor:pointer}</style><h1>GraphSync · Measured model and tool timeline</h1><p>'+fixture_label+' Same primary model across arms. Shared time scale; helper events overlap their parent investigate call. Red bars show failures or rate-limit waits. '+note+'This development comparison does not establish general accuracy or speed. Only Qwen hosted estimates use $0.80/M input and $4.00/M output from <a href="https://console.groq.com/docs/model/qwen/qwen3.8-27b">Groq pricing</a>; those rates do not apply to Codex or local models.</p>'+''.join(blocks)
 
     output=folder/'timeline.html'
     output.write_text(page,encoding="utf-8")
