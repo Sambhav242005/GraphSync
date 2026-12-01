@@ -88,7 +88,7 @@ class ProjectGrabbers:
 
     def _code(self):
         q = self.query
-        request = GraphSearchRequest(**self.scope_request.model_dump(), query=(q.focus_path or q.question)[:256], limit=12)
+        request = GraphSearchRequest(**self.scope_request.model_dump(), query=q.question[:256], limit=12)
         search = GraphSearchService(self.graph).search(self.project, request)
         sources = GraphSourceService(self.database, self.graph)
         graph = self.graph.get(self.project, self.scope_request)

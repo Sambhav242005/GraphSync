@@ -102,12 +102,16 @@ class AskKnowledge:
                 choice = _fallback_source(question, sources)
             chosen = [choice]
 
+        if mode == "routed" and chosen != ["code"] and "code" in sources:
+            chosen.append("code")
         for source in chosen:
             start = perf_counter()
             found = grabbers.get(source)
             records.extend(found[:4])
             trace.append(TraceStep(step=f"Read {source}", kind="tool", status="ok" if found else "empty",
                                    duration_ms=_elapsed(start)))
+            if found and mode == "routed":
+                break
         rows = {f"E{i}": row for i, row in enumerate(records, 1)}
         active = dict(rows)
         model_answer = ""
