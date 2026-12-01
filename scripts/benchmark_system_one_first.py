@@ -9,14 +9,14 @@ from app.integrations.ollama import ModelUnavailable
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('root',type=Path);parser.add_argument('output',type=Path)
+    parser.add_argument('root',type=Path);parser.add_argument('output',type=Path);parser.add_argument('--kg',action='store_true')
     args=parser.parse_args();root=args.root.resolve();out=args.output.resolve()
     out.mkdir(parents=True,exist_ok=True)
     evidence=EvidenceTools(root,out/'execution','system_one')
     trace=[];packet=[]
     report={'fixture':'real PR 108; System One first; single Codex final review','model':'gpt-6.1-sol',
             'endpoint':'codex-exec://chatgpt-session','arm':'system_one_first','status':'running','trace':trace,
-            'reasoning_effort':'low','prior_baseline':str(root/'final-v3/1-all_llm.json')}
+            'reasoning_effort':'low','prior_baseline':str(root/'final-v3/1-all_llm.json'),'kg_enabled':args.kg}
     def save():
         report.update(elapsed_ms=round((perf_counter()-evidence.origin)*1000),helper_trace=evidence.helpers,stored_evidence=evidence.records)
         (out/'1-system-one-first.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
@@ -29,6 +29,16 @@ if __name__=='__main__':
     actions['head_types']=('run_check',{'revision':'head','check':'types'})
     save()
     try:
+        if args.kg:
+            from app.knowledge.pr_context import retrieve_pr_context
+            start=perf_counter();packet.append(evidence.dispatch('git_diff',{}));actions.pop('diff')
+            trace.append({'caller':'System One workflow','executor':'GraphSync','tool':'git_diff','arguments':'{}','start_ms':round((start-evidence.origin)*1000),'ms':round((perf_counter()-start)*1000),'status':'ok'})
+            start=perf_counter()
+            context,audit=retrieve_pr_context(evidence,evidence.records['git_diff']['text'],out/'kg')
+            packet.extend(context);report['kg_retrieval']=audit
+            actions.pop('base_source');actions.pop('head_source')
+            trace.append({'caller':'System One workflow','executor':'GraphSync structural KG','tool':'kg_context','arguments':'{}','start_ms':round((start-evidence.origin)*1000),'ms':round((perf_counter()-start)*1000),'status':'ok'})
+            save();print('KG retrieval completed',flush=True)
         while actions:
             start=perf_counter()
             key=next(iter(actions))

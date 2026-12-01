@@ -26,3 +26,11 @@ The compact retry is an additional attempt, not a replacement of its failed repo
 ## System One first, single-run variant
 
 Run `scripts/benchmark_system_one_first.py .graphsync/evidence/real-pr-108 .graphsync/evidence/real-pr-108/system-one-first-v1` with the backend environment. D1 chooses the order of a fixed ten-action Git/test catalog. GraphSync executes those actions, validates paths/revisions, and ensures required coverage; Clairic extracts long test results. Only after collection does Sol receive one final-review request, with no tools and no retries. This is bounded evidence gathering, not an unrestricted small-model shell. No other benchmark arms are run. The observed run passed all review/citation checks in 31.651 seconds with 28,549 Codex tokens; the historical baseline was not rerun.
+
+## System One with structural KG
+
+Add `--kg` to the single-variant command and use a fresh output directory. GraphSync's existing `StructuralIndexer` and `project_index` build separate structural graphs for the pinned base/head, saved under `kg/`. These are benchmark-local graph exports using the production parser/projection, not a query of the website database or its semantic/history facts.
+
+Git diff identifies changed lines; AST graph nodes identify containing definitions/tests and bounded related candidates. D1 receives only candidate metadata and selects optional additional context, including an explicit abstention. Exact snippets are read from the matching Git commit and verified against indexed content hashes. Changed-line windows remain a deterministic minimum. Unsupported/failed indexed files fall back to scoped source reads. Truncated node excerpts are labeled. The source actions that sent whole files are replaced by this retrieval path.
+
+The single `system-one-kg-v1` run passed all checks in 37.221 seconds with one Sol call and 24,166 Sol tokens, versus the previously measured 28,549-token System One run. No baseline was rerun. Graphs contained 113 nodes/369 edges on base and 121 nodes/387 edges on head. D1 abstained from optional neighbor selection on both revisions, so this case demonstrates graph indexing/querying, hash-validated changed-line retrieval and a smaller packet; it does not demonstrate a benefit from additional graph relationships or isolate a KG-only savings effect.
