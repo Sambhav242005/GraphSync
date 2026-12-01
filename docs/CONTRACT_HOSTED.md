@@ -5,7 +5,7 @@ Base: `92ba1e1` on `codex/full-factory-build`. This file is the shared coordinat
 ## Decisions
 - Provider: **OpenAI-compatible Chat Completions** (`POST {base_url}/chat/completions`). Covers OpenAI, Azure-compatible gateways, OpenRouter, Ollama cloud and compatible servers.
 - User key: entered in the website Settings UI, stored **server-side only**, never returned to the browser, never logged, never committed. UI shows only `configured`, `key_hint` (last 4 chars) and health.
-- Small models remain local Ollama: `d1-omni:latest` for routing/decisions, `openbmb/minicpm5:latest` for KG extraction/synthesis. They are unchanged by this contract.
+- Small models remain local Ollama: `d1-omni:latest` for routing/decisions, `hf.co/Xylolabs/clairic-flash-GGUF:Q4_K_M` for KG extraction/synthesis. They are unchanged by this contract.
 - Large model is optional. Core GraphSync must work with no key.
 - The large-model chatbot may call only these **GraphSync MCP tool names**, executed in-process under the caller's exact snapshot:
   - `lookup_symbol(query, limit?)`

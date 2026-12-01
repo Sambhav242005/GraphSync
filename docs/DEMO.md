@@ -30,7 +30,7 @@ npm.cmd ci --prefix frontend
 | `GRAPHSYNC_FIXTURES` | `frontend/lib/fixtures.ts` | `1` enables labeled fixtures in development only |
 | `GRAPHSYNC_PUBLIC_ORIGIN` | `frontend/lib/server-workspace.ts`, `skill_sources.py` | Hosted app origin; disables local folder skill sources |
 | `GRAPHSYNC_HOSTED`, `PORT`, `DATA_DIR` | `backend/main.py`, `ollama.py` | Embarko runtime; `GRAPHSYNC_HOSTED=1` disables local Ollama |
-| `GRAPHSYNC_OLLAMA_DECISION_MODEL` / `GRAPHSYNC_OLLAMA_EXTRACTION_MODEL` | `ollama.py` | Override tags `d1-omni:latest` / `openbmb/minicpm5:latest` |
+| `GRAPHSYNC_OLLAMA_DECISION_MODEL` / `GRAPHSYNC_OLLAMA_EXTRACTION_MODEL` | `ollama.py` | Override tags `d1-omni:latest` / `hf.co/Xylolabs/clairic-flash-GGUF:Q4_K_M` |
 | `GRAPHSYNC_SKILL_ROOTS` | `skill_sources.py` | Absolute local folder roots, path-separator separated |
 | `GRAPHSYNC_HOSTED_ALLOW_NONLOOPBACK` | `openai_compatible.py` | Set to `1` to permit a remote HTTPS settings base URL; loopback HTTP works by default |
 | `GEMINI_API_KEY`, `GRAPHSYNC_GEMINI_MODEL` | `integrations/gemini.py`, `.env.example` | Optional hosted Gemini reasoning |

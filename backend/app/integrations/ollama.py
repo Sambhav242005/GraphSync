@@ -16,7 +16,7 @@ from app.contracts.domain import Contract, UtcTimestamp
 from app.contracts.ports import DecisionRequest, DecisionResult
 
 _DECIDER = "d1-omni:latest"
-_EXTRACTOR = "openbmb/minicpm5:latest"
+_EXTRACTOR = "hf.co/Xylolabs/clairic-flash-GGUF:Q4_K_M"
 _TAG = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_./:-]{0,126}")
 _MAX_BYTES = 128 * 1024
 
