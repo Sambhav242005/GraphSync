@@ -1,0 +1,72 @@
+{
+  "repository": "sindresorhus/p-limit",
+  "pull_request": "https://github.com/sindresorhus/p-limit/pull/108",
+  "base_sha": "42599ebbbb1228a5bdab381fcf8f4ac20eb8d551",
+  "head_sha": "1183b5d50a21a3b5825bdf111341552d3de35701",
+  "primary_model": "gpt-6.1-sol",
+  "reasoning_effort": "low",
+  "measurement": "Codex turn.completed input/output counts; CLI startup and repeated session context included",
+  "results": [
+    {
+      "workflow": "all_llm",
+      "primary_calls": 3,
+      "primary_input_tokens": 98420,
+      "primary_output_tokens": 928,
+      "primary_total_tokens": 99348,
+      "helper_calls_by_model": {},
+      "local_helper_tokens": 0,
+      "elapsed_seconds": 45.869,
+      "review_and_citation_checks_passed": true,
+      "local_source_report": "final-v3/1-all_llm.json",
+      "primary_token_reduction_percent": 0.0
+    },
+    {
+      "workflow": "system_one_first",
+      "primary_calls": 1,
+      "primary_input_tokens": 27906,
+      "primary_output_tokens": 643,
+      "primary_total_tokens": 28549,
+      "helper_calls_by_model": {
+        "d1-omni:latest": 11,
+        "hf.co/Xylolabs/clairic-flash-GGUF:Q4_K_M": 2
+      },
+      "local_helper_tokens": 2216,
+      "elapsed_seconds": 31.651,
+      "review_and_citation_checks_passed": true,
+      "local_source_report": "system-one-first-v1/1-system-one-first.json",
+      "primary_token_reduction_percent": 71.3
+    },
+    {
+      "workflow": "kg_system_one_first",
+      "primary_calls": 1,
+      "primary_input_tokens": 23273,
+      "primary_output_tokens": 893,
+      "primary_total_tokens": 24166,
+      "helper_calls_by_model": {
+        "d1-omni:latest": 10,
+        "hf.co/Xylolabs/clairic-flash-GGUF:Q4_K_M": 2
+      },
+      "local_helper_tokens": 1812,
+      "elapsed_seconds": 37.221,
+      "review_and_citation_checks_passed": true,
+      "local_source_report": "system-one-kg-v1/1-system-one-first.json",
+      "primary_token_reduction_percent": 75.7
+    }
+  ],
+  "verification": {
+    "base_independent_regression": "2 failed",
+    "head_independent_regression": "2 passed",
+    "head_upstream_runtime_tests": "22 passed",
+    "head_types": "passed",
+    "full_npm_test": "Same pre-existing TypeScript project-service errors on base and head"
+  },
+  "limitations": [
+    "One PR, one completed run per workflow, separate execution times; no general speed or accuracy claim.",
+    "Later workflows reuse the historical baseline; no fresh controlled baseline reruns.",
+    "D1 selected no optional graph neighbors; graph-relationship benefit is not established.",
+    "Workflow and context-delivery changes are not an isolated KG ablation.",
+    "Local model counts are separate; subscription dollar cost is unknown.",
+    "Earlier collector failures and compact-read retry are excluded from these completed-run metrics and remain documented.",
+    "Raw evidence is local under .graphsync/evidence/real-pr-108, not included in this repository."
+  ]
+}

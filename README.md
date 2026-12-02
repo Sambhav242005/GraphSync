@@ -14,6 +14,29 @@ GraphSync is a branch-aware software factory under development. Its Python backe
 - [Unsupported and unverified claims](docs/UNSUPPORTED.md)
 - [Agent instructions](AGENTS.md)
 
+## Real pull request benchmark
+
+We tested a real, pinned [p-limit PR #108](https://github.com/sindresorhus/p-limit/pull/108) with **Codex Sol 6.1**. GraphSync executed actual Git diff/history/source reads and test commands on isolated base/head checkouts. These results use real command output, not synthetic CI logs.
+
+| Metric | All LLM | System One first | GraphSync KG + System One |
+| --- | ---: | ---: | ---: |
+| Sol calls | 3 | 1 | 1 |
+| Sol input + output tokens | 99,348 | 28,549 | 24,166 |
+| D1 calls | 0 | 11 | 10 |
+| Clairic calls | 0 | 2 | 2 |
+| Local helper tokens | 0 | 2,216 | 1,812 |
+| Elapsed time | 45.87s | 31.65s | 37.22s |
+| Sol token reduction vs. All LLM | — | **71.3%** | **75.7%** |
+| Review and citation checks | Passed | Passed | Passed |
+
+**How the workflows differ:** All LLM lets Sol choose the reads and checks. System One first lets D1 order a fixed allowlist of actions; GraphSync executes them, Clairic extracts long results, and Sol reviews the evidence once. The KG variant additionally builds revision-bound structural graphs and replaces whole-file context with hash-checked changed-line excerpts and optional graph context selected by D1. This measured flow is implemented in the benchmark scripts; it is not yet the default website chat workflow.
+
+**What was verified:** two independent regression tests fail on the base and pass on the PR head; the head's 22 upstream runtime tests and TypeScript checks pass. Full `npm test` has the same pre-existing TypeScript project-service errors on both revisions, so this is verification of the specific fix, not a fully green release check.
+
+**Limits:** these are separate single runs of one PR, including Codex CLI startup and repeated harness context—not repeated averages or a general accuracy result. Baselines were not rerun for the later variants. D1 selected no optional neighbor nodes in the KG run, so the result does not isolate a benefit from graph relationships. Local helper tokens are separate from Sol tokens, and token reductions are not measured dollar savings. Earlier collector failures and the compact-read retry are documented; they are not included in this completed-run table.
+
+[Methodology and reproduction](docs/REAL_PR_BENCHMARK.md) · [Recorded result summary](docs/benchmarks/pr108-summary.json) · [Codex adapter details](docs/CODEX_BENCHMARK.md). Raw command traces and timelines remain local under `.graphsync/evidence/real-pr-108` and are not included in the repository.
+
 ## Development
 
 Install Python 3.12, uv, Node.js, and npm. The exact tested versions are in [dependencies.lock.yaml](dependencies.lock.yaml).
