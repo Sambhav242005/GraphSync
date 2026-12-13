@@ -254,6 +254,9 @@ p.inline-error { color: var(--danger); }
 }
 .harness-panel button { justify-self: start; font-weight: 600; }
 .run-options { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+.clarification textarea { display: block; width: 100%; min-height: 72px; padding: 8px; resize: vertical;
+  margin-top: 6px; font-weight: 400; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); }
+.clarification p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .run-options label { font-weight: 600; }
 .run-options select { display: block; width: 100%; min-width: 0; margin-top: 6px; text-overflow: ellipsis; }
 .run-options span, .harness-panel > span { color: var(--muted); font-size: 13px; }

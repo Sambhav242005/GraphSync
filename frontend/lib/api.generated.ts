@@ -931,7 +931,9 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "options" | "run" | "review" | "approve" | "reject" | "repository" | "recover" | "output" | "verify" | "candidate" | "merge" | "stop";
+            action: "options" | "run" | "review" | "approve" | "reject" | "repository" | "recover" | "output" | "verify" | "candidate" | "merge" | "stop" | "answer" | "dismiss";
+            /** Answer */
+            answer?: string | null;
             /** Expected Version */
             expected_version: number;
             /**
@@ -987,6 +989,10 @@ export interface components {
             progress?: string | null;
             /** Worker */
             worker?: ("active" | "stopping" | "absent" | "recovering") | null;
+            /** Question */
+            question?: string | null;
+            /** Answer Until */
+            answer_until?: number | null;
             /**
              * Resumes
              * @default 0
@@ -1329,7 +1335,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "available" | "waiting" | "running" | "recovering" | "blocked" | "scheduled";
+            status: "available" | "waiting" | "running" | "recovering" | "blocked" | "scheduled" | "question";
             /** Reason */
             reason?: string | null;
         };

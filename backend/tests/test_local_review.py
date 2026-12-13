@@ -264,6 +264,80 @@ class LocalReview(unittest.TestCase):
         self.queue("clear", self.queue().revision)
         self.assertEqual(self.queue().items[0].status, "available")
 
+    def ask_worker(self):
+        task, = self.worker_plan(1)
+        _, scope = operator.ready(self.db, self.project, task.id)
+        def ask(*args, session):
+            session.thread_id, session.turn_id = str(uuid4()), str(uuid4())
+            session.persist(True)
+            return repository.WorkerTurn(reads=[], edits=[], question="Which operation?")
+        with patch.object(repository, "codex_json", side_effect=ask):
+            paused = repository.start(self.db, task, scope, None)
+        self.assertEqual(paused.blocker, repository.AWAITING)
+        self.assertEqual(self.queue().items[0].status, "question")
+        def send(action, **kwargs):
+            return execute(self.db, self.project, task.id, HarnessCommand(
+                **scope.model_dump(), action=action, harness="codex", expected_version=paused.version, **kwargs))
+        with self.db.read(self.project) as repos:
+            self.assertEqual(repos.workers.occupied(), 0)
+        return send
+
+    def test_clarification_resumes_exact_session(self):
+        send = self.ask_worker()
+        reconcile(self.db)
+        output = send("output")
+        self.assertEqual(output.question, "Which operation?")
+        attempt = output.attempt_id
+        for key, text in [(uuid4(), "Add"), (attempt, "   "), (attempt, "password=very-secret-password")]:
+            with self.assertRaises(Blocked):
+                send("answer", answer=text, attempt_id=key)
+        with patch("app.db.workers.Workers.occupied", return_value=3), self.assertRaises(SchedulerError):
+            send("answer", answer="Add", attempt_id=attempt)
+        with self.db.read(self.project) as repos:
+            saved = repos.workers.load(attempt)
+            self.assertEqual(saved["question"], output.question)
+        running = send("answer", answer="Add", attempt_id=attempt).task
+        self.assertEqual(running.execution_state, "running")
+        with self.assertRaises(Blocked):
+            send("answer", answer="Subtract", attempt_id=attempt)
+        pool = WorkerPool(Database(self.db.path))
+        self.addCleanup(pool.close)
+        reply = repository.WorkerTurn(question="", reads=[], edits=[
+            repository.Edit(path=PATH, before="a - b", after="a + b")])
+        with patch.object(repository, "codex_json", return_value=reply) as model, patch.object(
+                repository, "local_docker"), patch.object(repository, "_run_check", return_value={"exit_code": 0}):
+            pool.tick()
+            job, = pool.jobs.values()
+            job.result(timeout=15)
+        self.assertEqual(model.call_args.args[2]["operator_decision"]["answer"], "Add")
+        resume = model.call_args.kwargs["session"].resume
+        self.assertEqual(resume["thread"], saved["thread"])
+        self.assertFalse(resume["pending"])
+        self.assertEqual(resume["turn"], 1)
+        with self.db.read(self.project) as repos:
+            self.assertIsNone(repos.workers.load(attempt))
+            self.assertEqual(repos.tasks.get(running.id).blocker, "Checked proposal awaiting local review")
+
+    def test_unanswered_question_expires_without_holding_managed_branch(self):
+        send = self.ask_worker()
+        output = send("output")
+        pool = WorkerPool(self.db)
+        self.addCleanup(pool.close)
+        with patch("app.agents.pool.time", return_value=output.answer_until + 1):
+            pool.tick()
+        with self.db.read(self.project) as repos:
+            self.assertEqual(repos.tasks.get(output.task.id).execution_state, "failed")
+            self.assertIsNone(repos.workers.load(output.attempt_id))
+
+    def test_clarification_expiration_and_dismissal(self):
+        send = self.ask_worker()
+        output = send("output")
+        with patch("app.agents.board.time", return_value=output.answer_until), self.assertRaises(Blocked):
+            send("answer", answer="Add", attempt_id=output.attempt_id)
+        self.assertEqual(send("dismiss", attempt_id=output.attempt_id).task.execution_state, "failed")
+        with self.db.read(self.project) as repos:
+            self.assertIsNone(repos.workers.load(output.attempt_id))
+
     def test_pool_recovery_rechecks_snapshot_before_calling_codex(self):
         task, = self.worker_plan(1)
         _, scope = operator.ready(self.db, self.project, task.id)

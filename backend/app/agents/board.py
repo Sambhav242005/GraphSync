@@ -2,9 +2,12 @@
 
 from collections import Counter
 from pathlib import PurePosixPath
+from time import time
 from subprocess import SubprocessError
 from typing import Literal
 from uuid import UUID
+
+from pydantic import Field
 
 from app.workspace.git import GitError
 from app.contracts.domain import CommitSha, Contract, Harness, Positive, RepoPath, Task
@@ -28,7 +31,8 @@ class Target(Contract):
 
 class HarnessCommand(IndexGraphRequest):
     action: Literal["options", "run", "review", "approve", "reject", "repository", "recover", "output",
-                    "verify", "candidate", "merge", "stop"]
+                    "verify", "candidate", "merge", "stop", "answer", "dismiss"]
+    answer: str | None = Field(default=None, max_length=2000)
     expected_version: Positive
     harness: Harness
     target: Target | None = None
@@ -53,6 +57,8 @@ class HarnessResult(Contract):
     verification: str | None = None
     progress: str | None = None
     worker: Literal["active", "stopping", "absent", "recovering"] | None = None
+    question: str | None = None
+    answer_until: int | None = None
     resumes: int = 0
     coding_tokens: int | None = None
     coding_model: str | None = None
@@ -146,12 +152,52 @@ def _integration(db, task, scope, command):
                          verification="Branch tests passed." if verified else "Branch verification pending.", **details)
 
 
+def _clarification(db, task, scope, command):
+    from app.scheduler import Scheduler
+    from .context import safe_text
+    from .dispatch import _exclusive
+    from .repository import AWAITING, PROVIDER, SESSION_SECONDS, _policy
+
+    project = task.project_id
+    with _exclusive(db, task.id):
+        with db.read(project) as repos:
+            attempt = next((a for a in repos.attempts.for_task(task.id)
+                            if a.state == "paused" and a.provider == PROVIDER), None)
+            saved = repos.workers.load(attempt.id) if attempt else None
+            if (task.blocker != AWAITING or task.execution_state != "paused" or not saved
+                    or not saved.get("question") or saved["version"] != task.version):
+                raise Blocked("This task has no pending question.")
+            until = int(attempt.created_at.timestamp() + SESSION_SECONDS)
+            if command.action == "output":
+                return HarnessResult(task=task, attempt_id=attempt.id, question=saved["question"],
+                                     answer_until=until if attempt.snapshot_id == scope.snapshot_id else None)
+            if command.attempt_id != attempt.id:
+                raise Blocked("Review the current question before responding.")
+            if command.action == "answer":
+                if attempt.snapshot_id != scope.snapshot_id or time() >= until or saved["policy"] != _policy(repos, task):
+                    raise Blocked("The revision, policy or time limit changed. Dismiss and retry this task.")
+                answer = (command.answer or "").strip()
+                if not answer or not safe_text(answer):
+                    raise Blocked("Enter a clarification without sensitive values.")
+        scheduler = Scheduler(db)
+        if command.action == "dismiss":
+            updated = scheduler.record_attempt(project, task.id, attempt.id, "failed",
+                                               expected_version=task.version, reason="Operator dismissed the question")
+        else:
+            updated = scheduler.record_attempt(project, task.id, attempt.id, "running",
+                                               expected_version=task.version, answer=answer)
+        return HarnessResult(task=updated)
+
+
 def execute(db, project, task_id, command: HarnessCommand, background=None) -> HarnessResult:
+    from .repository import AWAITING
     board = ProjectService(db).board(project, command.snapshot_id, command.ref, command.commit_sha)
     task = next((item for item in board.tasks if item.id == task_id), None)
     if not task or task.version != command.expected_version or task.harness != command.harness:
         raise Blocked("Task version or harness changed. Refresh the board.")
     scope = IndexGraphRequest(snapshot_id=command.snapshot_id, ref=command.ref, commit_sha=command.commit_sha)
+    if command.action in ("answer", "dismiss") or (command.action == "output" and task.blocker == AWAITING):
+        return _clarification(db, task, scope, command)
     if command.action == "repository":
         from .repository import start
         return HarnessResult(task=start(db, task, scope, background))

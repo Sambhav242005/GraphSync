@@ -7,7 +7,7 @@ import { shortRef, type Snapshot } from "@/lib/workspace";
 type View = Awaited<ReturnType<typeof workerQueue>>;
 const labels = {
   available: "Available", running: "Running", waiting: "Waiting for dependencies",
-  scheduled: "Scheduled", recovering: "Recovering", blocked: "Blocked",
+  question: "Answer on task card", scheduled: "Scheduled", recovering: "Recovering", blocked: "Blocked",
 };
 
 export function WorkerQueue({ snapshot, runId }: { snapshot: Snapshot; runId: string }) {

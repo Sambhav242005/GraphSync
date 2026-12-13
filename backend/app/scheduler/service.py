@@ -1,5 +1,6 @@
 """Durable task readiness and execution transitions."""
 
+import json
 from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import Literal
@@ -228,7 +229,8 @@ class Scheduler:
 
     def record_attempt(self, project_id: UUID, task_id: UUID, attempt_id: UUID, state: AttemptState, *,
                        expected_version: int, reason: str | None = None, provider: str | None = None,
-                       session_id: str | None = None, output_snapshot_id: UUID | None = None) -> Task:
+                       session_id: str | None = None, output_snapshot_id: UUID | None = None,
+                       question: str | None = None, answer: str | None = None) -> Task:
         """Persist an observed adapter state. This method issues no host commands."""
         with self._database.transaction(project_id) as repos:
             task = _require_task(repos, task_id, expected_version)
@@ -257,7 +259,32 @@ class Scheduler:
                 repos.local_outputs.add(LocalOutput(project_id=project_id, attempt_id=attempt.id,
                                                     snapshot_id=output_snapshot_id))
             repos.attempts.update(attempt_update)
-            if state != Execution.RUNNING:
+            evidence = {}
+            if question is not None or answer is not None:
+                from app.knowledge.intake import KnowledgeIntake
+                from app.knowledge.types import KnowledgeSubmission
+
+                saved = repos.workers.load(attempt.id)
+                if (attempt.provider != "codex-repository" or not saved or local or saved.get("decision")
+                        or saved["version"] != task.version or saved["thread"] != attempt_update.session_id):
+                    raise SchedulerError("scope_mismatch", "No matching saved worker session.")
+                if question and state == Execution.PAUSED and answer is None and not saved.get("question"):
+                    saved.update(question=question, pending=False)
+                elif answer and state == Execution.RUNNING and saved.get("question") and question is None:
+                    _run_for_attempt(repos, task)
+                    if repos.workers.occupied() > 2:  # Includes this transition in the current transaction.
+                        raise SchedulerError("workers_busy", "Both workers are busy. Try again when a slot opens.")
+                    decision = dict(question=saved.pop("question"), answer=answer)
+                    record = KnowledgeIntake(self._database, project_id).record(repos, KnowledgeSubmission(
+                        snapshot_id=attempt.snapshot_id, ref=task.target_ref, kind="decision", task_id=task.id,
+                        attempt_id=attempt.id, content=json.dumps(decision, ensure_ascii=False)))
+                    evidence["decision_id"] = str(record.evidence.id)
+                    saved.update(decision=decision, turn=saved["turn"] + 1, answered=True)
+                else:
+                    raise SchedulerError("invalid_transition", "This attempt cannot accept a clarification.")
+                saved["version"] = task.version + 1
+                repos.workers.save(attempt, saved)
+            elif state != Execution.RUNNING:
                 repos.workers.clear(attempt.id)
             stage = Stage.BUILD if task.stage == Stage.IDENTIFY else task.stage
             task_state = state
@@ -269,7 +296,7 @@ class Scheduler:
                 stage = Stage.BUILD
             return _change(
                 repos, task, "attempt_observed", stage=stage, execution_state=task_state, blocker=reason,
-                details={"attempt_id": str(attempt.id), "attempt_state": state},
+                details={"attempt_id": str(attempt.id), "attempt_state": state, **evidence},
             )
 
     def retry(self, project_id: UUID, task_id: UUID, *, expected_version: int) -> Task:

@@ -632,7 +632,7 @@ function TaskActions({ task, snapshot, onUpdated, onConflict }: {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean }>();
   const review = task.execution_state === "paused" && task.blocker === "Checked proposal awaiting local review";
-  const actions = review ? [] : actionsByState[task.execution_state];
+  const actions = review || task.blocker === "Codex needs clarification" ? [] : actionsByState[task.execution_state];
 
   const editableHarness = ["identify", "build", "optimize"].includes(task.stage)
     && ["ready", "queued", "paused", "failed"].includes(task.execution_state)
@@ -717,6 +717,8 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
   onConflict: () => void;
 }) {
   const [response, setResponse] = useState<HarnessResponse>();
+  const [answer, setAnswer] = useState("");
+  const asking = task.execution_state === "paused" && task.blocker === "Codex needs clarification";
   const [index, setIndex] = useState(0);
   const [error, setError] = useState("");
   const [working, setWorking] = useState<HarnessAction>();
@@ -733,6 +735,8 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
         snapshot_id: snapshot.id, ref: snapshot.ref, commit_sha: snapshot.commit_sha,
         action, harness: task.harness, expected_version: task.version,
         ...(action === "run" && { target }),
+        ...((action === "answer" || action === "dismiss") && { attempt_id: current?.attempt_id }),
+        ...(action === "answer" && { answer }),
         ...(["verify", "candidate", "merge"].includes(action) && { attempt_id: current?.attempt_id }),
         ...(action === "merge" && { candidate_id: current?.candidate_id, candidate_sha: current?.candidate_sha }),
         ...((action === "approve" || action === "reject") && {
@@ -741,6 +745,7 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
       });
       setIndex(0);
       setResponse(result);
+      if (action === "answer" || action === "dismiss") setAnswer("");
       if (action === "stop") setWorker("stopping");
       if (action !== "review" && action !== "options") onUpdated(result.task);
     } catch (reason) {
@@ -757,16 +762,16 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
   const [progress, setProgress] = useState("");
   const [worker, setWorker] = useState<HarnessResponse["worker"]>();
   useEffect(() => {
-    if (!automatic || current?.branch || working || !(task.stage === "test" || task.stage === "done" ||
+    if (!automatic || current?.branch || current?.question || working || !(asking || task.stage === "test" || task.stage === "done" ||
         (task.stage === "optimize" && task.execution_state === "completed"))) return;
     let active = true;
     harnessCommand(task.project_id, task.id, {
       snapshot_id: snapshot.id, ref: snapshot.ref, commit_sha: snapshot.commit_sha,
       action: "output", harness: task.harness, expected_version: task.version,
-    }).then(value => { if (active && value.branch) setResponse(value); })
+    }).then(value => { if (active && (value.branch || value.question)) setResponse(value); })
       .catch(reason => { if (active) setError((reason as Error).message); });
     return () => { active = false; };
-  }, [automatic, current?.branch, working, snapshot, task.id, task.project_id, task.harness, task.version,
+  }, [automatic, asking, current?.question, current?.branch, working, snapshot, task.id, task.project_id, task.harness, task.version,
     task.stage, task.execution_state]);
   useEffect(() => {
     if (!running) return;
@@ -787,8 +792,28 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
     return () => { active = false; window.clearInterval(timer); };
   }, [running, onConflict, task.project_id, task.id, task.version, task.harness, snapshot]);
 
-  if (!ready && !running && !review && !working && !error && !response?.branch) return null;
+  if (!ready && !asking && !running && !review && !working && !error && !response?.branch) return null;
   return <div className="harness-panel">
+    {asking && <div className="run-options clarification">
+      <strong>Question from Codex</strong>
+      {current?.question ? <>
+        <p>{current.question}</p>
+        {current.answer_until && current.answer_until * 1000 > Date.now() ? <>
+          <label>Clarification
+            <textarea value={answer} rows={3} maxLength={2000} disabled={pending}
+              placeholder="Describe the intended behavior…" onChange={event => setAnswer(event.target.value)} />
+          </label>
+          <small>Reply by {new Date(current.answer_until * 1000).toLocaleTimeString()}. Your reply is saved
+            for this attempt and shared with Codex. Leave out credentials and private information.</small>
+          <button className="run-primary" type="button" disabled={pending || !answer.trim()}
+            onClick={() => void send("answer")}>Answer and continue</button>
+        </> : <span>The run expired or the branch moved. Dismiss this question to retry.</span>}
+        <button type="button" disabled={pending} onClick={() => {
+          if (window.confirm("End this attempt and discard pending work?")) void send("dismiss");
+        }}>Dismiss question</button>
+      </> : error ? <button type="button" disabled={pending} onClick={() => void send("output")}>Reload question</button>
+        : <span role="status">Loading the question…</span>}
+    </div>}
     {ready && automatic && <div className="run-options">
       <strong>Repository run</strong>
       <span>Codex chooses files and tests. Running shares eligible committed source, task details and enabled project

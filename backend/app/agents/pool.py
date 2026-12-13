@@ -11,7 +11,7 @@ from app.contracts.domain import Contract
 from app.db import WriteConflict
 from app.knowledge.graph_types import IndexGraphRequest
 from app.projects.service import ProjectService
-from app.scheduler import SchedulerError
+from app.scheduler import Scheduler, SchedulerError
 
 from . import control, repository
 from .local import Blocked
@@ -30,7 +30,7 @@ class QueueItem(Contract):
     id: UUID
     title: str
     ref: str
-    status: Literal["available", "waiting", "running", "recovering", "blocked", "scheduled"]
+    status: Literal["available", "waiting", "running", "recovering", "blocked", "scheduled", "question"]
     reason: str | None = None
 
 
@@ -51,6 +51,8 @@ def _view(repos, command):
         reason = None
         if task.execution_state == "running":
             status = "running" if control.status(task.project_id, task.id) != "absent" else "recovering"
+        elif task.execution_state == "paused" and task.blocker == repository.AWAITING:
+            status = "question"
         elif task.execution_state in ("ready", "queued") and task.stage in ("identify", "build", "optimize"):
             if entry:
                 reason = entry.reason or ("Approval expired." if entry.expires <= time() else None)
@@ -129,6 +131,16 @@ class WorkerPool:
                 tasks = {t.id: t for t in repos.tasks.list()}
                 for task in tasks.values():
                     key = repo.id, task.id
+                    if task.execution_state == "paused" and task.blocker == repository.AWAITING:
+                        paused = next((a for a in repos.attempts.for_task(task.id)
+                                       if a.state == "paused" and a.provider == repository.PROVIDER), None)
+                        if paused and time() >= paused.created_at.timestamp() + repository.SESSION_SECONDS:
+                            try:
+                                Scheduler(self.db).record_attempt(repo.id, task.id, paused.id, "failed",
+                                    expected_version=task.version, reason="Clarification deadline expired")
+                            except WriteConflict:
+                                pass  # An operator already answered or dismissed this question.
+                        continue
                     if (task.execution_state != "running" or key in self.jobs or
                             control.status(*key) != "absent"):
                         continue
@@ -150,7 +162,7 @@ class WorkerPool:
             busy = {t.target_ref for t in tasks.values()
                     if (t.target_ref == repo.integration_ref and t.target_ref.startswith("refs/heads/factory/integration/") and
                      (t.execution_state == "running" or
-                      t.blocker == "Checked proposal awaiting local review" or
+                      t.blocker in ("Checked proposal awaiting local review", repository.AWAITING) or
                       t.stage == "test" or (t.stage == "optimize" and t.execution_state == "completed")))}
             for entry in queue:
                 if self.stop.is_set() or len(self.jobs) >= 2:
