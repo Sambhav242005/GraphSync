@@ -52,7 +52,7 @@ class Choice(Contract):
 
 class RoutingTrace(Contract):
     phase: Literal["chat", "work", "repair", "source"]
-    mode: Literal["model", "fallback"]
+    mode: Literal["model", "fallback", "local"]
     model: str | None
     reason: str
     route: str

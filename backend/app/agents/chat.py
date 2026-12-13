@@ -13,6 +13,7 @@ from .board import HarnessCommand, execute
 from .context import instructions, safe_text, skill_catalog
 from .routing import RoutingTrace, route
 from .questions import Citation, answer_question
+from .lookup import Finding, Layer, lookup
 from .harnesses import codex_json
 from .local import Blocked
 
@@ -26,6 +27,8 @@ class Conversation(IndexGraphRequest):
     messages: tuple[Message, ...] = Field(min_length=1, max_length=12)
     selected: UUID | None = None
     repository: bool = False
+    layer: Layer = "auto"
+    as_of: UUID | None = None
 
 
 Action = Literal["none", "create", "pause", "resume", "cancel", "retry", "codex", "run"]
@@ -50,6 +53,8 @@ class ChatResult(Contract):
     skills: tuple[str, ...]
     routing: RoutingTrace
     sources: tuple[Citation, ...] = ()
+    findings: tuple[Finding, ...] = ()
+    insufficient: bool = False
 
 
 PROMPT = """You are a conversational assistant in the GraphSync task board. Answer normally, in the user's language.
@@ -87,9 +92,18 @@ def chat(db, project, request):
     if request.messages[-1].role != "user" or any(not m.text.strip() or not safe_text(m.text) for m in request.messages):
         raise Blocked("Enter a message without sensitive values.")
     if request.repository:
-        message, sources, trace = answer_question(db, project, request, request.messages[-1].text)
+        query = request.messages[-1].text
+        recorded = lookup(db, project, request, query)
+        findings, sources = (), ()
+        if recorded:
+            message, findings, trace = recorded
+        else:
+            message, sources, trace = answer_question(db, project, request, query)
         return ChatResult(message=message, action="none", task_id=None, version=None, title="",
-                          acceptance=(), skills=(), routing=trace, sources=sources)
+                          acceptance=(), skills=(), routing=trace, sources=sources, findings=findings,
+                          insufficient=not (sources or findings))
+    if request.as_of or request.layer != "auto":
+        raise Blocked("A board action requires the current branch and regular chat.")
     tasks = {str(task.id): task for task in board.tasks}
     if request.selected and str(request.selected) not in tasks:
         raise Blocked("The selected task is outside this branch.")

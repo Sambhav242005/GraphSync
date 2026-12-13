@@ -893,6 +893,38 @@ class LocalReview(unittest.TestCase):
                 repository.apply_edits({}, {"lib/config.py", "out/link.js", "link.js"}, {},
                                        [repository.Edit(path=path, before="", after="text")])
 
+    def test_branch_question_reports_decisions_conflicts_failures_and_cited_static_hints(self):
+        from app.knowledge.facts import Decision, FactService
+        _, scope = operator.ready(self.db, self.project, self.task)
+        def ask(query, layer="auto"):
+            return chat(self.db, self.project, Conversation(**scope.model_dump(), repository=True, layer=layer,
+                        messages=({"role": "user", "text": query},)))
+        facts = FactService(self.db)
+        approved = facts.decide(self.project, Decision(**scope.model_dump(), topic="Decimals",
+                                text="Use fixed precision."))
+        decision = next(f for f in approved.facts if f.predicate == "intent.decision")
+        with patch("app.agents.questions.codex_json", side_effect=AssertionError("no model needed")):
+            result = ask("What did we decide about decimals?")
+            self.assertIn("Use fixed precision.", result.message)
+            self.assertEqual(result.findings[0].evidence_id, decision.evidence_id)
+            self.assertEqual(result.action, "none")
+            self.assertTrue(ask("What did we decide about mushrooms?").insufficient)
+            self.assertTrue(ask("Which checks failed?").insufficient)
+            both = ask("How does add work?", "semantic")
+            self.assertTrue({PATH, "extra.js"} <= {item.path for item in both.findings})
+            inference = ask("How does add work in math.js?", "semantic")
+            self.assertTrue(inference.findings)
+            self.assertEqual(inference.findings[0].status, "inferred")
+            self.assertEqual(inference.findings[0].path, PATH)
+            self.assertIn("a - b", inference.findings[0].text)
+            self.assertFalse(inference.insufficient)
+            facts.decide(self.project, Decision(**scope.model_dump(), topic="Decimals",
+                         text="Use floating point.", visibility="project"))
+            disputed = ask("What is the decision on decimals?")
+            self.assertIn("disagree", disputed.message)
+            self.assertEqual({f.status for f in disputed.findings}, {"disputed"})
+            self.assertEqual(len(disputed.findings), 2)
+
     def test_repository_question_uses_exact_branch_sources_or_abstains(self):
         _, scope = operator.ready(self.db, self.project, self.task)
         def ask(query):

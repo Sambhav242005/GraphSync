@@ -72,6 +72,12 @@ def _behavior(node):
         if item.type in {"return_statement", "throw_statement"}:
             child = item.named_children[0] if item.named_child_count else None
             name = _identifier(child)
+            if child is not None and child.type == "binary_expression":
+                left = _identifier(child.child_by_field_name("left"))
+                right = _identifier(child.child_by_field_name("right"))
+                op = _text(child.child_by_field_name("operator"), 3)
+                if left and right and op in {"+", "-", "*", "/", "%", "**", "===", "!==", ">", "<"}:
+                    name = f"{left} {op} {right}"
             if child is not None and child.type in {"new_expression", "call_expression"}:
                 target = _identifier(child.child_by_field_name("constructor") or child.child_by_field_name("function"))
                 name = target + "()" if target else None

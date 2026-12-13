@@ -715,6 +715,16 @@ export interface components {
              * @default []
              */
             sources: components["schemas"]["Citation"][];
+            /**
+             * Findings
+             * @default []
+             */
+            findings: components["schemas"]["Finding"][];
+            /**
+             * Insufficient
+             * @default false
+             */
+            insufficient: boolean;
         };
         /** Citation */
         Citation: {
@@ -787,6 +797,14 @@ export interface components {
              * @default false
              */
             repository: boolean;
+            /**
+             * Layer
+             * @default auto
+             * @enum {string}
+             */
+            layer: "auto" | "source" | "semantic" | "intentional" | "operational";
+            /** As Of */
+            as_of?: string | null;
         };
         /** Decision */
         Decision: {
@@ -984,6 +1002,29 @@ export interface components {
              * @default []
              */
             candidates: components["schemas"]["FactCandidate"][];
+        };
+        /** Finding */
+        Finding: {
+            /**
+             * Evidence Id
+             * Format: uuid
+             */
+            evidence_id: string;
+            /** Label */
+            label: string;
+            /** Text */
+            text: string;
+            /** Status */
+            status: string;
+            /** Path */
+            path?: string | null;
+            /** Line */
+            line?: number | null;
+            /**
+             * Visibility
+             * @default revision
+             */
+            visibility: string;
         };
         /** GrantInfo */
         GrantInfo: {
@@ -1790,7 +1831,7 @@ export interface components {
              * Mode
              * @enum {string}
              */
-            mode: "model" | "fallback";
+            mode: "model" | "fallback" | "local";
             /** Model */
             model: string | null;
             /** Reason */

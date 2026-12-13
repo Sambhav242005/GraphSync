@@ -9,14 +9,14 @@ from uuid import UUID, uuid5
 
 from app.contracts.domain import ContentHash, Contract, GraphRecord, RepoPath, Snapshot
 from app.contracts.ports import SemanticUnit
-from app.ingestion.indexer import StructuralIndexer
+from app.ingestion.indexer import StructuralIndexer, _parser_version
 from app.projects.service import ProjectError, ProjectService
 
 from .facts import clean
 from .graph import GraphService, LIMITS, _read
 from .graph_types import GraphView, IndexGraphRequest
 
-ENGINE = "static-flow-v1"
+ENGINE = "static-flow-v2"
 
 
 class ArchitectureRequest(IndexGraphRequest):
@@ -236,7 +236,9 @@ class ArchitectureService:
                         break
             indexed = repos.graph.cached_index(scope.ref)
             registration = repos.projects.get()
-        if not indexed or indexed.snapshot_id != scope.id:
+        if not indexed or indexed.snapshot_id != scope.id or any(
+                f.parser_version and f.language and f.parser_version != _parser_version(f.language)
+                for f in indexed.files):
             try:
                 indexed = StructuralIndexer(registration, limits=LIMITS).index(scope, previous=indexed)
             except (OSError, ValueError):

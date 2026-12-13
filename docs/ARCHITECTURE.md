@@ -274,3 +274,7 @@ The operator decision transaction invalidates the latest affected worker receipt
 ### Snapshot queries on the product branch
 
 POST /api/v1/projects/{project_id}/knowledge/graph/query accepts one SELECT and a live committed snapshot identity. Only sanitized symbols, links, features and effective facts are materialized in a disposable SQLite database. It has no connection to the application database. The connection uses query-only mode, an allowlist of read operations and scalar or aggregate functions, no attached databases, no extensions, a 50,000-instruction budget and a 150 ms execution deadline. Results are capped at 100 rows and 64 KiB. The service checks the branch head and fact revision again before returning. A denied request never returns SQL diagnostics or paths.
+
+### Evidence questions on the product branch
+
+A read-only repository chat can request source, semantic, intentional or operational evidence explicitly. Automatic mode recognizes questions about decisions and checks and otherwise uses the source workflow. Approved decisions and recorded observations are ranked locally, preserving both sides of disputes. Static explanations may target saved architecture on the selected branch. Local findings identify their evidence and status. A structured question with no match returns insufficient evidence. Source answers may use compact inferred hints for navigation, but must cite the committed excerpts. Read-only replies cannot propose board actions and a historical scope cannot authorize regular chat.

@@ -47,6 +47,11 @@ def _behavior(node):
             result = _dotted(value.func) if isinstance(value, ast.Call) else _dotted(value)
             if result and isinstance(value, ast.Call):
                 result += "()"
+            if isinstance(value, ast.BinOp) and isinstance(value.left, ast.Name) and isinstance(value.right, ast.Name):
+                operator = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.Div: "/", ast.FloorDiv: "//",
+                            ast.Mod: "%", ast.Pow: "**"}.get(type(value.op))
+                if operator:
+                    result = f"{value.left.id} {operator} {value.right.id}"
             outputs.append(f"{kind} {result or ('a value' if value else 'None')} at line {item.lineno}")
         elif isinstance(item, ast.Raise):
             name = _dotted(item.exc.func if isinstance(item.exc, ast.Call) else item.exc)
