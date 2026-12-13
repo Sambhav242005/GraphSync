@@ -52,6 +52,11 @@ class WorkerContexts:
             "SELECT record FROM worker_contexts WHERE project_id=? AND snapshot_id=? ORDER BY rowid DESC LIMIT 100",
             (self.project, str(snapshot))))
 
+    def for_attempt(self, attempt):
+        return tuple(Receipt.model_validate_json(row[0]) for row in self.db.execute(
+            "SELECT record FROM worker_contexts WHERE project_id=? AND attempt_id=? ORDER BY rowid DESC LIMIT 32",
+            (self.project, str(attempt))))
+
     def last_accepted(self, attempt):
         for row in self.db.execute("""
             SELECT record FROM worker_contexts WHERE project_id=? AND attempt_id=? AND status<>'pending'

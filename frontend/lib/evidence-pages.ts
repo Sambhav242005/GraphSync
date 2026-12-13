@@ -3,6 +3,8 @@ export const evidencePages = {
     description: "Follow the connections from a system to a feature and its source code." },
   knowledge: { label: "Evidence & SQL", title: "Evidence & SQL",
     description: "Ask about this revision or query the records that support it." },
+  agents: { label: "Workforce", title: "Workforce",
+    description: "Follow Codex sessions, inspect the context for each turn and pick up interrupted work." },
   decisions: { label: "Decisions", title: "Decisions",
     description: "Resolve conflicting requirements and record which decisions Codex should follow." },
 } as const;

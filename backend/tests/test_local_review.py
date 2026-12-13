@@ -501,6 +501,39 @@ class LocalReview(unittest.TestCase):
             self.assertEqual(repos.workers.occupied(), 0)
         return send
 
+    def test_workforce_only_lists_scoped_worker_questions_and_sanitized_receipts(self):
+        from app.agents.workforce import workforce
+        from app.knowledge.graph_types import IndexGraphRequest
+        send = self.ask_worker()
+        output = send("output")
+        main = IndexGraphRequest(snapshot_id=self.scope.id, commit_sha=self.scope.commit_sha, ref=self.scope.ref)
+        self.assertFalse(workforce(self.db, self.project, main).workers)
+        with self.db.read(self.project) as repos:
+            attempt = repos.attempts.get(output.attempt_id)
+            scope = repos.snapshots.get(attempt.snapshot_id)
+            saved = repos.workers.load(attempt.id)
+        request = IndexGraphRequest(snapshot_id=scope.id, commit_sha=scope.commit_sha, ref=scope.ref)
+        detail, = workforce(self.db, self.project, request).workers
+        self.assertEqual(detail.question, "Which operation?")
+        self.assertEqual(detail.phase, "question")
+        self.assertEqual(detail.attempt_id, attempt.id)
+        self.assertEqual(detail.version, output.task.version)
+        self.assertEqual(detail.receipts[0].status, "returned")
+        self.assertEqual(detail.access.id, detail.receipts[0].grant_id)
+        self.assertEqual(detail.routing[0].phase, "work")
+        self.assertIsNone(detail.provider_tokens)
+        self.assertNotIn(saved["thread"], detail.model_dump_json())
+        self.assertNotIn("a - b", detail.model_dump_json())
+        self.assertNotIn("feedback", detail.model_dump_json())
+        self.assertNotIn("identity", detail.model_dump_json())
+        with self.assertRaises(ProjectError):
+            workforce(self.db, self.project, request.model_copy(update={"snapshot_id": main.snapshot_id}))
+        send("answer", answer="Add", attempt_id=attempt.id)
+        updated, = workforce(self.db, self.project, request).workers
+        self.assertIsNone(updated.question)
+        self.assertEqual(updated.phase, "recovering")
+        self.assertEqual(updated.receipts[0].status, "invalidated")
+
     def test_clarification_resumes_exact_session(self):
         send = self.ask_worker()
         reconcile(self.db)

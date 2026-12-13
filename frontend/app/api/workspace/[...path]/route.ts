@@ -18,7 +18,7 @@ function routeFor(path: string[], method: string): string | null {
   if (method === "GET" && path.length === 3 && ["branches", "tasks", "events", "plans"].includes(resource)) {
     return `projects/${projectId}/${resource}`;
   }
-  if (method === "POST" && path.length === 3 && ["workers", "access"].includes(resource)) {
+  if (method === "POST" && path.length === 3 && ["workers", "access", "workforce"].includes(resource)) {
     return `projects/${projectId}/${resource}`;
   }
   if (resource === "knowledge" && recordId === "graph") {
@@ -84,7 +84,8 @@ async function forward(request: Request, context: Context) {
   const endpoint = routeFor((await context.params).path, request.method);
   if (!endpoint) return fail(404, "workspace_route_unavailable", "Workspace route unavailable.");
 
-  const localWorker = endpoint.endsWith("/harness") || endpoint.endsWith("/chat") || endpoint.endsWith("/workers") || endpoint.endsWith("/access");
+  const localWorker = endpoint.endsWith("/harness") || endpoint.endsWith("/chat") || endpoint.endsWith("/workers") ||
+    endpoint.endsWith("/access") || endpoint.endsWith("/workforce");
   if (localWorker && (process.env.GRAPHSYNC_PUBLIC_ORIGIN || process.env.GRAPHSYNC_HOSTED === "1")) {
     return fail(403, "local_only", "Harness runs require the local workspace.");
   }

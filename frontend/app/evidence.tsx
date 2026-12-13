@@ -5,6 +5,7 @@ import { boardChat, evidenceRequest, scopeInput } from "@/lib/client";
 import type { components } from "@/lib/api.generated";
 import type { Snapshot } from "@/lib/workspace";
 import { RoutingInfo } from "./board-chat";
+import { ClarificationInbox } from "./workforce";
 import { EvidenceSource } from "./evidence-source";
 
 type Schema = components["schemas"];
@@ -84,7 +85,9 @@ export function Decisions({snapshot}: {snapshot: Snapshot}) {
   }
   const active = facts?.facts.filter(item => item.predicate === "intent.decision") || [];
   const requirements = facts?.facts.filter(f => f.predicate.startsWith("intent.") && f.predicate !== "intent.decision") || [];
-  return <div className="evidence-grid decisions-grid">
+  return <div className="evidence-column">
+    <ClarificationInbox snapshot={snapshot} onReply={refresh} />
+    <div className="evidence-grid decisions-grid">
     <form className="evidence-pane evidence-form" onSubmit={save}>
       <h2>{retract ? "Retract decision" : edit ? "Revise decision" : "New decision"}</h2>
       <p>{retract ? "Workers will stop using this decision at the next turn. Earlier versions remain in history." :
@@ -122,6 +125,7 @@ export function Decisions({snapshot}: {snapshot: Snapshot}) {
         {facts?.history.map(f => <RecordLine fact={f} key={f.id}/>)}
       </details>
     </section>
+    </div>
   </div>;
 }
 

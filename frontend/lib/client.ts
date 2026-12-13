@@ -294,3 +294,16 @@ export async function evidenceRequest<K extends keyof EvidenceMethods>(
   }
   return response;
 }
+
+export async function workforce(snapshot: BoardScope, signal: AbortSignal) {
+  const data = await request<EvidenceApi["Workforce"]>(projectPath(snapshot.project_id) + "/workforce",
+    signal, scopeInput(snapshot));
+  if (!sameScope(data?.scope, snapshot) || !Array.isArray(data.workers) || data.workers.some(worker =>
+      (worker.access && (worker.access.attempt !== worker.attempt_id || worker.access.task !== worker.task_id)) ||
+      !Array.isArray(worker.receipts) || worker.receipts.some(receipt => receipt.task_id !== worker.task_id ||
+        receipt.attempt_id !== worker.attempt_id || receipt.snapshot_id !== snapshot.id ||
+        (worker.access && receipt.grant_id !== worker.access.id)))) {
+    throw new WorkspaceError(409, "Worker activity does not match this revision. Refresh the workspace.");
+  }
+  return data;
+}

@@ -9,6 +9,8 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query, Request,
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.agents.access import AccessCommand, AccessView, manage_access
+from app.agents.workforce import Workforce, workforce
+from app.knowledge.graph_types import IndexGraphRequest
 from app.agents.pool import QueueCommand, QueueView, manage
 from app.agents.board import HarnessCommand, HarnessResult, execute
 from app.agents.local import Blocked
@@ -104,6 +106,12 @@ def worker_access(project_id: UUID, command: AccessCommand, request: Request) ->
         return manage_access(request.app.state.database, project_id, command)
     except Blocked as error:
         raise ProjectError("permission_blocked", str(error)) from None
+
+
+@router.post("/{project_id}/workforce")
+def worker_activity(project_id: UUID, command: IndexGraphRequest, request: Request) -> Workforce:
+    _local(request)
+    return workforce(request.app.state.database, project_id, command)
 
 
 @router.post("/{project_id}/workers")

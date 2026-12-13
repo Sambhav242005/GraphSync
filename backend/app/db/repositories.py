@@ -298,6 +298,19 @@ class Attempts(_Rows[Attempt, UUID]):
             "agent_id", "session_id", "state", "provider", "model", "context_manifest_id", "finished_at",
         ))
 
+    def recent(self, snapshot_id: UUID, provider: str) -> list[Attempt]:
+        rows = self.connection.execute("""
+            SELECT * FROM attempts WHERE project_id=? AND snapshot_id=? AND provider=?
+            ORDER BY state IN ('running','paused') DESC, created_at DESC, id DESC LIMIT 101""",
+            (self.scope, str(snapshot_id), provider))
+        return [self._decode(row) for row in rows]
+
+    def latest(self, task_id: UUID) -> Attempt | None:
+        row = self.connection.execute("""
+            SELECT * FROM attempts WHERE project_id=? AND task_id=?
+            ORDER BY created_at DESC, id DESC LIMIT 1""", (self.scope, str(task_id))).fetchone()
+        return self._decode(row) if row else None
+
     def for_task(self, task_id: UUID) -> list[Attempt]:
         return [self._decode(row) for row in self._rows("AND task_id = ?", (str(task_id),))]
 

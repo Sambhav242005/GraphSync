@@ -107,6 +107,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/workforce": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Worker Activity */
+        post: operations["worker_activity_api_v1_projects__project_id__workforce_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/workers": {
         parameters: {
             query?: never;
@@ -1810,6 +1827,77 @@ export interface components {
             /** Sql */
             sql: string;
         };
+        /** Receipt */
+        Receipt: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+            /**
+             * Attempt Id
+             * Format: uuid
+             */
+            attempt_id: string;
+            /**
+             * Snapshot Id
+             * Format: uuid
+             */
+            snapshot_id: string;
+            /**
+             * Grant Id
+             * Format: uuid
+             */
+            grant_id: string;
+            /** Previous Id */
+            previous_id: string | null;
+            /** Revision */
+            revision: string;
+            /** Intent Revision */
+            intent_revision: string;
+            /** Graph Revision */
+            graph_revision: number;
+            /** Turn */
+            turn: number;
+            /**
+             * Status
+             * @default pending
+             * @enum {string}
+             */
+            status: "pending" | "accepted" | "returned" | "invalidated";
+            /** Items */
+            items: string[];
+            /** Evidence */
+            evidence: string[];
+            /** Paths */
+            paths: string[];
+            /** Changes */
+            changes: number;
+            /** Removed */
+            removed: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Accepted At */
+            accepted_at?: string | null;
+            /** Returned At */
+            returned_at?: string | null;
+            /** Invalidated At */
+            invalidated_at?: string | null;
+            /** Provider Turn */
+            provider_turn?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Provider Tokens */
+            provider_tokens?: number | null;
+        };
         /** RepositoryLimits */
         RepositoryLimits: {
             /**
@@ -2411,6 +2499,59 @@ export interface components {
         VersionRequest: {
             /** Expected Version */
             expected_version: number;
+        };
+        /** Worker */
+        Worker: {
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+            /**
+             * Attempt Id
+             * Format: uuid
+             */
+            attempt_id: string;
+            /** Title */
+            title: string;
+            /** Version */
+            version: number;
+            /** Phase */
+            phase: string;
+            /** Progress */
+            progress: string | null;
+            /** Session */
+            session: string | null;
+            /** Model */
+            model: string | null;
+            /** Resumes */
+            resumes: number;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Finished At */
+            finished_at: string | null;
+            /** Receipts */
+            receipts: components["schemas"]["Receipt"][];
+            access: components["schemas"]["GrantInfo"] | null;
+            /** Routing */
+            routing: components["schemas"]["RoutingTrace"][];
+            /** Provider Tokens */
+            provider_tokens: number | null;
+            /** Question */
+            question: string | null;
+            /** Question Blocker */
+            question_blocker: string | null;
+        };
+        /** Workforce */
+        Workforce: {
+            scope: components["schemas"]["Snapshot"];
+            /** Workers */
+            workers: components["schemas"]["Worker"][];
+            /** Truncated */
+            truncated: boolean;
         };
         /** Event */
         Event: {
@@ -3078,6 +3219,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccessView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    worker_activity_api_v1_projects__project_id__workforce_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IndexGraphRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Workforce"];
                 };
             };
             /** @description Unauthorized */

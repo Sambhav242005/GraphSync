@@ -413,6 +413,10 @@ function SnapshotBoard({ snapshot, mode, onReset }: {
   const [result, setResult] = useState<{ tasks: BoardTask[] } | { error: string }>();
   const [retry, setRetry] = useState(0);
   const [selected, setSelected] = useState<string>();
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("task");
+    if (mode === "live" && id && projectIdPattern.test(id)) setSelected(id);
+  }, [mode, snapshot.id]);
   const [stateFilter, setStateFilter] = useState("");
   const [runFilter, setRunFilter] = useState("");
   const [streamState, setStreamState] = useState<StreamState>("connecting");
