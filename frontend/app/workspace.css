@@ -307,3 +307,32 @@ p.inline-error { color: var(--danger); }
 .routing-info summary { color: var(--accent-text); cursor: pointer; font-weight: 550; }
 .routing-info summary:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 .chat-entry .routing-info { margin-top: 8px; }
+
+.worker-queue { margin-top: 12px; border: 1px solid var(--border); background: var(--panel); border-radius: 10px; }
+.worker-queue button {
+  border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--accent-text);
+  min-height: 36px; padding: 7px 12px; font-weight: 600;
+}
+.worker-queue button:hover { background: var(--tint); }
+.worker-queue .queue-toggle {
+  display: flex; width: 100%; align-items: center; justify-content: space-between; border: none;
+  padding: 11px 14px; color: inherit; border-radius: 10px;
+}
+.queue-toggle span { color: var(--accent-text); font-size: 13px; }
+.queue-body { padding: 12px 14px; display: grid; gap: 10px; border-top: 1px solid var(--border); grid-template-columns: minmax(0, 1fr); }
+.queue-body p, .queue-body small { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.queue-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.queue-tools:empty { display: none; }
+.queue-tools label { display: flex; gap: 6px; align-items: center; margin-inline-start: auto; font-size: 13px; }
+.queue-body ul { list-style: none; max-height: 300px; overflow: auto; margin: 0; padding: 0 10px; border-radius: 8px; background: var(--surface); }
+.queue-body li { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; padding: 10px 0; font-size: 14px; overflow-wrap: anywhere; }
+.queue-body li + li { border-top: 1px solid var(--border); }
+.queue-body li small { display: block; grid-column: 1/-1; }
+.queue-body li span { font-size: 12px; color: var(--accent-text); padding: 4px 8px; background: var(--tint); border-radius: 6px; }
+.queue-body li [data-status=blocked], .queue-body li .inline-error { color: var(--warning); }
+.worker-queue .queue-start { color: white; border-color: #5142dc; background: #5142dc; }
+.worker-queue .queue-start:hover { background: #4232bd; }
+@media (max-width: 540px) {
+  .queue-tools label { margin-inline-start: 0; }
+  .queue-body li { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+}

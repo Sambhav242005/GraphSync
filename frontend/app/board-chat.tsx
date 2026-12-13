@@ -179,7 +179,7 @@ export function BoardChat({ snapshot, selected, refresh }: {
           {reply.task_id && <code>{reply.task_id.slice(0, 8)}</code>}
           {reply.acceptance.map((text, i) => <p key={i}>{text}</p>)}
           {reply.action === "create" && <p>Create a Codex task with up to three attempts.</p>}
-          {(reply.action === "run" || reply.action === "create") && <p>Running shares eligible files with Codex, installs public dependencies and runs isolated checks with up to four repairs. Review before commit.</p>}
+          {(reply.action === "run" || reply.action === "create") && <p>Running shares eligible files with Codex, saves a local thread for recovery, installs public dependencies and runs isolated checks with up to four repairs. Review before commit.</p>}
           {reply.action === "create" && <button type="button" className="chat-run"
             onClick={() => void confirm(reply, true)}>Create and run</button>}
           <button type="button" onClick={() => void confirm(reply)}>{labels[reply.action]}</button>

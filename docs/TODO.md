@@ -35,6 +35,8 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 
 - [ ] **T14.2 (Execution)** — Reconcile local attempts and interrupted publication on startup, pin follow-up work to the verified managed target. Claimed by Codex on codex/product at 5a093648901e51a81aa39117b1cb02ca1b98ffda targeting main. Paths include backend agents, lifespan, tests and docs. Depends T14.1,T19.1,T13.7. Branch-local checks passed. See the local delivery handoff. Integration pending.
 
+- [ ] **T14.3 (Execution/UI)** — Approved run scheduling across branches with two local workers and interrupted native Codex session continuation. Codex on codex/product, base b6437e177ae12dbbdd282f0dbcd371494e3af97c, target main. Planned paths include backend agents, projects API, lifespan, SQLite migration and repositories, frontend board, generated contracts, docs and tests. Depends T14.2 and T13.7.
+
 ## Gate 2 — Own cognitive knowledge engine
 - [x] **T20 (Knowledge)** — Revision-anchored note, log and decision proposal intake, immutable originals, deduplication, and a durable extraction queue. Evidence: [intake and recovery tests](../backend/tests/test_knowledge_intake.py) and [HTTP scope test](../backend/tests/test_projects.py).
 - [x] **T28 (Indexer)** — GraphSync structural index for Python and JS/TS/TSX with Git history, exact spans, and unresolved and unsupported states. Evidence: [real Git index tests](../backend/tests/test_indexer.py).

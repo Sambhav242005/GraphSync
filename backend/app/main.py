@@ -46,7 +46,16 @@ async def lifespan(app: FastAPI):
     app.state.graph_overlay_service = GraphOverlayService(GraphSourceService(database, app.state.graph_service))
     app.state.graph_search = GraphSearchService(app.state.graph_service)
     app.state.skill_service = SkillService(database, app.state.project_service)
-    yield
+    pool = None
+    if os.getenv("GRAPHSYNC_HOSTED") != "1" and not os.getenv("GRAPHSYNC_PUBLIC_ORIGIN"):
+        from .agents.pool import WorkerPool
+        pool = WorkerPool(database)
+        pool.start()
+    try:
+        yield
+    finally:
+        if pool:
+            pool.close()
 
 
 app = FastAPI(title="GraphSync", version="1.0.0", lifespan=lifespan)

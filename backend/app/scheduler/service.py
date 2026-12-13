@@ -50,6 +50,8 @@ def _change(repos: UnitOfWork, task: Task, action: str, *, details: dict[str, Js
             **changes: object) -> Task:
     updated = Task.model_validate({**task.model_dump(), **changes, "version": task.version + 1})
     repos.tasks.update(updated, expected_version=task.version)
+    if action != "readiness_updated":
+        repos.workers.discard(task.id)
     _event(repos, updated, action, **(details or {}))
     return updated
 
@@ -190,10 +192,15 @@ class Scheduler:
             return graph[task.id]
 
     def reserve_attempt(self, project_id: UUID, task_id: UUID, snapshot_id: UUID, *,
-                        expected_version: int, provider: str | None = None, model: str | None = None) -> tuple[Task, Attempt]:
+                        expected_version: int, provider: str | None = None, model: str | None = None,
+                        ticket: UUID | None = None) -> tuple[Task, Attempt]:
         """Persist an attempt reservation before an adapter starts any work."""
         with self._database.transaction(project_id) as repos:
             task = _require_task(repos, task_id, expected_version)
+            if ticket and not repos.workers.approved(task.id, ticket):
+                raise SchedulerError("ticket_changed", "Scheduled task approval expired or was withdrawn.")
+            if provider == "codex-repository" and repos.workers.occupied() >= 2:
+                raise SchedulerError("workers_busy", "Both Codex workers are busy. Schedule this task for later.")
             if task.stage not in ATTEMPT_STAGES or task.execution_state != Execution.READY:
                 raise SchedulerError("invalid_transition", "Only a ready coding task can reserve an attempt")
             graph = _tasks(repos)
@@ -250,6 +257,8 @@ class Scheduler:
                 repos.local_outputs.add(LocalOutput(project_id=project_id, attempt_id=attempt.id,
                                                     snapshot_id=output_snapshot_id))
             repos.attempts.update(attempt_update)
+            if state != Execution.RUNNING:
+                repos.workers.clear(attempt.id)
             stage = Stage.BUILD if task.stage == Stage.IDENTIFY else task.stage
             task_state = state
             if state == "unknown":

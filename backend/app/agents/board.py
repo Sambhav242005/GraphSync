@@ -52,7 +52,8 @@ class HarnessResult(Contract):
     commit: str | None = None
     verification: str | None = None
     progress: str | None = None
-    worker: Literal["active", "stopping", "absent"] | None = None
+    worker: Literal["active", "stopping", "absent", "recovering"] | None = None
+    resumes: int = 0
     coding_tokens: int | None = None
     coding_model: str | None = None
     managed_target: str | None = None
@@ -157,12 +158,25 @@ def execute(db, project, task_id, command: HarnessCommand, background=None) -> H
     if command.action == "stop":
         if task.execution_state != "running" or task.harness != "codex":
             raise Blocked("Select a running Codex task.")
-        control.request_stop(task)
+        with db.transaction(project) as repos:
+            if repos.tasks.get(task.id) != task:
+                raise Blocked("The task changed. Refresh the board.")
+            control.request_stop(task)
+            for active in repos.attempts.for_task(task.id):
+                if active.state == "running":
+                    repos.workers.clear(active.id)
         return HarnessResult(task=task, worker="stopping")
     if command.action in ("output", "verify", "candidate", "merge"):
         if command.action == "output" and task.execution_state == "running":
             from .repository import progress_for
-            return HarnessResult(task=task, progress=progress_for(project, task.id), worker=control.status(project, task.id))
+            worker = control.status(project, task.id)
+            with db.read(project) as repos:
+                active = next((a for a in repos.attempts.for_task(task.id) if a.state == "running"), None)
+                saved = repos.workers.load(active.id) if active else None
+            if saved and worker == "absent":
+                worker = "recovering"
+            return HarnessResult(task=task, progress=progress_for(project, task.id), worker=worker,
+                                 resumes=saved["resumes"] if saved else 0)
         try:
             return _integration(db, task, scope, command)
         except (GitError, OSError, SubprocessError):
@@ -173,6 +187,8 @@ def execute(db, project, task_id, command: HarnessCommand, background=None) -> H
         with db.read(project) as repos:
             active = next((a for a in repos.attempts.for_task(task.id) if a.snapshot_id == scope.snapshot_id
                            and a.provider == "codex-repository" and a.state in ("queued", "running")), None)
+            if active and repos.workers.load(active.id):
+                raise Blocked("GraphSync is recovering this Codex thread automatically.")
         if not active:
             raise Blocked("No interrupted Codex repository run.")
         return HarnessResult(task=recover(db, project, active.id, expected=task))
@@ -209,6 +225,7 @@ def execute(db, project, task_id, command: HarnessCommand, background=None) -> H
                            repairs=getattr(preview, "repairs", 0),
                            session_turns=getattr(preview, "session_turns", 0),
                            source_reads=getattr(preview, "source_reads", 0),
+                           resumes=getattr(preview, "resumes", 0),
                            coding_tokens=getattr(preview, "coding_tokens", None),
                            coding_model=getattr(preview, "coding_model", None),
                            routing=getattr(preview, "routing", ())))

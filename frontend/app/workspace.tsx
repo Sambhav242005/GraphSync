@@ -11,6 +11,7 @@ import {
   projectIdPattern, shortRef, type BoardTask, type FixtureProject, type Project, type Snapshot, type Stage,
   type Task, type TaskAction, type WorkspaceEvent, type WorkspaceMode, type WorkspaceProject,
 } from "@/lib/workspace";
+import { WorkerQueue } from "./worker-queue";
 import { PlanWorkbench } from "./plans";
 import { BoardChat, RoutingInfo } from "./board-chat";
 import { Graph } from "./graph";
@@ -505,6 +506,7 @@ function SnapshotBoard({ snapshot, mode, onReset }: {
           setRunFilter(""); setStateFilter(""); setSelected(id); refreshTasks();
         }} />
       </div>}
+      {mode === "live" && <WorkerQueue key={snapshot.id + runFilter} snapshot={snapshot} runId={runFilter} />}
       <div className="board-meta">
         <span role="status">{visible.length} {visible.length === 1 ? "task" : "tasks"}</span>
         <span>Index <strong>{snapshot.state}</strong></span>
@@ -775,7 +777,7 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
         action: "output", harness: task.harness, expected_version: task.version,
       }).then(value => {
         if (!active) return;
-        setProgress(value.progress || "");
+        setProgress(value.resumes ? "Resumed session · " + value.progress : value.progress || "");
         setWorker(value.worker);
       })
         .catch(() => { if (active) onConflict(); });
@@ -790,14 +792,15 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
     {ready && automatic && <div className="run-options">
       <strong>Repository run</strong>
       <span>Codex chooses files and tests. Running shares eligible committed source, task details and enabled project
-        skills with your Codex account. Docker downloads public dependencies, runs builds and tests offline,
+        skills with your Codex account. Codex saves the thread locally for automatic recovery. Docker downloads public dependencies, runs builds and tests offline,
         and sends filtered failure details to Codex for up to four repairs. Review the diff before committing.</span>
       <button className="run-primary" disabled={pending} type="button" onClick={() => void send("repository")}>
         Run Codex on repository
       </button>
     </div>}
     {running && <div className="run-options">
-      <strong role="status">{worker === "stopping" ? "Stopping Codex…" : worker === "absent"
+      <strong role="status">{worker === "recovering" ? "Reconnecting to the saved Codex session…" :
+        worker === "stopping" ? "Stopping Codex…" : worker === "absent"
         ? "Checking for an interrupted run" : progress || "Codex is working on this task"}</strong>
       {worker === "absent" ? <>
         <span>Recovery checks that no worker still owns this task.</span>
@@ -834,6 +837,7 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
       <strong>{current.test} · {current.model}</strong>
       {automatic && <span>Loaded skills · {current.skills.join(", ") || "None"}</span>}
       {current.session_turns > 0 && <span>Codex session · {current.session_turns} {current.session_turns === 1 ? "turn" : "turns"} · {current.source_reads} extra file reads</span>}
+      {current.resumes > 0 && <span>Resumed Codex session · {current.resumes} recoveries</span>}
       {current.coding_model && <span>Implementation · {current.coding_model} · {current.coding_tokens == null
         ? "Token usage unavailable" : current.coding_tokens + " tokens reported by Codex"}</span>}
       {current.routing?.map((trace, i) => <RoutingInfo key={i} trace={trace} />)}

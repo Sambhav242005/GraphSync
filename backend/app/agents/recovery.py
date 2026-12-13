@@ -44,6 +44,10 @@ def reconcile(db):
                 continue
             try:
                 if attempt.state in ("queued", "running") and control.status(repo.id, task.id) == "absent":
+                    with db.read(repo.id) as repos:
+                        if (attempt.state == "running" and repos.workers.load(attempt.id)
+                                and not repos.local_proposals.get(attempt.id)):
+                            continue  # Resume under the worker lock after startup.
                     recover(db, repo.id, attempt.id, expected=task)
                 elif attempt.state == "completed" and task.integration_state == Integration.VERIFIED:
                     _publication(db, repo.id, attempt)

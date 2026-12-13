@@ -20,6 +20,7 @@ MIGRATIONS = (
     MIGRATION_ROOT / "008_project_skills.sql",
     MIGRATION_ROOT / "009_local_proposals.sql",
     MIGRATION_ROOT / "010_task_harness.sql",
+    MIGRATION_ROOT / "011_workers.sql",
 )
 
 

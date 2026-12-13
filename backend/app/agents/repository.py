@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 import re
 from tempfile import TemporaryDirectory
 from threading import Lock
-from time import monotonic
+from time import time
 from uuid import uuid5
 
 from app.capabilities.read_source import ReadSourceArgs
@@ -25,12 +25,12 @@ from app.scheduler import Scheduler
 
 from . import control
 from .context import instructions, safe_text, skill_catalog
-from .routing import RoutingTrace, route
+from .routing import Focus, RoutingTrace, route
 from .dispatch import _exclusive
 from .harnesses import ACCOUNT_MODELS, codex_json
 from .local import Blocked, local_docker, _run_check
 from .workflow import ready
-from .session import CodexSession
+from .session import CodexSession, Disconnected
 from .project_checks import MANIFESTS, CheckFailed, SetupBlocked, project_suite
 
 MAX_TURNS = 9
@@ -229,24 +229,68 @@ def generate(db, task, scope, attempt, root, version, session):
     if len(json.dumps(paths)) > 65000:
         raise Blocked("Repository file list exceeds the Codex context limit.")
     _current(db, task, scope, attempt, version)
-    progress("System 1 is selecting source and skills")
-    focus = route("work", purpose, skills=skill_catalog(db, project, scope),
-                  candidates=[(p, p) for p in paths[:48]])
-    pins = focus.pins
-    skills = instructions(db, project, scope, pins)
-    routing = [focus.trace.model_dump()]
-    requested = list(dict.fromkeys([*(p for p in task.planned_paths if p in original), *focus.context]))
-    feedback = ""
-    working = original
-    failures = []
-    tried = set()
-    started = monotonic()
-    seen = {}
+    with db.read(project) as repos:
+        saved = repos.workers.load(attempt.id)
+    control.checkpoint()
+    deadline = attempt.created_at.timestamp() + 2400
+    if saved:
+        progress("Resuming the saved Codex session")
+        if (saved["policy"] != version or saved["base"] != scope.commit_sha or saved["version"] != task.version
+                or saved["prompt"] != digest(PROMPT) or saved["resumes"] >= 2 or time() >= deadline):
+            raise Blocked("The saved Codex session expired or its task, policy or revision changed.")
+        pins, routing = saved["pins"], saved["routing"]
+        focus = Focus(RoutingTrace.model_validate(routing[-1]), pins, ())
+        skills = instructions(db, project, scope, pins)
+        if digest(skills) != saved["skills"]:
+            raise Blocked("The enabled skills changed before recovery.")
+        changes = saved["changes"]
+        edits = [Edit(path=p, before=original.get(p, ""), after=text) for p, text in changes.items()]
+        working = apply_edits(original, names, original, edits) if edits else original
+        requested, feedback = saved["requested"], saved["feedback"]
+        failures, tried = saved["failures"], set(saved["tried"])
+        first, resumes = saved["turn"], saved["resumes"] + 1
+        seen = {p: working[p] for p in saved["seen"]}
+        session.reads, session.resume = saved["reads"], saved
+        session.total_tokens = saved.get("tokens")
+        if not (0 <= first < MAX_TURNS and 0 <= session.reads <= 24 and len(failures) <= MAX_REPAIRS):
+            raise Blocked("The saved run exceeded its budget.")
+        with db.transaction(project) as repos:
+            control.checkpoint()
+            if not repos.workers.load(attempt.id):
+                raise Blocked("The saved session was withdrawn.")
+            repos.workers.save(attempt, {**saved, "resumes": resumes})
+    else:
+        progress("System 1 is selecting source and skills")
+        focus = route("work", purpose, skills=skill_catalog(db, project, scope),
+                      candidates=[(p, p) for p in paths[:48]])
+        pins = focus.pins
+        skills = instructions(db, project, scope, pins)
+        routing = [focus.trace.model_dump()]
+        requested = list(dict.fromkeys([*(p for p in task.planned_paths if p in original), *focus.context]))
+        feedback, working, failures, tried, seen = "", original, [], set(), {}
+        first = resumes = 0
+
+    def persist(pending):
+        control.checkpoint()
+        payload = dict(policy=version, base=scope.commit_sha, version=task.version, prompt=digest(PROMPT),
+                       identity=session.identity, model=session.model, thread=session.thread_id,
+                       turn_id=session.turn_id, pending=pending, pins=pins, skills=digest(skills),
+                       routing=routing, turn=turn, resumes=resumes, reads=session.reads, tokens=session.total_tokens,
+                       changes={p: v for p, v in working.items() if original.get(p) != v},
+                       seen=[p for p, text in seen.items() if working.get(p) == text],
+                       requested=requested, feedback=feedback, failures=failures, tried=sorted(tried))
+        with db.transaction(project) as repos:
+            control.checkpoint()
+            if repos.tasks.get(task.id) != task or _policy(repos, task) != version:
+                raise Blocked("Task or policy changed before saving the Codex session.")
+            repos.workers.save(attempt, payload)
+
+    session.persist = persist
 
     def validate():
         control.checkpoint()
         _current(db, task, scope, attempt, version)
-        if monotonic() - started > 2400 or instructions(db, project, scope, pins) != skills:
+        if time() > deadline or instructions(db, project, scope, pins) != skills:
             raise Blocked("Run expired or enabled skills changed.")
 
     def read_source(args):
@@ -261,9 +305,9 @@ def generate(db, task, scope, attempt, root, version, session):
         seen[path] = working[path]
         return working[path]
 
-    if "read_source" in focus.trace.tools:
+    if "read_source" in routing[0]["tools"]:
         session.read_source = read_source
-    for turn in range(MAX_TURNS):
+    for turn in range(first, MAX_TURNS):
         validate()
         progress(f"Repair {len(failures)} of {MAX_REPAIRS} - Codex" if failures
                  else f"Codex session · turn {turn + 1} of {MAX_TURNS}")
@@ -279,7 +323,7 @@ def generate(db, task, scope, attempt, root, version, session):
         seen.update(shown)
         context = dict(task=task.title, acceptance=task.acceptance, routing_hint=focus.guidance,
                        files=shown, feedback=feedback, turns_left=MAX_TURNS-turn)
-        if session.thread_id:
+        if session.thread_id or (saved and first > 0):
             context["added_paths"] = sorted(working.keys() - original.keys())
         else:
             context.update(inventory=paths, skills=skills)
@@ -338,7 +382,7 @@ def generate(db, task, scope, attempt, root, version, session):
                   policy=version, skills={p: s["hash"] for p, s in skills.items()}, tests=tests, checks=checks,
                   files=sorted(changes), content=digest(changes), turns=turn+1, repairs=len(failures),
                   session=session.thread_id, source_reads=session.reads, routing=routing,
-                  coding_tokens=session.total_tokens, coding_model=session.model)
+                  coding_tokens=session.total_tokens, coding_model=session.model, resumes=resumes)
     record = KnowledgeIntake(db, project).ingest(KnowledgeSubmission(
         snapshot_id=scope.snapshot_id, ref=scope.ref, kind="log", task_id=task.id, attempt_id=attempt.id,
         content=json.dumps(report, sort_keys=True)))
@@ -376,7 +420,7 @@ def _pin_input(db, task, scope):
             repos.snapshots.add(snapshot)
 
 
-def start(db, task, scope, background):
+def start(db, task, scope, background, *, ticket=None):
     project = task.project_id
     with _exclusive(db, task.id):
         _pin_input(db, task, scope)
@@ -385,7 +429,7 @@ def start(db, task, scope, background):
             root = repos.projects.get().repo_root
         scheduler = Scheduler(db)
         reserved, attempt = scheduler.reserve_attempt(project, task.id, scope.snapshot_id, expected_version=task.version,
-                                                       provider=PROVIDER, model=ACCOUNT_MODELS["codex"])
+                                                       provider=PROVIDER, model=ACCOUNT_MODELS["codex"], ticket=ticket)
         running = scheduler.record_attempt(project, task.id, attempt.id, State.RUNNING, expected_version=reserved.version)
         control.reserve(running)
     if background is not None:
@@ -394,10 +438,16 @@ def start(db, task, scope, background):
     return work(db, running, scope, attempt, root, version)
 
 
-def work(db, task, scope, attempt, root, version):
+def work(db, task, scope, attempt, root, version, *, restoring=False):
     project = task.project_id
     with _exclusive(db, task.id):
         scheduler = Scheduler(db)
+        if restoring:
+            with db.read(project) as repos:
+                if (repos.tasks.get(task.id) != task or not repos.workers.load(attempt.id)
+                        or repos.local_proposals.get(attempt.id) or control.status(project, task.id) != "absent"):
+                    return
+            control.reserve(task)
         session = CodexSession()
         token = control.enter(task)
         try:
@@ -418,6 +468,11 @@ def work(db, task, scope, attempt, root, version):
                 return scheduler.record_attempt(project, task.id, attempt.id, State.CANCELED,
                                                 expected_version=task.version, reason="Stopped by operator",
                                                 session_id=session.thread_id)
+            if isinstance(error, Disconnected):
+                with db.read(project) as repos:
+                    saved = repos.workers.load(attempt.id)
+                if saved and saved["resumes"] < 2:
+                    return task  # The local dispatcher continues the same attempt.
             reason = str(error) if isinstance(error, Blocked) else "Repository run stopped. Check Git and local Docker."
             return scheduler.record_attempt(project, task.id, attempt.id, State.FAILED,
                                             expected_version=task.version, reason=reason, session_id=session.thread_id)
@@ -450,6 +505,7 @@ class Preview:
     routing: tuple[RoutingTrace, ...]
     coding_model: str | None
     coding_tokens: int | None
+    resumes: int
 
 
 def prepare(db, task, scope, saved, report):
@@ -470,7 +526,7 @@ def prepare(db, task, scope, saved, report):
                       tuple(c["step"] for c in report["checks"] if "step" in c), report.get("repairs", 0),
                       report["turns"] if report.get("session") else 0, report.get("source_reads", 0),
                       tuple(RoutingTrace.model_validate(t) for t in report.get("routing", ())),
-                      report.get("coding_model"), report.get("coding_tokens"))
+                      report.get("coding_model"), report.get("coding_tokens"), report.get("resumes", 0))
 
     def recheck():
         ProjectService(db).board(project, scope.id, scope.ref, scope.commit_sha)

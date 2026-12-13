@@ -180,6 +180,41 @@ test("loads a real project board and enforces revision, state, and action versio
     await expect(featureCard).toContainText("OpenCode");
     await featureCard.click();
     await expect(harness).toHaveValue("opencode");
+    const queue = page.getByRole("region", { name: "Codex worker queue" });
+    const workerEndpoint = '/api/workspace/projects/' + project.id + '/workers';
+    expect((await request.post(workerEndpoint, { headers: { Origin: "https://example.invalid" },
+      data: { action: "schedule" } })).status()).toBe(403);
+    await queue.getByRole("button", { name: /View queue/ }).click();
+    await expect(queue).toContainText("No pending");
+    await queue.getByLabel("Include all project branches").check();
+    const schedule = queue.getByRole("button", { name: "Schedule 1 task" });
+    await expect(schedule).toBeVisible();
+    await expect(queue).toContainText("Review inventory on main");
+    await expect(queue).not.toContainText("Verify retry on feature");
+    await schedule.focus();
+    await expect(schedule).toBeFocused();
+    await page.screenshot({ path: resolve(evidence, "queue-light.png"), fullPage: true });
+    page.once("dialog", dialog => dialog.dismiss());
+    await schedule.click();
+    await expect(schedule).toBeEnabled();
+    await page.getByRole("button", { name: "Switch to dark theme" }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await queue.scrollIntoViewIfNeeded();
+    expect(await queue.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ path: resolve(evidence, "queue-dark.png") });
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.getByRole("button", { name: "Switch to light theme" }).click();
+    await queue.getByRole("button", { name: /Hide queue/ }).click();
+    await page.route("**/api/workspace/projects/*/workers", route => route.fulfill({
+      status: 409, json: { message: "Queue snapshot changed." },
+    }));
+    await queue.getByRole("button", { name: /View queue/ }).click();
+    await expect(queue.getByRole("alert")).toContainText("Queue snapshot changed");
+    await page.screenshot({ path: resolve(evidence, "queue-error.png"), fullPage: true });
+    await page.unroute("**/api/workspace/projects/*/workers");
+    await queue.getByText("Reload queue").click();
+    await expect(schedule).toBeVisible();
+    await queue.getByRole("button", { name: /Hide queue/ }).click();
     const endpoint = url.replace("/actions", "/harness");
     expect((await request.post(endpoint, { headers: { Origin: "https://example.invalid" },
       data: { ...scope, action: "run", harness: "opencode" } })).status()).toBe(403);
@@ -256,7 +291,11 @@ test("loads a real project board and enforces revision, state, and action versio
       await selection.selectOption({ index: 0 });
       await page.reload();
       await integrationCard.click();
-      await inspector.getByText("Run Codex on repository").click();
+      await queue.getByRole("button", { name: /View queue/ }).click();
+      page.once("dialog", dialog => dialog.accept());
+      await schedule.click();
+      await expect(queue).toContainText("Schedule saved");
+      await queue.getByRole("button", { name: /Hide queue/ }).click();
       const stop = inspector.getByText("Stop Codex run");
       await expect(stop).toBeVisible({ timeout: 15000 });
       await stop.focus();

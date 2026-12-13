@@ -21,6 +21,7 @@ from .merge_candidates import MergeCandidates
 from .notes import KnowledgeNotes
 from .project_skills import SkillSelections
 from .records import Attempt, Entity, LocalCandidate, LocalOutput, LocalProposal, Policy, Ref, Run
+from .workers import Workers
 from .workspaces import Workspaces
 
 
@@ -508,6 +509,7 @@ class Events:
 
 class UnitOfWork:
     def __init__(self, connection: sqlite3.Connection, project_id: UUID) -> None:
+        self.workers = Workers(connection, project_id)
         self.projects = Projects(connection, project_id)
         self.runs = Runs(connection, project_id)
         self.tasks = Tasks(connection, project_id)

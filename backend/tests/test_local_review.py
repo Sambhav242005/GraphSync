@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
+from app.agents.pool import WorkerPool, QueueCommand, manage
 from app.agents import repository
 from app.agents.recovery import reconcile
 from app.agents.chat import Conversation, Reply, chat
@@ -228,6 +229,147 @@ class LocalReview(unittest.TestCase):
             self.assertEqual(repos.attempts.get(review.attempt_id).session_id, session.thread_id)
         self.assertEqual(len(review.commands), 2)
         self.assertEqual(self.git("rev-parse", "HEAD"), scope.commit_sha)
+
+    def worker_plan(self, count=2):
+        tasks = []
+        for n in range(count):
+            self.git("branch", f"work-{n}")
+            tasks.append(TaskDraft(id=uuid4(), harness="codex", title=f"Fix addition in math.js for example {n}",
+                                   acceptance=("Return the sum of a and b in add. Preserve the public API.",),
+                                   target_ref=f"refs/heads/work-{n}"))
+        plan = self.service.create_plan(self.project, PlanDraft(requirements="Independent work", tasks=tuple(tasks)))
+        approved = self.service.approve_plan(self.project, plan.id, plan.version)
+        started, _ = self.service.start_run(self.project, RunRequest(
+            plan_id=plan.id, expected_version=approved.version), "pool")
+        return started.tasks
+
+    def queue(self, action="inspect", expected=None, all_branches=True):
+        return manage(self.db, self.project, QueueCommand(snapshot_id=self.scope.id, ref=REF,
+            commit_sha=self.scope.commit_sha, action=action, expected=expected, all_branches=all_branches))
+
+    def test_pool_withdrawal_pauses_and_expiry(self):
+        tasks = self.worker_plan()
+        self.queue("schedule", self.queue().revision)
+        first = tasks[0]
+        Scheduler(self.db).control(self.project, first.id, "pause", expected_version=first.version)
+        with self.db.read(self.project) as repos:
+            ticket, = repos.workers.queue()
+            self.assertNotEqual(ticket.task_id, first.id)
+        with patch("app.agents.pool.time", return_value=ticket.expires + 1):
+            self.assertEqual(self.queue().items[0].status, "blocked")
+        with patch("app.db.workers.time", return_value=ticket.expires + 1):
+            with self.db.read(self.project) as repos:
+                self.assertFalse(repos.workers.approved(ticket.task_id, ticket.ticket))
+        self.queue("clear", self.queue().revision)
+        self.assertEqual(self.queue().items[0].status, "available")
+
+    def test_pool_recovery_rechecks_snapshot_before_calling_codex(self):
+        task, = self.worker_plan(1)
+        _, scope = operator.ready(self.db, self.project, task.id)
+        def disconnect(*args, session):
+            session.thread_id = str(uuid4())
+            session.persist(True)
+            raise repository.Disconnected("offline test")
+        with patch.object(repository, "codex_json", side_effect=disconnect):
+            running = repository.start(self.db, task, scope, None)
+        self.assertEqual(running.execution_state, "running", running.blocker)
+        self.git("commit", "--allow-empty", "-m", "Independent change")
+        self.git("update-ref", scope.ref, "HEAD", scope.commit_sha)
+        pool = WorkerPool(self.db)
+        self.addCleanup(pool.close)
+        with patch.object(repository, "codex_json") as client:
+            pool.tick()
+            for job in pool.jobs.values():
+                job.result(timeout=10)
+            client.assert_not_called()
+        with self.db.read(self.project) as repos:
+            self.assertEqual(repos.tasks.get(task.id).execution_state, "failed")
+            attempt, = repos.attempts.for_task(task.id)
+            self.assertIsNone(repos.workers.load(attempt.id))
+
+    def test_pool_tickets_and_concurrency(self):
+        tasks = self.worker_plan(3)
+        self.assertFalse(self.queue(all_branches=False).items)
+        initial = self.queue()
+        approved = self.queue("schedule", initial.revision)
+        with self.assertRaises(Blocked):
+            self.queue("schedule", initial.revision)
+        with self.db.read(self.project) as repos:
+            ticket = repos.workers.queue()[0]
+        self.queue("clear", approved.revision)
+        with self.db.read(self.project) as repos:
+            self.assertFalse(repos.workers.approved(ticket.task_id, ticket.ticket))
+        self.queue("schedule", self.queue().revision)
+        pool = WorkerPool(Database(self.db.path))
+        self.addCleanup(pool.close)
+        barrier = Barrier(2)
+        first = []
+        def concurrent(*args, **kwargs):
+            first.append(args[2]["task"])
+            if len(first) <= 2:
+                barrier.wait(timeout=20)
+            return repository.Turn(reads=[], edits=[repository.Edit(path=PATH, before="a - b", after="a + b")])
+        with patch.object(repository, "codex_json", side_effect=concurrent), patch.object(repository, "local_docker"),                 patch.object(repository, "_run_check", return_value={"exit_code": 0}):
+            for size in (2, 1):
+                pool.tick()
+                self.assertEqual(len(pool.jobs), size)
+                for job in pool.jobs.values():
+                    job.result(timeout=45)
+        with self.db.read(self.project) as repos:
+            self.assertFalse(repos.workers.queue())
+            for task in tasks:
+                self.assertEqual(repos.tasks.get(task.id).execution_state, "paused")
+                attempt, = repos.attempts.for_task(task.id)
+                self.assertEqual(repos.snapshots.get(attempt.snapshot_id).ref, task.target_ref)
+        self.assertEqual(len(set(first)), 3)
+
+    @unittest.skipUnless(os.getenv("GRAPHSYNC_POOL_SMOKE") == "1", "Signed-in Codex and Docker opt-in")
+    def test_pool_live_parallel_and_native_recovery(self):
+        tasks = self.worker_plan()
+        self.queue("schedule", self.queue().revision)
+        pool = WorkerPool(self.db)
+        self.addCleanup(pool.close)
+        live = repository.codex_json
+        barrier, disconnected = Barrier(2), []
+        def drop_after_result(response, instructions, context, **kwargs):
+            if not kwargs["session"].thread_id:
+                barrier.wait(timeout=45)
+            turn = live(response, instructions, context, **kwargs)
+            if not disconnected:
+                disconnected.append(kwargs["session"].thread_id)
+                raise repository.Disconnected("simulated disconnect after native turn")
+            return turn
+        with patch.object(repository, "codex_json", side_effect=drop_after_result):
+            pool.tick()
+            self.assertEqual(len(pool.jobs), 2)
+            for job in pool.jobs.values():
+                job.result(timeout=360)
+        pool.close()
+        fresh = Database(self.db.path)
+        reconcile(fresh)
+        resumed = WorkerPool(fresh)
+        self.addCleanup(resumed.close)
+        resumed.tick()
+        self.assertEqual(len(resumed.jobs), 1)
+        for job in resumed.jobs.values():
+            job.result(timeout=360)
+        with fresh.read(self.project) as repos:
+            sessions = set()
+            for t in tasks:
+                task = repos.tasks.get(t.id)
+                self.assertEqual(task.execution_state, "paused", task.blocker)
+                attempt, = repos.attempts.for_task(t.id)
+                sessions.add(attempt.session_id)
+                self.assertIsNone(repos.workers.load(attempt.id))
+                pin = repos.snapshots.get(attempt.snapshot_id)
+                self.assertEqual(pin.ref, task.target_ref)
+                review = execute(fresh, self.project, t.id, HarnessCommand(snapshot_id=pin.id, ref=pin.ref,
+                    commit_sha=pin.commit_sha, expected_version=task.version, action="review", harness="codex"))
+                self.assertIn("math.js", review.patch)
+                self.assertEqual(review.resumes, int(attempt.session_id in disconnected))
+            self.assertEqual(len(sessions), 2)
+            self.assertIn(disconnected[0], sessions)
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.scope.commit_sha)
 
     def test_board_managed_integration_requires_exact_approval(self):
         db = Database(self.root.parent / "managed.sqlite3")

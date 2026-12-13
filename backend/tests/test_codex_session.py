@@ -1,5 +1,6 @@
 """Offline App Server protocol and authority checks."""
 
+from hashlib import sha256
 import queue
 import unittest
 from unittest.mock import Mock, patch
@@ -92,6 +93,31 @@ class SessionTests(unittest.TestCase):
                       self.event("turn/completed", turn=dict(id="one", status="failed")))
         with self.assertRaises(Blocked):
             self.turn(self.event("turn/completed", turn=dict(id="one", status="completed")))
+
+    @patch("app.agents.session.shutil.which", return_value="codex")
+    @patch("app.agents.session._Server")
+    def test_resume_denies_account_thread_and_turn_mismatch(self, server, _):
+        client = server.return_value.__enter__.return_value
+        config = dict(features=dict.fromkeys(DISABLED, False), web_search="disabled")
+        thread = str(uuid4())
+        identity = sha256(b"example@example.invalid").hexdigest()
+        for mismatch in ("account", "thread", "turn", "active", "model"):
+            client.request.side_effect = [
+                {"config": config}, {"account": dict(type="chatgpt", email="example@example.invalid")},
+                dict(sandbox=dict(type="readOnly", networkAccess=False), approvalPolicy="never",
+                     thread={"id": str(uuid4()) if mismatch == "thread" else thread}, modelProvider="openai",
+                     model="wrong" if mismatch == "model" else "test"),
+                {"data": [dict(id="changed" if mismatch == "turn" else "t",
+                               status="inProgress" if mismatch == "active" else "interrupted")]},
+            ]
+            with CodexSession() as session, self.assertRaises(Blocked):
+                session.persist = Mock()
+                session.resume = dict(thread=thread, model="test", turn_id="t", pending=True,
+                                      identity="other" if mismatch == "account" else identity)
+                session.turn({}, "instructions", "body", {})
+            self.assertNotIn(client.request.call_args.args[0], ("thread/start", "turn/start"))
+            if mismatch == "account":
+                self.assertEqual(client.request.call_args.args[0], "account/read")
 
     def test_deadline_applies_even_to_busy_servers(self):
         server = _Server.__new__(_Server)

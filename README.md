@@ -54,11 +54,19 @@ Open **Project skills** to review committed `SKILL.md` files under `.agents/skil
 3. Select **Review checked changes**. Inspect every changed file, the tests and the skills included in the request. **Reject proposal** leaves Git unchanged. **Commit to new branch** creates a local review branch, then GraphSync checks the committed revision. If branch verification was interrupted, use **Retry branch verification**.
 4. For a dedicated integration branch choose **Review local merge**. Check the destination, revision and diff, then choose **Approve local merge**. GraphSync verifies the candidate, updates only the dedicated local target and refreshes the board. A changed target needs a new task on the new revision. No remote is updated.
 
-On restart the local server checks for interrupted runs. A saved proposal returns to review. An interrupted run without a proposal becomes failed and can be retried within its budget. GraphSync checks previously approved publications against Git without replaying the merge. **Recover interrupted run** is a manual fallback.
+On restart the local server checks for interrupted runs. A saved proposal returns to review. A running repository attempt with a saved checkpoint can reconnect to the same Codex thread. If there is no checkpoint or checked proposal, the attempt fails and can be retried within its budget. GraphSync checks previously approved publications against Git without replaying the merge. **Recover interrupted run** is a manual fallback.
 
 When a dependency merges, start the newly ready task on the updated dedicated branch. GraphSync accepts a changed input only through a chain of approved local merges and records the exact revision used by the new attempt. Existing attempts keep their original inputs.
 
 Codex uses the existing ChatGPT login of the desktop user running GraphSync. Use a native Codex client on PATH with App Server stdio and dynamic tool support (tested with 0.177.4). Sign in once. Start Docker with Linux containers and BuildKit enabled. GraphSync prepares the project runner automatically. Standalone tests without a package manifest use the local `node:22-bookworm` image. No Ollama service is involved in Codex runs. Hosted deployments cannot access the local worker. Provider quotas and retention apply.
+
+### Schedule parallel Codex work
+
+Choose **Codex workers → View queue** on the board. The branch and Run filters set the initial scope. Select **Include all project branches** to review tasks on other branches. Confirm **Schedule tasks** for the displayed Codex tasks. No terminal, file selection or test selection is required. New tasks require a separate approval.
+
+The local service has two repository worker slots shared by scheduled and manually started tasks. Single-use approvals expire after 24 hours. Each batch supports up to 50 tasks. The queue survives a restart and waits for dependencies to merge. Scheduled changes to the same managed integration branch run one at a time through merge approval. Independent branches can run simultaneously. Keep the local services and Docker running. **Clear queue** withdraws pending approvals in the displayed scope. Stop an active worker from its card.
+
+The scheduler never commits, merges or pushes automatically. Pause, cancel, reassignment, changing the harness or changing dependencies removes a pending approval. Clear and reschedule a blocked item after correcting the issue. A retry needs a new approval.
 
 ### Board chat and project skills
 
@@ -78,7 +86,7 @@ The router can prioritize files, suggest a strategy and narrow the tools offered
 
 Choose **Stop Codex run** to cancel a running repository task, or ask chat to cancel it and confirm the proposal. GraphSync closes the Codex session and discards pending edits. An active Docker step can finish first. The card stays running until the worker exits. Cancellation is terminal for that task. The local API uses one process for live controls.
 
-Each attempt opens one ephemeral Codex thread. It retains context through file reads, edits and repairs until the attempt ends. Retrying opens a new thread. GraphSync keeps the review, session counts and verification evidence locally. The review shows the implementation model and last turn’s reported thread token total separately from routing usage. The thread cannot be resumed after a server restart.
+Each repository attempt opens a persistent Codex thread. The Codex client stores its history locally, which can include eligible source and diagnostics. GraphSync stores a recovery checkpoint in the workspace database until the attempt stops or enters review. Protect both storage locations. It retains context through file reads, edits and repairs until the attempt ends. Retrying opens a new thread. GraphSync keeps the review, session counts and verification evidence locally. The review shows the implementation model and last turn’s reported thread token total separately from routing usage. After a disconnect or server restart, GraphSync can reconnect twice within the original 40-minute window. It checks the account, task, policy, model, branch, skills, thread and latest turn before continuing. A completed response can be restored. An interrupted turn may require a new request on the same thread and additional account usage. Isolated checks may run again. Unavailable or changed threads require a fresh attempt. Chat and routing remain ephemeral.
 
 Codex receives the task, an eligible path inventory and bounded text from committed files. Planned paths help prioritize context. A repository run explicitly allows selecting other eligible source files. The worker can request more files, add files and propose edits across up to 24 files. It cannot delete files, modify existing recognized tests or use a host shell. Protected files, hidden directories, binaries, detected secrets and files over 64 KiB are excluded. Uncommitted edits stay private.
 

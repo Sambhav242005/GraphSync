@@ -1,6 +1,7 @@
 """A bounded stdio connection to the installed Codex app server."""
 
 from contextlib import ExitStack
+from hashlib import sha256
 import json
 import os
 import queue
@@ -22,6 +23,10 @@ DISABLED = ("shell_tool", "unified_exec", "shell_snapshot", "multi_agent", "apps
 READ_TOOL = dict(type="function", name="read_source", description="Read a listed file in the current candidate.",
                  inputSchema={"type": "object", "properties": {"path": {"type": "string"}},
                               "additionalProperties": False, "required": ["path"]})
+
+
+class Disconnected(Blocked):
+    """The local App Server stopped while handling a turn."""
 
 
 class _Server:
@@ -60,7 +65,7 @@ class _Server:
             self.process.stdin.write(json.dumps(message).encode() + b"\n")
             self.process.stdin.flush()
         except (OSError, ValueError):
-            raise Blocked("Codex session disconnected") from None
+            raise Disconnected("Codex session disconnected") from None
 
     def receive(self, deadline):
         while True:
@@ -74,7 +79,7 @@ class _Server:
             except queue.Empty:
                 continue
         if not isinstance(message, dict):
-            raise Blocked("Codex session disconnected")
+            raise Disconnected("Codex session disconnected")
         return message
 
     def request(self, method, params, timeout=20):
@@ -130,6 +135,11 @@ class CodexSession(ExitStack):
     def __init__(self, *, routing=False):
         super().__init__()
         self.routing = routing
+        self.resume = None
+        self.persist = None
+        self.turn_id = None
+        self.restored = None
+        self.identity = None
         self.model = None
         self.thread_id = None
         self.read_source = None
@@ -166,11 +176,21 @@ class CodexSession(ExitStack):
                                      and any(e["reasoningEffort"] == "low" for e in m["supportedReasoningEfforts"])), None)
             if not options["model"] or self.read_source:
                 raise Blocked("No compatible restricted decision model")
-        result = server.request("thread/start", dict(
-            **options,
-            cwd=cwd, ephemeral=True, sandbox="read-only", approvalPolicy="never", modelProvider="openai",
-            environments=[], baseInstructions=instructions, dynamicTools=[READ_TOOL] if self.read_source else [],
-        ))
+        if self.persist:
+            if self.routing or not account.get("email"):
+                raise Blocked("Cannot establish the Codex account for durable execution.")
+            self.identity = sha256(account["email"].encode()).hexdigest()
+        params = dict(**options, cwd=cwd, sandbox="read-only", approvalPolicy="never", modelProvider="openai",
+                      baseInstructions=instructions)
+        if self.resume:
+            if not self.persist or self.identity != self.resume["identity"]:
+                raise Blocked("The saved Codex account changed. Retry using the original account.")
+            result = server.request("thread/resume", dict(
+                **params, threadId=self.resume["thread"], model=self.resume["model"], excludeTurns=True))
+        else:
+            result = server.request("thread/start", dict(
+                **params, ephemeral=not self.persist, environments=[],
+                dynamicTools=[READ_TOOL] if self.read_source else []))
         if (result["sandbox"] != {"type": "readOnly", "networkAccess": False}
                 or result["approvalPolicy"] != "never" or result["modelProvider"] != "openai"
                 or result.get("instructionSources")):
@@ -180,18 +200,42 @@ class CodexSession(ExitStack):
             raise Blocked("Codex changed the requested decision model")
         self.thread_id = str(UUID(result["thread"]["id"]))
         self.server = server
+        if self.resume:
+            if self.thread_id != self.resume["thread"] or self.model != self.resume["model"]:
+                raise Blocked("Codex resumed a different thread or model.")
+            turns = server.request("thread/turns/list", dict(
+                threadId=self.thread_id, limit=1, sortDirection="desc", itemsView="full"))["data"]
+            latest = turns[0] if turns else None
+            if (latest and latest["id"]) != self.resume["turn_id"]:
+                raise Blocked("Codex thread changed outside GraphSync. Review it before retrying.")
+            if latest and latest["status"] not in ("completed", "interrupted"):
+                raise Blocked("The previous Codex turn is active or failed. Check the thread before retrying.")
+            if latest and latest["status"] == "completed" and self.resume["pending"]:
+                answers = [i["text"] for i in latest["items"] if i["type"] == "agentMessage"
+                           and i.get("phase") != "commentary"]
+                if not answers or len(answers[-1].encode()) > 65536:
+                    raise Blocked("Saved Codex turn is incomplete.")
+                self.restored = answers[-1]
+            self.turn_id = self.resume["turn_id"]
 
     def turn(self, env, instructions, body, schema):
         checkpoint()
         if self.thread_id is None:
             self.start(env, instructions)
         checkpoint()
+        if self.restored is not None:
+            answer, self.restored = self.restored, None
+            return answer
         self.total_tokens = None
+        if self.persist:
+            self.persist(False)
         result = self.server.request("turn/start", dict(
             **({"effort": "low"} if self.routing else {}),
             threadId=self.thread_id, input=[dict(type="text", text=body)], outputSchema=schema,
         ))
-        turn_id = result["turn"]["id"]
+        turn_id = self.turn_id = result["turn"]["id"]
+        if self.persist:
+            self.persist(True)
         deadline = monotonic() + (30 if self.routing else 180)
         answer = None
         while True:
@@ -206,6 +250,8 @@ class CodexSession(ExitStack):
                     raise Blocked("Codex requested an unavailable capability")
                 self.reads += 1
                 text = self.read_source(params["arguments"])
+                if self.persist:
+                    self.persist(True)
                 self.server.send({"id": event["id"], "result": {
                     "success": True, "contentItems": [{"type": "inputText", "text": text}]}})
             elif current and method == "thread/tokenUsage/updated" and params.get("turnId") == turn_id:
@@ -226,4 +272,6 @@ class CodexSession(ExitStack):
                 limit = 1024 if self.routing else 65536
                 if not isinstance(answer, str) or len(answer.encode()) > limit:
                     raise Blocked("Codex returned no usable proposal")
+                if self.persist:
+                    self.persist(True)
                 return answer

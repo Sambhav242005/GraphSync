@@ -90,6 +90,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/workers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Workers */
+        post: operations["workers_api_v1_projects__project_id__workers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/chat": {
         parameters: {
             query?: never;
@@ -941,7 +958,12 @@ export interface components {
             /** Progress */
             progress?: string | null;
             /** Worker */
-            worker?: ("active" | "stopping" | "absent") | null;
+            worker?: ("active" | "stopping" | "absent" | "recovering") | null;
+            /**
+             * Resumes
+             * @default 0
+             */
+            resumes: number;
             /** Coding Tokens */
             coding_tokens?: number | null;
             /** Coding Model */
@@ -1240,6 +1262,55 @@ export interface components {
              * @default 0
              */
             request_count: number;
+        };
+        /** QueueCommand */
+        QueueCommand: {
+            /**
+             * Snapshot Id
+             * Format: uuid
+             */
+            snapshot_id: string;
+            /** Ref */
+            ref: string;
+            /** Commit Sha */
+            commit_sha: string;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "inspect" | "schedule" | "clear";
+            /** All Branches */
+            all_branches: boolean;
+            /** Run Id */
+            run_id?: string | null;
+            /** Expected */
+            expected?: string | null;
+        };
+        /** QueueItem */
+        QueueItem: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
+            /** Ref */
+            ref: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "available" | "waiting" | "running" | "recovering" | "blocked" | "scheduled";
+            /** Reason */
+            reason?: string | null;
+        };
+        /** QueueView */
+        QueueView: {
+            /** Items */
+            items: components["schemas"]["QueueItem"][];
+            /** Revision */
+            revision: string;
         };
         /** RoutingTrace */
         RoutingTrace: {
@@ -2313,6 +2384,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Task"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    workers_api_v1_projects__project_id__workers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QueueCommand"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueueView"];
                 };
             };
             /** @description Unauthorized */
