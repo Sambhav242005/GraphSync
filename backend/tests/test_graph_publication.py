@@ -126,6 +126,34 @@ class GraphPublicationTest(unittest.TestCase):
         new, _ = self.projects.branches(self.project.id).snapshots
         self.assertEqual(facts.get(self.project.id, self.request(new)).facts, (project,))
 
+    def test_scoped_queries_only_see_public_projections_and_refuse_unsafe_statements(self):
+        from app.knowledge.queries import ReadQuery, QueryService
+        service = QueryService(self.database)
+        def run(text, snapshot=None):
+            request = self.request(snapshot or self.main)
+            return service.query(self.project.id, ReadQuery(**request.model_dump(), sql=text))
+        result = run("SELECT kind,COUNT(*) AS n FROM symbols GROUP BY kind ORDER BY n DESC")
+        self.assertEqual(result.columns, ("kind", "n"))
+        self.assertIn(("file", 3), result.rows)
+        self.assertEqual(result.scope.id, self.main.id)
+        self.assertFalse(run("select path from features where path like '%feature%'").rows)
+        feature = run("select path from features where path like '%feature%'", self.feature)
+        self.assertEqual(feature.rows, (("src/feature.py",),))
+        values = run("select a.name,b.path from symbols a cross join symbols b cross join symbols c")
+        self.assertTrue(values.truncated)
+        self.assertLessEqual(len(values.rows), 100)
+        for query in ("DELETE FROM symbols", "UPDATE facts SET status='verified'", "pragma database_list",
+                      "select * from main.projects", "select * from sqlite_master", "select * from worker_checkpoints",
+                      "select load_extension('foo')", "select readfile('x')", "select randomblob(5000000)",
+                      "select 1; attach database 'bad' as other", "select * from pragma_table_info('symbols')",
+                      "EXPLAIN SELECT * FROM symbols", "select * from symbols; drop table symbols",
+                      "select count(*) from symbols a, symbols b, symbols c, symbols d, symbols e, symbols f",
+                      "select 1e999", "select x'0102'"):
+            with self.subTest(query=query), self.assertRaises(ProjectError):
+                run(query)
+        self.assertEqual(run("SELECT count(*) FROM symbols WHERE kind='file'").rows, ((3,),))
+        self.assertFalse((self.root / "bad").exists())
+
     def test_structural_refresh_invalidates_removed_architecture_before_it_is_requested(self):
         from app.knowledge.architecture import ArchitectureService, ArchitectureRequest
         service = ArchitectureService(self.database)

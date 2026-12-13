@@ -12,6 +12,7 @@ from app.knowledge.facts import Decision, Facts, FactService
 from app.knowledge.graph import GraphService
 from app.knowledge.graph_types import GraphView, IndexGraphRequest
 from app.knowledge.overlay import GraphOverlayService, GraphOverlayUpdate, GraphOverlayView
+from app.knowledge.queries import QueryResult, QueryService, ReadQuery
 from app.knowledge.source_edit import (
     CitationRequest, GraphEditPreview, GraphEditPreviewRequest, GraphSourceService, GraphSourceView,
 )
@@ -54,6 +55,11 @@ def get_graph(
 @router.post("/{project_id}/knowledge/graph/index")
 def index_graph(project_id: UUID, request: IndexGraphRequest, service: Service) -> GraphView:
     return service.index(project_id, request)
+
+
+@router.post("/{project_id}/knowledge/graph/query")
+def scoped_query(project_id: UUID, command: ReadQuery, request: Request) -> QueryResult:
+    return QueryService(request.app.state.database).query(project_id, command)
 
 
 @router.post("/{project_id}/knowledge/graph/architecture")
