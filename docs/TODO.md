@@ -27,6 +27,7 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 - [x] **T15 (UI)** — Live Kanban, branch and run filters, execution and integration state, and versioned task actions. Evidence: [end-to-end live board test](../frontend/tests/live-board.spec.ts).
 - [x] **T15.1 (UI)** — Draft, edit, approve, and start a plan in the live workspace. Evidence: [live plan-to-board flow and dependency validation](../frontend/tests/plans.spec.ts).
 - [x] **T16 (Kernel/UI)** — Branch-scoped board snapshots, durable SSE replay, reconnect and stale-state recovery. Evidence: [backend replay](../backend/tests/test_event_replay.py) and [native browser reconnect](../frontend/tests/event-stream.spec.ts).
+- [ ] **T19.2 (Execution/UI)** — Expose a branch and checkout inventory, revision comparison and merge queue with honest conflict and freshness information. Codex on codex/product at d89541f5ea64aa8d9f62baa21c8d0758e490068c targeting main. Planned paths include backend projects, workspace, db readers, frontend workspace, generated contract, tests and docs. Depends T17,T19.1,T26.5. Branch-local checks passed. Integration pending.
 - [ ] **T19 (UI)** — Branch/worktree table, diffs, candidate queue, compare and conflict/approval states. Depends T02,T12,T17. Evidence: real branch change and blocked conflict view.
 
 - [ ] **T19.1 (Execution/UI)** — Local board integration from registration through reviewed merge, including stale and conflict handling. Claimed by Codex on codex/product at bc1783912c4abb4741534d0d3ad59143471e3729 targeting main. Paths include backend projects, agents, workspace, frontend board, API client, tests and docs. Depends T17,T15,T14.1. Branch-local checks passed. See the local delivery handoff. Integration pending.
@@ -78,7 +79,9 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 - [ ] **T38.1 (Execution/UI)** — One scoped requirements clarification per Codex attempt, answered on the board and resumed in the same session. Codex on codex/product, base 668da49dde442a4bab529e9288f75de780dc32c5 targeting main. Planned paths include backend agents, knowledge intake, scheduler, frontend board, generated contracts, tests and docs. Depends T14.3. Branch-local checks passed. Integration pending.
 - [ ] **T39 (UI)** — Capabilities/policy/agent grant inspector, selected vs granted vs exposed vs used, denial/expiry/revoke, clarification inbox/answer. Depends T02,T34,T37,T38. Evidence: live audit and decisions, permission error visual test.
 - [ ] **T39.1 (UI/Execution)** — Expose local worker permissions, policy history, scoped audit evidence and revocation through a branch-aware operator page. Codex on codex/product at e680524c6476275896e87e2651342cc220466936 targeting main. Planned paths include backend project API, worker permissions, frontend workspace, client, generated API, browser tests, README and docs. Depends T37.3,T38.1. Branch-local checks passed. Integration pending.
+- [ ] **T30.1 (Execution)** — Retain scoped command outcomes and bounded redacted output across repairs, proposals, approved branches and merge candidates, with explicit input and output integrity. Codex on codex/product at 845f198d83410a1989cb3f6167f386bd9f264635 targeting main. Planned paths include backend agents, DB migration and repository, knowledge, project API, generated contracts and tests, docs. Depends T13.5,T19.2,T25.1. Branch-local checks passed. Integration pending.
 - [ ] **T30 (Execution)** — Isolated build/test runner, raw evidence/exit status, revision tied artifacts. Depends T12,T13. Evidence: actual tests pass/fail.
+- [ ] **T31.1 (Execution/UI)** — Run revision checks from the board and capture desktop, tablet and mobile previews of supported web projects on isolated loopback, with scoped artifact and log inspection. Codex on codex/product at 0fb8783b4f8e16760405fff2cfd26e49e081fbdc targeting main. Planned paths include backend agents runner, DB record extensions and project API, frontend verification, proxy, generated types, tests, docs. Depends T19.2,T30.1. Branch-local checks passed. Integration pending.
 - [ ] **T31 (Execution/UI)** — Preview per branch/revision, separate origin, Playwright captures, verification studio. Depends T30,T02. Evidence: real screenshot and commit association.
 - [ ] **T32 (Kernel)** — Test/repair/optimization and merge gating; integrate only verified candidate/approved exception. Depends T14,T17,T30. Evidence: failed check repair, integration state distinct from branch completion.
 - [ ] **T33.1 (Execution/UI)** — Show worker activity, provider usage, routing, skill disclosure and evidence delivery. Add a branch-specific clarification inbox with reviewed answers. Codex on codex/product at ae118c17692ba678a7858f28820ec24e8ecd2730 targeting main. Planned paths include backend agents, API and db readers, frontend workspace, generated contract, interaction and regression tests, docs. Depends T14.3,T25.1,T38.1,T39.1. Branch-local checks passed. Integration pending.
@@ -503,4 +506,40 @@ Decisions and dependencies (scope + status): The selected Git ref persists withi
 Capability grant/policy version / outstanding request: Local authenticated operator only for worker activity. Answering requires a live grant. Delivery is measured independently of instruction adherence.
 Actual commands and results / artifacts: TypeScript noEmit passed. .graphsync/cmp.log, workforce.log, knowledge-ui3.log and workforce-live.log passed. Playwright used temporary local Git repositories, signed-in Codex and isolated checks for the question and resume run. Inspected .graphsync/evidence/t15/{architecture,decisions,knowledge,inbox,workforce}-{light,dark}.png, architecture-comparison.png, knowledge-error.png and workforce-error.png. Tested invalid scope, denied origin, rejected sensitive reply, mobile overflow, keyboard focus, exact evidence, and return to review.
 Known uncertainty / clarification / next step: Recent sessions capped at 100 per revision. Historical evidence never grants permission to resume. Approval still required to create a reviewed branch.
+```
+
+### Branch overview and repair handoff
+
+```text
+Task ID / state / attempt: T19.2 / verified on product branch, integration pending / 1
+Agent / worktree / branch / base SHA / head SHA / target: Codex / ~/.codex/worktrees/product/GraphSync / codex/product / d89541f5ea64aa8d9f62baa21c8d0758e490068c / 845f198d83410a1989cb3f6167f386bd9f264635 / main
+Changed paths / evidence spans / snapshot: backend/app/projects/overview.py:1-239, ingestion/git_source.py, db/merge_candidates.py and API. frontend/app/branches.tsx:1-186, workspace, generated client and tests.
+Decisions and dependencies (scope + status): The primary checkout remains read-only. Overlap derives from paths changed on both sides of a single merge base. The queue shows Git-reported conflict and observed target drift separately. Draft repairs are unapproved Codex plans.
+Capability grant/policy version / outstanding request: Bounded local diff from committed regular text files only. Full-content sensitive-value check on both sides before release. Linked user worktrees are never scanned implicitly.
+Actual commands and results / artifacts: .graphsync/overview.log passed two tests with real Git, mocked preliminary runner for the stale approval test. TypeScript noEmit passed. .graphsync/branches2-ui.log passed real Git conflict, scoped draft, denied origin, restricted diff and dirty checkout. Visually inspected evidence/t15/branches-{light,dark,error}.png. Updated desktop production server, verified projects and health endpoints 200 and direct private API 401 before and after the isolated browser suite.
+Known uncertainty / clarification / next step: Shows 100 lanes and 100 candidates per selected ref. Other user checkouts report unknown dirty status. Older Git may show unknown counts beyond the capped fallback.
+```
+
+### Command evidence handoff
+
+```text
+Task ID / state / attempt: T30.1 / verified on product branch, integration pending / 1
+Agent / worktree / branch / base SHA / head SHA / target: Codex / ~/.codex/worktrees/product/GraphSync / codex/product / 845f198d83410a1989cb3f6167f386bd9f264635 / 0fb8783b4f8e16760405fff2cfd26e49e081fbdc / main
+Changed paths / evidence spans / snapshot: backend/app/agents/{verification.py:1-152,project_checks.py,repository.py,release.py,board.py,local.py}, db/verification.py and migration 014, API, redaction, generated types and tests.
+Decisions and dependencies (scope + status): Label proposal, approved branch and candidate checks separately. Only identical project inputs can reuse matching successful proposal records. Failed branch checks trigger the scheduler’s repair stage. Reports are append-only.
+Capability grant/policy version / outstanding request: Authenticated local operator and exact project/ref/commit/run required for each log. Hash original output before redaction. Restrict the copy kept on disk to cleaned content with per-command and run limits.
+Actual commands and results / artifacts: execution-full.log ran 71 tests, 64 passed and 7 external opt-ins skipped. verification-live.log ran a signed-in Codex session with an injected incorrect first edit, actual Docker npm dependency install, build and tests, repair, same-thread check and identical-input evidence reuse. redaction.log passed 17 tests. Updated local server and verified DB schema 14, quick_check ok, foreign_key_check empty, health 200, unauthenticated verification 401.
+Known uncertainty / clarification / next step: Project runner omits the body when the 1 MB transfer budget is exhausted. Persisted logs are limited to 128 KiB per step. Unsupported check setups remain blocked.
+```
+
+### Isolated preview and verification studio handoff
+
+```text
+Task ID / state / attempt: T31.1 / verified on product branch, integration pending / 1
+Agent / worktree / branch / base SHA / head SHA / target: Codex / ~/.codex/worktrees/product/GraphSync / codex/product / 0fb8783b4f8e16760405fff2cfd26e49e081fbdc / a0feebd92666c010e262557dffc6c801d220fba2 / main
+Changed paths / evidence spans / snapshot: backend/app/agents/{project_checks.py,inspection.py:1-86,preview.cjs:1-90,preview.py:1-109,verification.py}, verification records/API and frontend/app/verification.tsx:1-221, proxy, project links and tests.
+Decisions and dependencies (scope + status): An authenticated operator may request a bounded verification for an explicit current revision. Browser origin exists only inside the container. Show each viewport, error counts, comparison and logs. Capture-only results cannot satisfy a test gate.
+Capability grant/policy version / outstanding request: Local only. No host mounts or host browser execution of project output. Capture all three frames or withhold the preview. Validate PNG scanlines, drop metadata and block recognized sensitive text. Preserve ProgramFiles solely for Docker CLI plugin discovery.
+Actual commands and results / artifacts: pv-live.log passed 13 tests including a real Docker build and Playwright. TypeScript noEmit passed. verification-web2.log passed deliberate failed tests with redaction, build output, a separate static branch, denied artifact, wrong branch, mobile and focus. Inspected .graphsync/evidence/t15/verification-{light,dark,comparison,failed,denied}.png. Updated local build gI4_-pqdgTuxBT1IYZF8a, health and verification page OK, missing scope denied and private API requires authentication.
+Known uncertainty / clarification / next step: One unambiguous web root. Supports static index, dist/build/out from supported build scripts and Next production output. Isolated screenshot comparison only. No host-served project code or external data in preview.
 ```
