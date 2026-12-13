@@ -48,6 +48,11 @@ class GraphSourceView(Contract):
     editable: bool
 
 
+class CitationRequest(IndexGraphRequest):
+    evidence_id: UUID
+    as_of: UUID | None = None
+
+
 class GraphEditPreviewRequest(IndexGraphRequest):
     evidence_id: UUID
     expected_content_hash: ContentHash
@@ -86,7 +91,7 @@ class _Prepared:
 
 def _current_columns(repos: UnitOfWork, scope: Snapshot, evidence_id: UUID) -> SourceColumns | None:
     matches = [
-        record.value for record in repos.graph.for_snapshot(scope.id)
+        record.value for record in repos.graph.citing(scope.id, evidence_id)
         if record.layer == GraphLayer.STRUCTURAL
         and record.predicate in {NODE_PREDICATE, EDGE_PREDICATE}
         and record.status == FactStatus.OBSERVED
@@ -181,9 +186,16 @@ class GraphSourceService:
         self._database = database
         self._graph = graph
 
-    def _prepare(self, project_id: UUID, requested: IndexGraphRequest, evidence_id: UUID) -> _Prepared:
+    def _prepare(self, project_id: UUID, requested: IndexGraphRequest, evidence_id: UUID,
+                 *, as_of: UUID | None = None) -> _Prepared:
         with self._database.read(project_id) as repos:
             project, scope = self._graph._scope(repos, requested)
+            if as_of:
+                published = repos.snapshots.get(as_of)
+                if (not published or published.ref != scope.ref or not published.graph_revision
+                        or published.state not in ("ready", "partial") or published.overlay_hash):
+                    raise ProjectError("unknown_revision", "Select a published revision on this branch.")
+                scope = published
             evidence = repos.evidence.get(evidence_id)
             if evidence is None or evidence.snapshot_id != scope.id or evidence.kind != "source" or evidence.span is None:
                 raise ProjectError("source_evidence_not_found", "Source evidence was not found in the selected graph", status=404)
@@ -228,6 +240,15 @@ class GraphSourceService:
         source = self._prepare(project_id, requested, evidence_id).view
         self.assert_current(project_id, requested, source.scope)
         return source
+
+    def citation(self, project_id: UUID, requested: IndexGraphRequest, evidence_id: UUID,
+                 as_of: UUID | None) -> GraphSourceView:
+        source = self._prepare(project_id, requested, evidence_id, as_of=as_of).view
+        with self._database.read(project_id) as repos:
+            self._graph._scope(repos, requested)
+            if repos.snapshots.get(source.scope.id) != source.scope:
+                raise ProjectError("snapshot_changed", "The cited revision changed.")
+        return source.model_copy(update={"editable": False})
 
     def preview(self, project_id: UUID, requested: GraphEditPreviewRequest) -> GraphEditPreview:
         return self.prepare_edit(project_id, requested).preview

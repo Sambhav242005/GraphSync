@@ -7,11 +7,14 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from app.api.projects import authenticate
 from app.contracts.domain import ApiError, BranchRef, CommitSha
+from app.knowledge.architecture import Architecture, ArchitectureRequest, ArchitectureService
 from app.knowledge.facts import Decision, Facts, FactService
 from app.knowledge.graph import GraphService
 from app.knowledge.graph_types import GraphView, IndexGraphRequest
 from app.knowledge.overlay import GraphOverlayService, GraphOverlayUpdate, GraphOverlayView
-from app.knowledge.source_edit import GraphEditPreview, GraphEditPreviewRequest, GraphSourceService, GraphSourceView
+from app.knowledge.source_edit import (
+    CitationRequest, GraphEditPreview, GraphEditPreviewRequest, GraphSourceService, GraphSourceView,
+)
 
 router = APIRouter(
     prefix="/api/v1/projects", tags=["knowledge"], dependencies=[Depends(authenticate)],
@@ -51,6 +54,16 @@ def get_graph(
 @router.post("/{project_id}/knowledge/graph/index")
 def index_graph(project_id: UUID, request: IndexGraphRequest, service: Service) -> GraphView:
     return service.index(project_id, request)
+
+
+@router.post("/{project_id}/knowledge/graph/architecture")
+def architecture(project_id: UUID, command: ArchitectureRequest, request: Request) -> Architecture:
+    return ArchitectureService(request.app.state.database).view(project_id, command)
+
+
+@router.post("/{project_id}/knowledge/graph/citation", responses={413: {"model": ApiError}})
+def citation(project_id: UUID, command: CitationRequest, service: SourceService) -> GraphSourceView:
+    return service.citation(project_id, command, command.evidence_id, command.as_of)
 
 
 @router.post("/{project_id}/knowledge/graph/facts")

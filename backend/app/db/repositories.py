@@ -215,6 +215,15 @@ class Snapshots(_Rows[Snapshot, UUID]):
     def for_ref(self, ref: BranchRef) -> list[Snapshot]:
         return [self._decode(row) for row in self._rows("AND ref = ?", (ref,))]
 
+    def indexed_history(self, ref: BranchRef) -> list[Snapshot]:
+        rows = self.connection.execute("""
+            SELECT s.* FROM events e JOIN snapshots s
+            ON s.project_id = e.project_id AND s.id = e.snapshot_id AND s.ref = e.ref
+            WHERE e.project_id = ? AND e.ref = ? AND e.kind = 'graph.index.changed'
+            AND s.state IN ('ready', 'partial') AND s.overlay_hash IS NULL
+            ORDER BY e.seq DESC LIMIT 30""", (self.scope, ref))
+        return [self._decode(row) for row in rows]
+
     def publish_graph(self, record: Snapshot, *, expected_revision: int) -> None:
         if record.project_id != self.project_id or record.graph_revision != expected_revision + 1 or (
             record.state not in {"ready", "partial"}
@@ -386,6 +395,60 @@ class Graph(_Rows[GraphRecord, UUID]):
                 ((self.scope, str(record.id), str(evidence_id), index)
                  for index, evidence_id in enumerate(record.evidence_ids)),
             )
+
+    def cached_index(self, ref: BranchRef):
+        from app.ingestion.models import StructuralIndex
+        row = self.connection.execute(
+            "SELECT snapshot_id, observations FROM structural_cache WHERE project_id=? AND ref=?",
+            (self.scope, ref)).fetchone()
+        if row:
+            data = StructuralIndex.model_validate_json(row["observations"])
+            if (data.snapshot.project_id, data.snapshot.ref, str(data.snapshot.id)) != (
+                    self.project_id, ref, row["snapshot_id"]):
+                raise ValueError("Index cache scope changed")
+            return data
+
+    def cache_index(self, index):
+        from app.cognition.redaction import redact_excerpt
+        scope = index.snapshot
+        if scope.project_id != self.project_id or scope.id != index.snapshot_id or scope.overlay_hash:
+            raise ValueError("Only committed, project-scoped observations may be cached")
+        # Never persist raw Git blobs or sensitive free-text labels in the reuse cache.
+        files = [f for f in index.files if f.language and not redact_excerpt(f.path)[1]
+                 and not any(redact_excerpt(label)[1] for r in f.records
+                             for label in (r.name, r.target, r.container, *r.inputs, *r.outputs, *r.failures)
+                             if label)]
+        data = index.model_copy(update={"files": tuple(files), "spans": (), "unsupported_paths": ()})
+        encoded = data.model_dump_json()
+        if len(encoded.encode()) <= 16 * 1024 * 1024:
+            self.connection.execute("""
+                INSERT INTO structural_cache(project_id, ref, snapshot_id, observations) VALUES (?,?,?,?)
+                ON CONFLICT(project_id, ref) DO UPDATE SET snapshot_id=excluded.snapshot_id,
+                    observations=excluded.observations""", (self.scope, scope.ref, str(scope.id), encoded))
+
+    def citing(self, snapshot_id: UUID, evidence_id: UUID) -> list[GraphRecord]:
+        return [self._decode(row) for row in self.connection.execute("""
+            SELECT g.* FROM graph_evidence e JOIN graph_records g
+            ON e.project_id = g.project_id AND e.record_id = g.id
+            WHERE e.project_id=? AND e.evidence_id=? AND g.snapshot_id=? AND g.layer='structural'""",
+            (self.scope, str(evidence_id), str(snapshot_id)))]
+
+    def layer(self, snapshot_id: UUID, layer: str) -> list[GraphRecord]:
+        return [self._decode(row) for row in self._rows("AND snapshot_id = ? AND layer = ?",
+                                                       (str(snapshot_id), layer))]
+
+    def index_dependencies(self, record: GraphRecord, path: str, inputs: dict[str, str]):
+        if record.project_id != self.project_id or record.layer != "semantic" or not record.snapshot_id:
+            raise ValueError("Expected a semantic unit in this snapshot")
+        self.connection.executemany("""
+            INSERT INTO semantic_inputs(project_id, snapshot_id, record_id, path, dependency, content_hash)
+            VALUES (?,?,?,?,?,?)""", ((self.scope, str(record.snapshot_id), str(record.id), path, p, digest)
+                                        for p, digest in inputs.items()))
+
+    def dependents(self, snapshot_id: UUID, path: str) -> list[str]:
+        return [row[0] for row in self.connection.execute("""
+            SELECT DISTINCT path FROM semantic_inputs WHERE project_id=? AND snapshot_id=? AND dependency=?
+            AND path<>? ORDER BY path""", (self.scope, str(snapshot_id), path, path))]
 
     def facts(self, snapshot_id: UUID) -> list[GraphRecord]:
         if self.connection.execute(

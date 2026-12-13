@@ -126,6 +126,105 @@ class GraphPublicationTest(unittest.TestCase):
         new, _ = self.projects.branches(self.project.id).snapshots
         self.assertEqual(facts.get(self.project.id, self.request(new)).facts, (project,))
 
+    def test_structural_refresh_invalidates_removed_architecture_before_it_is_requested(self):
+        from app.knowledge.architecture import ArchitectureService, ArchitectureRequest
+        service = ArchitectureService(self.database)
+        saved = service.view(self.project.id, ArchitectureRequest(**self.request(self.main).model_dump()))
+        self.assertTrue(saved.units)
+        self.git("rm", SOURCE, "web/chart.ts", "web/view.jsx")
+        self.git("commit", "-m", "Retire all code")
+        head = self.projects.branches(self.project.id).snapshots[0]
+        self.graph.index(self.project.id, self.request(head))
+        with self.database.read(self.project.id) as repos:
+            changed, = (e for e in repos.events.after() if e.kind == "semantic.invalidated")
+            self.assertEqual(changed.snapshot_id, head.id)
+            self.assertEqual(set(changed.payload["paths"]), {u.path for u in saved.units})
+        empty = service.view(self.project.id, ArchitectureRequest(**self.request(head).model_dump()))
+        self.assertFalse(empty.units)
+
+    def test_saved_architecture_reads_previous_source_without_edit_or_cross_branch_access(self):
+        from app.knowledge.architecture import ArchitectureService, ArchitectureRequest
+        from app.knowledge.source_edit import GraphSourceService
+        service = ArchitectureService(self.database)
+        old = service.view(self.project.id, ArchitectureRequest(**self.request(self.main).model_dump()))
+        auth = next(u for u in old.units if u.path == SOURCE)
+        helper = next(s for s in auth.symbols if s.name == "helper")
+        self.write(SOURCE, "def new_name(): return 100\n")
+        self.git("commit", "-am", "Rename")
+        head = self.projects.branches(self.project.id).snapshots[0]
+        sources = GraphSourceService(self.database, self.graph)
+        old_view = sources.citation(self.project.id, self.request(head), helper.evidence_id, old.scope.id)
+        self.assertIn("return 42", old_view.text)
+        self.assertFalse(old_view.editable)
+        with self.assertRaises(ProjectError):
+            sources.citation(self.project.id, self.request(self.feature), helper.evidence_id, old.scope.id)
+        with self.assertRaises(ProjectError):
+            sources.citation(self.project.id, self.request(head), helper.evidence_id, None)
+        with self.assertRaises(ProjectError):
+            sources.get(self.project.id, self.request(self.main), helper.evidence_id)
+
+    def test_semantic_refresh_reuses_unchanged_files_and_follows_transitive_imports(self):
+        from app.knowledge.architecture import ArchitectureService, ArchitectureRequest
+        from app.ingestion.indexer import StructuralIndexer
+        service = ArchitectureService(self.database)
+        def current():
+            head = self.projects.branches(self.project.id).snapshots[0]
+            return ArchitectureRequest(**self.request(head).model_dump())
+        self.write("web/chart.ts", 'export function chart(count: number) { if (!count) throw new Error("bad"); return count; }')
+        self.write("web/root.js", 'import {View} from "./view"; export function root() { return View(); }')
+        self.write(SOURCE, 'def helper(value):\n    if not value:\n        raise ValueError("empty")\n    return value\n\ndef login(name):\n    return helper(name)\n')
+        self.git("add", "--all")
+        self.git("commit", "-m", "Flows")
+        old = current()
+        view = service.view(self.project.id, old)
+        units = {u.path: u for u in view.units}
+        self.assertEqual(set(units), {SOURCE, "web/chart.ts", "web/view.jsx", "web/root.js"})
+        self.assertEqual({g.directory for g in view.systems}, {"src", "web"})
+        auth = units[SOURCE]
+        self.assertIn("helper", " ".join(auth.steps))
+        self.assertIn("ValueError", " ".join(auth.failure_paths))
+        self.assertIn("name", auth.inputs)
+        self.assertTrue(auth.outputs)
+        self.assertIn("Error", " ".join(units["web/chart.ts"].failure_paths))
+        self.assertIn("count", units["web/chart.ts"].inputs)
+        self.assertNotIn("bad", str(units["web/chart.ts"].failure_paths))
+        self.assertTrue(all(u.status == "inferred" and not u.reused_from for u in view.units))
+        with self.database.read(self.project.id) as repos:
+            self.assertTrue(all(repos.evidence.get(e).snapshot_id == old.snapshot_id
+                                for u in view.units for e in u.evidence_ids))
+            self.assertEqual(set(repos.graph.dependents(old.snapshot_id, "web/chart.ts")),
+                             {"web/view.jsx", "web/root.js"})
+        self.write("web/chart.ts", 'export function chart() { return 42; }')
+        self.git("commit", "-am", "Simplify chart")
+        new = current()
+        parsed = []
+        parse = StructuralIndexer._parse
+        def track(indexer, path, *args):
+            parsed.append(path)
+            return parse(indexer, path, *args)
+        with patch.object(StructuralIndexer, "_parse", track):
+            changed = service.view(self.project.id, new.model_copy(update={"compare": self.request(self.feature)}))
+        self.assertEqual(parsed.count("web/chart.ts"), 2)  # main change and first feature index
+        self.assertEqual(parsed.count(SOURCE), 1)
+        self.assertNotIn("branch_only", str(changed.units))
+        self.assertIn("src/feature.py", changed.comparison.only_there)
+        self.assertEqual([u.path for u in changed.units if u.reused_from], [SOURCE])
+        self.assertIn(old.snapshot_id, {s.id for s in changed.history})
+        self.assertFalse(next(u for u in changed.units if u.path == "web/chart.ts").failure_paths)
+        self.assertEqual({u.path for u in changed.units if u.digest != units[u.path].digest},
+                         {"web/chart.ts", "web/view.jsx", "web/root.js"})
+        with self.database.read(self.project.id) as repos:
+            self.assertTrue(all(repos.evidence.get(e).snapshot_id == new.snapshot_id
+                                for u in changed.units for e in u.evidence_ids))
+            self.assertTrue(any(e.kind == "semantic.invalidated" for e in repos.events.after()))
+        with patch.object(StructuralIndexer, "_parse", side_effect=AssertionError("cached read")):
+            previous = service.view(self.project.id, new.model_copy(update={"as_of": old.snapshot_id}))
+            self.assertEqual(previous.units, view.units)
+        with self.assertRaises(ProjectError):
+            service.view(self.project.id, new.model_copy(update={"as_of": self.feature.id}))
+        with self.assertRaises(ProjectError):
+            service.view(self.project.id, old)
+
     def test_persists_typed_graph_and_exact_source_evidence_from_commit(self):
         request = self.request(self.main)
         pending = self.graph.get(self.project.id, request)

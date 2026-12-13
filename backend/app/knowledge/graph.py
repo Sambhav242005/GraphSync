@@ -60,7 +60,7 @@ def _read(repos: UnitOfWork, scope: Snapshot) -> GraphView:
     nodes = []
     edges = []
     evidence: dict[UUID, Evidence] = {}
-    for record in repos.graph.for_snapshot(scope.id):
+    for record in repos.graph.layer(scope.id, "structural"):
         if (
             record.layer != GraphLayer.STRUCTURAL
             or record.predicate not in {NODE_PREDICATE, EDGE_PREDICATE}
@@ -120,8 +120,9 @@ class GraphService:
             project, scope = self._scope(repos, requested)
             if scope.graph_revision:
                 return _read(repos, scope)
+            previous = repos.graph.cached_index(scope.ref)
         try:
-            indexed = StructuralIndexer(project, limits=LIMITS).index(scope)
+            indexed = StructuralIndexer(project, limits=LIMITS).index(scope, previous=previous)
         except (OSError, ValueError):
             raise ProjectError(
                 "graph_index_unavailable", "The committed source could not be indexed within the configured limits",
@@ -141,7 +142,10 @@ class GraphService:
             scope = current.model_copy(update={
                 "graph_revision": current.graph_revision + 1, "state": "partial" if graph.truncated else "ready",
             })
+            from .architecture import invalidate
+            invalidate(repos, scope, graph, indexed)
             _write(repos, scope, graph)
+            repos.graph.cache_index(indexed)
             self._scope(repos, requested)
             repos.snapshots.publish_graph(scope, expected_revision=current.graph_revision)
             repos.events.append(

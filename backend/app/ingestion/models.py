@@ -18,6 +18,9 @@ class StructuralRecord(Contract):
     end_column_utf8: Nonnegative
     container: str | None = None
     target: str | None = None
+    inputs: tuple[str, ...] = ()
+    outputs: tuple[str, ...] = ()
+    failures: tuple[str, ...] = ()
     resolution: Literal["observed", "heuristic", "unresolved"] = "observed"
 
 

@@ -278,6 +278,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/knowledge/graph/architecture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Architecture */
+        post: operations["architecture_api_v1_projects__project_id__knowledge_graph_architecture_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/graph/citation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Citation */
+        post: operations["citation_api_v1_projects__project_id__knowledge_graph_citation_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/knowledge/graph/facts": {
         parameters: {
             query?: never;
@@ -579,6 +613,32 @@ export interface components {
              */
             retryable: boolean;
         };
+        /** Architecture */
+        Architecture: {
+            scope: components["schemas"]["Snapshot"];
+            /** Systems */
+            systems: components["schemas"]["System"][];
+            /** Units */
+            units: components["schemas"]["Unit"][];
+            /** History */
+            history: components["schemas"]["Snapshot"][];
+            comparison?: components["schemas"]["Comparison"] | null;
+        };
+        /** ArchitectureRequest */
+        ArchitectureRequest: {
+            /**
+             * Snapshot Id
+             * Format: uuid
+             */
+            snapshot_id: string;
+            /** Ref */
+            ref: string;
+            /** Commit Sha */
+            commit_sha: string;
+            /** As Of */
+            as_of?: string | null;
+            compare?: components["schemas"]["IndexGraphRequest"] | null;
+        };
         /** Board */
         Board: {
             /**
@@ -656,6 +716,39 @@ export interface components {
             end: number;
             /** Excerpt */
             excerpt: string;
+        };
+        /** CitationRequest */
+        CitationRequest: {
+            /**
+             * Snapshot Id
+             * Format: uuid
+             */
+            snapshot_id: string;
+            /** Ref */
+            ref: string;
+            /** Commit Sha */
+            commit_sha: string;
+            /**
+             * Evidence Id
+             * Format: uuid
+             */
+            evidence_id: string;
+            /** As Of */
+            as_of?: string | null;
+        };
+        /** Comparison */
+        Comparison: {
+            scope: components["schemas"]["Snapshot"];
+            /** Only Here */
+            only_here: string[];
+            /** Only There */
+            only_there: string[];
+            /** Changed */
+            changed: string[];
+            /** Affected */
+            affected: string[];
+            /** Unchanged */
+            unchanged: number;
         };
         /** Conversation */
         Conversation: {
@@ -1990,11 +2083,64 @@ export interface components {
             /** Target */
             target?: string | null;
             /**
+             * Inputs
+             * @default []
+             */
+            inputs: string[];
+            /**
+             * Outputs
+             * @default []
+             */
+            outputs: string[];
+            /**
+             * Failures
+             * @default []
+             */
+            failures: string[];
+            /**
              * Resolution
              * @default observed
              * @enum {string}
              */
             resolution: "observed" | "heuristic" | "unresolved";
+        };
+        /** Symbol */
+        Symbol: {
+            /**
+             * Node Id
+             * Format: uuid
+             */
+            node_id: string;
+            /** Name */
+            name: string;
+            /** Kind */
+            kind: string;
+            /** Line */
+            line: number;
+            /**
+             * Evidence Id
+             * Format: uuid
+             */
+            evidence_id: string;
+            /** Inputs */
+            inputs: string[];
+            /** Outputs */
+            outputs: string[];
+            /** Failures */
+            failures: string[];
+            /** Steps */
+            steps: string[];
+        };
+        /** System */
+        System: {
+            /** Directory */
+            directory: string;
+            /** Paths */
+            paths: string[];
+            /** Entry Points */
+            entry_points: string[];
+            /** Dependencies */
+            dependencies: string[];
         };
         /** Target */
         Target: {
@@ -2120,6 +2266,51 @@ export interface components {
             dependency_ids: string[];
             /** Owner Id */
             owner_id?: string | null;
+        };
+        /** Unit */
+        Unit: {
+            /**
+             * Snapshot Id
+             * Format: uuid
+             */
+            snapshot_id: string;
+            /** Feature */
+            feature: string;
+            /** Summary */
+            summary: string;
+            /** Steps */
+            steps: string[];
+            /**
+             * Failure Paths
+             * @default []
+             */
+            failure_paths: string[];
+            /** Evidence Ids */
+            evidence_ids: string[];
+            /** Model Version */
+            model_version?: string | null;
+            /** Path */
+            path: string;
+            /** Digest */
+            digest: string;
+            /**
+             * Status
+             * @default inferred
+             * @constant
+             */
+            status: "inferred";
+            /** Symbols */
+            symbols: components["schemas"]["Symbol"][];
+            /** Inputs */
+            inputs: string[];
+            /** Outputs */
+            outputs: string[];
+            /** Dependencies */
+            dependencies: string[];
+            /** Unresolved */
+            unresolved: string[];
+            /** Reused From */
+            reused_from?: string | null;
         };
         /** VersionRequest */
         VersionRequest: {
@@ -3706,6 +3897,175 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    architecture_api_v1_projects__project_id__knowledge_graph_architecture_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArchitectureRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Architecture"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    citation_api_v1_projects__project_id__knowledge_graph_citation_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CitationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphSourceView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

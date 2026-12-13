@@ -39,6 +39,52 @@ def _record(path: str, node: Node, kind: RecordKind, name: str, **fields) -> Str
     )
 
 
+_FUNCTIONS = {"function_declaration", "function_expression", "arrow_function", "method_definition",
+              "generator_function_declaration", "generator_function"}
+
+
+def _identifier(node):
+    return _text(node, 120) if node is not None and node.type in {"identifier", "type_identifier"} else None
+
+
+def _behavior(node):
+    if node.type == "variable_declarator":
+        node = node.child_by_field_name("value")
+    if node is None or node.type not in _FUNCTIONS:
+        return {}
+    inputs = []
+    params = node.child_by_field_name("parameters")
+    for param in params.named_children if params else [node.child_by_field_name("parameter")]:
+        if param is not None:
+            name = _identifier(param.child_by_field_name("pattern") or param.child_by_field_name("left") or param)
+            if name:
+                inputs.append(name)
+    body = node.child_by_field_name("body")
+    outputs, failures = [], []
+    if body and body.type != "statement_block":
+        outputs.append(f"returns an expression at line {body.start_point.row + 1}")
+    pending = [body] if body else []
+    while pending:
+        item = pending.pop()
+        if item.type in _FUNCTIONS or item.type == "class_declaration":
+            continue
+        line = item.start_point.row + 1
+        if item.type in {"return_statement", "throw_statement"}:
+            child = item.named_children[0] if item.named_child_count else None
+            name = _identifier(child)
+            if child is not None and child.type in {"new_expression", "call_expression"}:
+                target = _identifier(child.child_by_field_name("constructor") or child.child_by_field_name("function"))
+                name = target + "()" if target else None
+            if item.type == "throw_statement":
+                failures.append(f"throws {name or 'an error'} at line {line}")
+            else:
+                outputs.append(f"returns {name or ('a value' if child else 'undefined')} at line {line}")
+        elif item.type == "catch_clause":
+            failures.append(f"catches an error at line {line}")
+        pending.extend(reversed(item.named_children))
+    return dict(inputs=inputs[:24], outputs=outputs[:12], failures=failures[:12])
+
+
 def tree_records(source: bytes, path: str, grammar: Grammar) -> Iterator[StructuralRecord]:
     source.decode("utf-8")
     tree = parse_tree_sitter(source, grammar)
@@ -60,7 +106,7 @@ def tree_records(source: bytes, path: str, grammar: Grammar) -> Iterator[Structu
             if name:
                 qualified_name = f"{container}.{name}" if container else name
                 scope = qualified_name
-                yield _record(path, node, "definition", qualified_name, container=container)
+                yield _record(path, node, "definition", qualified_name, container=container, **_behavior(node))
                 parent = node.parent
                 if route_path is not None and name in _HTTP_EXPORTS and parent and (
                     parent.type == "export_statement" or parent.type == "lexical_declaration" and

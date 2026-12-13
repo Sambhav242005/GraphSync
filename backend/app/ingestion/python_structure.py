@@ -29,6 +29,36 @@ def _record(path: str, node, kind: RecordKind, name: str, **fields) -> Structura
     )
 
 
+def _behavior(node):
+    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return {}
+    args = node.args
+    inputs = [a.arg for a in (*args.posonlyargs, *args.args, args.vararg, *args.kwonlyargs, args.kwarg)
+              if a and a.arg not in {"self", "cls"}]
+    outputs, failures = [], []
+    pending = list(reversed(node.body))
+    while pending:
+        item = pending.pop()
+        if isinstance(item, (*_DEFINITIONS, ast.Lambda)):
+            continue
+        if isinstance(item, (ast.Return, ast.Yield, ast.YieldFrom)):
+            value = item.value
+            kind = "returns" if isinstance(item, ast.Return) else "yields"
+            result = _dotted(value.func) if isinstance(value, ast.Call) else _dotted(value)
+            if result and isinstance(value, ast.Call):
+                result += "()"
+            outputs.append(f"{kind} {result or ('a value' if value else 'None')} at line {item.lineno}")
+        elif isinstance(item, ast.Raise):
+            name = _dotted(item.exc.func if isinstance(item.exc, ast.Call) else item.exc)
+            failures.append(f"raises {name or 'an exception'} at line {item.lineno}")
+        elif isinstance(item, ast.ExceptHandler):
+            failures.append(f"handles {_dotted(item.type) or 'an exception'} at line {item.lineno}")
+        elif isinstance(item, ast.Assert):
+            failures.append(f"checks an assertion at line {item.lineno}")
+        pending.extend(reversed(list(ast.iter_child_nodes(item))))
+    return dict(inputs=inputs[:24], outputs=outputs[:12], failures=failures[:12])
+
+
 def python_records(source: bytes, path: str) -> Iterator[StructuralRecord]:
     tree = parse_python(source, path)
     pending: list[tuple[ast.AST, str | None]] = [(tree, None)]
@@ -38,7 +68,7 @@ def python_records(source: bytes, path: str) -> Iterator[StructuralRecord]:
         if isinstance(node, _DEFINITIONS):
             name = f"{container}.{node.name}" if container else node.name
             scope = name
-            yield _record(path, node, "definition", name, container=container)
+            yield _record(path, node, "definition", name, container=container, **_behavior(node))
             if node.name.startswith("test_") or isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
                 yield _record(path, node, "test", name, container=container, resolution="heuristic")
             for decorator in node.decorator_list:
