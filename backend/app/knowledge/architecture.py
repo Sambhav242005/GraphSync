@@ -12,7 +12,7 @@ from app.contracts.ports import SemanticUnit
 from app.ingestion.indexer import StructuralIndexer, _parser_version
 from app.projects.service import ProjectError, ProjectService
 
-from .facts import clean
+from .facts import clean, effective
 from .graph import GraphService, LIMITS, _read
 from .graph_types import GraphView, IndexGraphRequest
 
@@ -55,7 +55,15 @@ class System(Contract):
     dependencies: tuple[RepoPath, ...]
 
 
+class Change(Contract):
+    topic: str
+    here: tuple[str, ...]
+    there: tuple[str, ...]
+
+
 class Comparison(Contract):
+    contracts: tuple[Change, ...]
+    intent: tuple[Change, ...]
     scope: Snapshot
     only_here: tuple[RepoPath, ...]
     only_there: tuple[RepoPath, ...]
@@ -205,13 +213,35 @@ def _systems(units):
                      dependencies=sorted({p for u in features for p in u.dependencies if p not in paths}))
 
 
-def _compare(here, there, other):
+def _changes(left, right):
+    for topic in sorted(left.keys() | right.keys()):
+        here, there = sorted(left.get(topic, set())), sorted(right.get(topic, set()))
+        if here != there:
+            yield Change(topic=topic, here=here, there=there)
+
+
+def _signatures(units):
+    return {p: {s.name + ("(" + ", ".join(s.inputs) + ")" if s.inputs else "")
+                for s in u.symbols if s.kind in ("definition", "route")} for p, u in units.items()}
+
+
+def _intent(repos, scope):
+    result = defaultdict(set)
+    for f in effective(repos, scope).facts:
+        if f.layer == "intentional" and f.visibility == "revision":
+            result[f.topic].add(f.text)
+    return result
+
+
+def _compare(repos, here, there, units, other):
     hashes = {n.path: n.evidence.content_hash for n in here.nodes if n.kind == "file"}
     compared = {n.path: n.evidence.content_hash for n in there.nodes if n.kind == "file"}
     common = hashes.keys() & compared.keys()
     changed = {p for p in common if hashes[p] != compared[p]}
-    affected = {p for p in common - changed if other.get(p)}
-    return Comparison(scope=there.scope, only_here=sorted(hashes.keys() - compared.keys()),
+    affected = {p for p in common - changed if p in units and p in other and units[p].digest != other[p].digest}
+    return Comparison(contracts=tuple(_changes(_signatures(units), _signatures(other))),
+                      intent=tuple(_changes(_intent(repos, here.scope), _intent(repos, there.scope))),
+                      scope=there.scope, only_here=sorted(hashes.keys() - compared.keys()),
                       only_there=sorted(compared.keys() - hashes.keys()), changed=sorted(changed),
                       affected=sorted(affected), unchanged=len(common - changed - affected))
 
@@ -276,11 +306,11 @@ class ArchitectureService:
         comparison = None
         if request.compare:
             there, other = self._materialize(project, request.compare)
-            comparison = _compare(here, there, {p: u.digest != other[p].digest for p, u in units.items() if p in other})
         with self.db.read(project) as repos:
             self.graph._scope(repos, request)
             if request.compare:
                 self.graph._scope(repos, request.compare)
+                comparison = _compare(repos, here, there, units, other)
         ordered = tuple(units[p] for p in sorted(units))
         return Architecture(scope=here.scope, systems=tuple(_systems(ordered)), units=ordered,
                             history=history, comparison=comparison)

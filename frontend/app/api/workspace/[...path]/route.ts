@@ -26,7 +26,7 @@ function routeFor(path: string[], method: string): string | null {
     if (method === "GET" && path.length === 5 && action === "source") {
       return `projects/${projectId}/knowledge/graph/source`;
     }
-    if (method === "POST" && path.length === 5 && (action === "index" || action === "search" || action === "overlays")) {
+    if (method === "POST" && path.length === 5 && ["index", "search", "overlays", "architecture", "citation", "facts", "decide", "query"].includes(action)) {
       return `projects/${projectId}/knowledge/graph/${action}`;
     }
     if (method === "POST" && path.length === 6 && action === "edits" && (operation === "preview" || operation === "commit")) {
@@ -98,7 +98,7 @@ async function forward(request: Request, context: Context) {
   const isGraph = endpoint.endsWith("/knowledge/graph");
   const isGraphSource = endpoint.endsWith("/knowledge/graph/source");
   const isOverlayRead = request.method === "GET" && endpoint.includes("/knowledge/graph/overlays/");
-  const isGraphIndex = endpoint.endsWith("/knowledge/graph/index");
+  const isGraphIndex = /\/knowledge\/graph\/(index|architecture|query)$/.test(endpoint);
   const isSkills = endpoint.includes("/skills");
   const isSkillDetail = endpoint.endsWith("/skills/detail");
   const timeout = localWorker ? 280_000 : endpoint === "projects/clone" ? 100_000 : isGraphIndex ? 60_000 : 10_000;

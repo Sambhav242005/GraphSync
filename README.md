@@ -82,6 +82,14 @@ Select **Ask about code** in chat for read-only questions. Mention a function or
 
 In **Project skills**, enable a committed `SKILL.md` on the selected branch. System 1 ranks enabled skills for each request. GraphSync loads up to three relevant skills within 16 KiB. A question about enabled skills can include up to six. Oversized, sensitive and stale instructions are skipped. Look for **Loaded skills** after a reply or in the review. This confirms inclusion in context. A model can still ignore an instruction. These settings are separate from personal skills installed outside the project.
 
+### Inspect evidence and steer a running task
+
+**Architecture** indexes the selected Git commit. Browse a directory, choose a file, and open an exact symbol under **Code**. Use **Compare with** to inspect differences in source, definitions, inputs and revision-specific decisions. **Revision history** opens saved explanations in read-only mode. **Export Markdown** downloads a snapshot with its source references and commit. An incomplete index is labeled. Static explanations cannot establish which code ran.
+
+**Decisions** lets you record, revise or retract a requirement. The default is the selected branch at its current commit. Choose **Share across all branches** only for rules that should follow the entire project. Conflicting versions on the same topic are flagged. Affected Codex workers receive changed decisions at the next turn. Outdated proposals cannot be approved or integrated.
+
+**Evidence & SQL** answers questions about requirements, checks and static behavior locally. Source questions use signed-in Codex. A question cannot modify the board. Expand **Available tables** for the four read-only projections, or use the example query. Results are capped at 100 rows and 64 KiB.
+
 ### System 1 routing
 
 Open **System 1** below a chat reply or in **Review checked changes** to see the route, model, selection method and elapsed time. The review keeps decisions for the initial implementation and each repair. Token totals appear only when Codex reports them.

@@ -685,6 +685,15 @@ export interface components {
             /** Human Checkout Dirty */
             human_checkout_dirty: boolean;
         };
+        /** Change */
+        Change: {
+            /** Topic */
+            topic: string;
+            /** Here */
+            here: string[];
+            /** There */
+            there: string[];
+        };
         /** ChatResult */
         ChatResult: {
             /** Message */
@@ -765,6 +774,10 @@ export interface components {
         };
         /** Comparison */
         Comparison: {
+            /** Contracts */
+            contracts: components["schemas"]["Change"][];
+            /** Intent */
+            intent: components["schemas"]["Change"][];
             scope: components["schemas"]["Snapshot"];
             /** Only Here */
             only_here: string[];

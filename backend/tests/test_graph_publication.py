@@ -126,6 +126,27 @@ class GraphPublicationTest(unittest.TestCase):
         new, _ = self.projects.branches(self.project.id).snapshots
         self.assertEqual(facts.get(self.project.id, self.request(new)).facts, (project,))
 
+    def test_compare_returns_only_explicit_changes_to_contracts_and_intent(self):
+        from app.knowledge.architecture import ArchitectureService, ArchitectureRequest
+        from app.knowledge.facts import Decision, FactService
+        service = ArchitectureService(self.database)
+        self.write(SOURCE, "def login(name): return name\n")
+        self.git("commit", "-am", "New signature")
+        head = self.projects.branches(self.project.id).snapshots[0]
+        for ref, text in [(head, "Use a passkey."), (self.feature, "Retain secrets in the vault.")]:
+            FactService(self.database).decide(self.project.id, Decision(**self.request(ref).model_dump(),
+                topic="Sign in", text=text))
+        here = service.view(self.project.id, ArchitectureRequest(**self.request(head).model_dump()))
+        self.assertIsNone(here.comparison)
+        both = service.view(self.project.id, ArchitectureRequest(**self.request(head).model_dump(),
+                            compare=self.request(self.feature)))
+        self.assertEqual(both.units, here.units)
+        change, = both.comparison.intent
+        self.assertEqual((change.topic, change.here, change.there),
+                         ("Sign in", ("Use a passkey.",), ("Retain secrets in the vault.",)))
+        self.assertTrue(any("login(name)" in v for v in both.comparison.contracts[0].here))
+        self.assertFalse(any("login(name)" in v for v in both.comparison.contracts[0].there))
+
     def test_scoped_queries_only_see_public_projections_and_refuse_unsafe_statements(self):
         from app.knowledge.queries import ReadQuery, QueryService
         service = QueryService(self.database)

@@ -264,3 +264,33 @@ export function harnessCommand(project: string, task: string, input: components[
 export function boardChat(project: string, input: components["schemas"]["Conversation"]) {
   return request<components["schemas"]["ChatResult"]>(`${projectPath(project)}/chat`, undefined, input);
 }
+
+type EvidenceApi = components["schemas"];
+type EvidenceMethods = {
+  architecture: [EvidenceApi["ArchitectureRequest"], EvidenceApi["Architecture"]];
+  citation: [EvidenceApi["CitationRequest"], EvidenceApi["GraphSourceView"]];
+  facts: [EvidenceApi["IndexGraphRequest"], EvidenceApi["Facts"]];
+  decide: [EvidenceApi["Decision"], EvidenceApi["Facts"]];
+  query: [EvidenceApi["ReadQuery"], EvidenceApi["QueryResult"]];
+};
+
+export function scopeInput(snapshot: BoardScope): EvidenceApi["IndexGraphRequest"] {
+  return { snapshot_id: snapshot.id, ref: snapshot.ref, commit_sha: snapshot.commit_sha };
+}
+
+export async function evidenceRequest<K extends keyof EvidenceMethods>(
+  snapshot: BoardScope, action: K, input: Omit<EvidenceMethods[K][0], keyof EvidenceApi["IndexGraphRequest"]>,
+  signal?: AbortSignal,
+): Promise<EvidenceMethods[K][1]> {
+  const response = await request<EvidenceMethods[K][1]>(projectPath(snapshot.project_id) + "/knowledge/graph/" + action,
+    signal, { ...input, ...scopeInput(snapshot) });
+  const asOf = "as_of" in input && input.as_of;
+  const valid = asOf ? response.scope.id === asOf && response.scope.project_id === snapshot.project_id &&
+    response.scope.ref === snapshot.ref : sameScope(response.scope, snapshot);
+  if (!valid || ("evidence" in response && (response.evidence.snapshot_id !== response.scope.id ||
+      response.evidence.project_id !== snapshot.project_id || !("evidence_id" in input) || input.evidence_id !== response.evidence.id)) ||
+      ("units" in response && response.units.some(unit => unit.snapshot_id !== response.scope.id))) {
+    throw new WorkspaceError(409, "The evidence does not match the selected branch revision. Refresh branches.");
+  }
+  return response;
+}

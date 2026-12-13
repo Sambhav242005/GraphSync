@@ -19,7 +19,7 @@ const fallbackReasons: Record<string, string> = {
 };
 
 export function RoutingInfo({ trace }: { trace: components["schemas"]["RoutingTrace"] }) {
-  const label = trace.mode === "model" ? trace.model : "local fallback";
+  const label = trace.mode === "model" ? trace.model : trace.mode === "local" ? "local evidence" : "local fallback";
   const phase = trace.phase === "source" ? "Source lookup" : trace.phase === "chat" ? "Chat" : trace.phase === "repair" ? "Repair" : "Implementation";
   return <details className="routing-info">
     <summary>System 1 · {label} · {trace.route.replaceAll("_", " ")}</summary>
@@ -89,7 +89,7 @@ export function BoardChat({ snapshot, selected, refresh }: {
       setBusy(true);
       setError("");
       try {
-        const result = await boardChat(project, { ...scope, repository: true,
+        const result = await boardChat(project, { ...scope, repository: true, layer: "auto",
           messages: [{ role: "user", text: draft.trim() }] });
         setAnswer(result);
         setDraft("");
@@ -107,7 +107,7 @@ export function BoardChat({ snapshot, selected, refresh }: {
     setMessages(next);
     setDraft("");
     try {
-      const result = await boardChat(project, { ...scope, repository: false, selected: selected?.id, messages: next.slice(-12) });
+      const result = await boardChat(project, { ...scope, repository: false, layer: "auto", selected: selected?.id, messages: next.slice(-12) });
       remember([...next, { role: "assistant", text: result.message }]);
       setReply(result);
       setDecisions(prev => ({ ...prev, [next.length]: result.routing }));
@@ -191,6 +191,11 @@ export function BoardChat({ snapshot, selected, refresh }: {
             <p>Ask how a function works or where a feature is implemented. Include a file or symbol for a closer match.</p>}
           {answer && <>
             <p>{answer.message}</p>
+            {answer.findings.map(item => <details key={item.evidence_id}>
+              <summary>{item.label} · {item.status}</summary>
+              <small>{item.visibility === "project" ? "Project" : "Revision"} · Evidence {item.evidence_id.slice(0, 12)}</small>
+              <p>{item.text}</p>
+            </details>)}
             {answer.sources.map(source => <details key={source.evidence_id}>
               <summary>{source.path} · lines {source.start}–{source.end}</summary>
               <pre tabIndex={0}>{source.excerpt}</pre>
