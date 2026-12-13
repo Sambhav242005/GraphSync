@@ -24,6 +24,7 @@ from .local import MODELS, Blocked, validate_pair
 from .workflow import generate, ready, show_patch
 
 PROVIDERS = {f"{name}-local-review": name for name in ADAPTERS}
+PROVIDERS["codex-repository"] = "codex"
 PROVIDERS.update({f"{name}-account": name for name in ACCOUNT_MODELS})
 
 
@@ -196,30 +197,40 @@ def apply_proposal(db, project, attempt_id, confirm, *, inspect=None, expected=N
             if not note or note.attempt_id != attempt.id or note.evidence_id != evidence.id:
                 raise Blocked("Missing check evidence")
             report = json.loads(note.content)
-        graph = GraphService(db, ProjectService(db))
-        request = GraphEditCommitRequest(snapshot_id=scope.id, ref=scope.ref, commit_sha=scope.commit_sha,
-                                         evidence_id=saved.source_id, expected_content_hash=saved.content_hash,
-                                         replacement=saved.replacement, expected_preview_hash=saved.preview_hash,
-                                         approve=True)
-        prepared = GraphSourceService(db, graph).prepare_edit(project, request)
-        preview = prepared.preview
-        if (not preview.syntax.valid or preview.preview_hash != saved.preview_hash
-                or report["preview_hash"] != saved.preview_hash or report["check"]["exit_code"] != 0
-                or report["check"]["source_sha256"] != sha256(prepared.updated).hexdigest()
-                or not {preview.path, saved.test_path}.issubset(task.planned_paths)):
-            raise Blocked("Proposal no longer matches checked input")
+        if attempt.provider == "codex-repository":
+            from .repository import prepare
+            preview, publish = prepare(db, task, scope, saved, report)
+            description = f"{len(preview.tests)} test files passed" if preview.tests else "Static checks only"
+        else:
+            graph = GraphService(db, ProjectService(db))
+            request = GraphEditCommitRequest(snapshot_id=scope.id, ref=scope.ref, commit_sha=scope.commit_sha,
+                                             evidence_id=saved.source_id, expected_content_hash=saved.content_hash,
+                                             replacement=saved.replacement, expected_preview_hash=saved.preview_hash,
+                                             approve=True)
+            prepared = GraphSourceService(db, graph).prepare_edit(project, request)
+            preview = prepared.preview
+            if (not preview.syntax.valid or preview.preview_hash != saved.preview_hash
+                    or report["preview_hash"] != saved.preview_hash or report["check"]["exit_code"] != 0
+                    or report["check"]["source_sha256"] != sha256(prepared.updated).hexdigest()
+                    or not {preview.path, saved.test_path}.issubset(task.planned_paths)):
+                raise Blocked("Proposal no longer matches checked input")
+            description = saved.test_path
+
+            def publish():
+                return GraphEditBranchService(db, graph).commit(project, request)
+
         if inspect:
-            inspect(preview, saved.test_path)
+            inspect(preview, description)
         else:
             print(json.dumps({"task": str(task_id), "ref": scope.ref, "commit": scope.commit_sha,
-                              "test": saved.test_path, "check": report["check"]}))
+                              "test": description, "check": report.get("check", report.get("checks"))}))
             show_patch(preview)
         if not confirm(preview.preview_hash):
             return None
         with db.read(project) as repos:
             if repos.tasks.get(task_id) != task or repos.runs.get(run.id) != run:
                 raise Blocked("Task or run changed during review")
-        result = GraphEditBranchService(db, graph).commit(project, request)
+        result = publish()
         output = _committed_snapshot(project, result.branch_ref, result.commit_sha)
         with db.transaction(project) as repos:
             if repos.snapshots.get(output.id) is None:

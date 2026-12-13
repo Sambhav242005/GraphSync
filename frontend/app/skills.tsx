@@ -91,8 +91,9 @@ export function Skills({ snapshot }: { snapshot: Snapshot }) {
         onClick={() => { setRank(undefined); setRevision((value) => value + 1); }}>Refresh skills</button>
     </div>
     <p className="skills-note">
-      Instructions are discovered from committed <code>SKILL.md</code> files. They are advisory only:
-      enabling a skill never grants a tool, a grant or a policy change.
+      Instructions are discovered from committed <code>SKILL.md</code> files. Codex repository runs and board chat
+      load up to six enabled, unchanged skills on this branch. Sensitive or truncated instructions are skipped.
+      Skills provide guidance and cannot grant permissions.
     </p>
     {!list && <div className="skills-empty" role="status"><h3>Loading skills…</h3></div>}
     {list && "error" in list && <div className="skills-empty skills-error" role="alert">

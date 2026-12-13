@@ -91,14 +91,22 @@ class _EditGit:
             raise ProjectError("source_hash_changed", "The reviewed source blob changed.")
         return mode
 
-    def _tree(self, scope: Snapshot, path: str, mode: str, updated: bytes) -> str:
-        blob = _SHA.validate_python(
-            self._git("hash-object", "-w", "--no-filters", "-t", "blob", "--stdin", payload=updated)
-            .decode("ascii").strip()
-        )
+    def _tree(self, scope: Snapshot, changes: dict[str, tuple[bytes | None, bytes]]) -> str:
         self._git("read-tree", scope.commit_sha, scratch_index=True)
-        entry = f"{mode} {blob}\t".encode("ascii") + path.encode("utf-8") + b"\0"
-        self._git("update-index", "-z", "--index-info", payload=entry, scratch_index=True)
+        entries = bytearray()
+        for path, (original, updated) in sorted(changes.items()):
+            if original is None:
+                if self._git("ls-tree", "-z", "--full-tree", scope.commit_sha, "--", path):
+                    raise ProjectError("edit_branch_conflict", "The proposed new path already exists.")
+                mode = "100644"
+            else:
+                mode = self._mode(scope, path, original)
+            blob = _SHA.validate_python(
+                self._git("hash-object", "-w", "--no-filters", "-t", "blob", "--stdin", payload=updated)
+                .decode("ascii").strip()
+            )
+            entries.extend(f"{mode} {blob}\t".encode("ascii") + path.encode("utf-8") + b"\0")
+        self._git("update-index", "-z", "--index-info", payload=bytes(entries), scratch_index=True)
         return _SHA.validate_python(self._git("write-tree", scratch_index=True).decode("ascii").strip())
 
     def _previous(self, ref: str, tree: str, base: str, message: str) -> str | None:
@@ -118,10 +126,13 @@ class _EditGit:
 
     def publish(self, scope: Snapshot, path: str, original: bytes, updated: bytes, proposal: UUID,
                 preview_hash: str, recheck: Callable[[], None]) -> _Tip:
+        return self.publish_files(scope, {path: (original, updated)}, proposal, preview_hash, recheck)
+
+    def publish_files(self, scope: Snapshot, changes: dict[str, tuple[bytes | None, bytes]], proposal: UUID,
+                      preview_hash: str, recheck: Callable[[], None]) -> _Tip:
         branch = f"{_EDIT_REF_PREFIX}{proposal}"
         message = f"GraphSync approved edit {preview_hash}"
-        mode = self._mode(scope, path, original)
-        tree = self._tree(scope, path, mode, updated)
+        tree = self._tree(scope, changes)
         previous = self._previous(branch, tree, scope.commit_sha, message)
         recheck()
         if previous is not None:

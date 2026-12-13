@@ -155,7 +155,7 @@ export function PlanWorkbench({ project, api, onStarted }: {
           </select></label>
           <label>Acceptance criteria<textarea required rows={3} value={task.acceptance}
             onChange={event => changeTask(task.id, { acceptance: event.target.value })} /></label>
-          <label>Planned paths<textarea rows={3} value={task.paths} placeholder={"One path per line, for example\nmath.py\ntest_math.py"}
+          <label>Planned paths<textarea rows={3} value={task.paths} placeholder="Optional. Codex can discover files and tests."
             onChange={event => changeTask(task.id, { paths: event.target.value })} /></label>
         </div>
         {editor.tasks.length > 1 && <>

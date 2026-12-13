@@ -12,6 +12,7 @@ import {
   type Task, type TaskAction, type WorkspaceEvent, type WorkspaceMode, type WorkspaceProject,
 } from "@/lib/workspace";
 import { PlanWorkbench } from "./plans";
+import { BoardChat } from "./board-chat";
 import { Graph } from "./graph";
 import { Skills } from "./skills";
 
@@ -494,6 +495,9 @@ function SnapshotBoard({ snapshot, mode, onReset }: {
           <option value="">All runs</option>
           {runIds.map((id) => <option key={id ?? "none"} value={id ?? "none"}>{id ? id.slice(0, 8) : "No run"}</option>)}
         </select></label>}
+        <BoardChat key={snapshot.id} snapshot={snapshot} selected={current?.task} refresh={id => {
+          setRunFilter(""); setStateFilter(""); setSelected(id); refreshTasks();
+        }} />
       </div>}
       <div className="board-meta">
         <span role="status">{visible.length} {visible.length === 1 ? "task" : "tasks"}</span>
@@ -685,7 +689,7 @@ function TaskActions({ task, snapshot, onUpdated, onConflict }: {
         <button type="submit" disabled={pending}>Reassign task</button>
       </form>}
     </div>
-    {task.execution_state === "running" && <p className="action-note">Worker controls require a confirmed session state.</p>}
+    {task.execution_state === "running" && task.harness !== "codex" && <p className="action-note">Worker controls require a confirmed session state.</p>}
     {message && <p className={message.error ? "inline-error" : "action-note"}
       role={message.error ? "alert" : "status"}>{message.text}</p>}
   </div>;
@@ -737,9 +741,42 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
     }
   }
 
-  if (!ready && !review && !working && !error && !response?.branch) return null;
+  const automatic = task.harness === "codex";
+  const running = automatic && task.execution_state === "running";
+  useEffect(() => {
+    if (!automatic || response?.branch || working || !(task.stage === "test" ||
+        (task.stage === "optimize" && task.execution_state === "completed"))) return;
+    let active = true;
+    harnessCommand(task.project_id, task.id, {
+      snapshot_id: snapshot.id, ref: snapshot.ref, commit_sha: snapshot.commit_sha,
+      action: "output", harness: task.harness, expected_version: task.version,
+    }).then(value => { if (active && value.branch) setResponse(value); })
+      .catch(reason => { if (active) setError((reason as Error).message); });
+    return () => { active = false; };
+  }, [automatic, response?.branch, working, snapshot, task.id, task.project_id, task.harness, task.version,
+    task.stage, task.execution_state]);
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setInterval(onConflict, 5000);
+    return () => window.clearInterval(timer);
+  }, [running, onConflict]);
+
+  if (!ready && !running && !review && !working && !error && !response?.branch) return null;
   return <div className="harness-panel">
-    {ready && !target && <button type="button" disabled={pending} onClick={() => void send("options")}>
+    {ready && automatic && <div className="run-options">
+      <strong>Repository run</strong>
+      <span>Codex chooses files and tests. Running shares eligible committed source, task details and enabled project
+        skills with your Codex account. Review the diff before creating a branch.</span>
+      <button className="run-primary" disabled={pending} type="button" onClick={() => void send("repository")}>
+        Run Codex on repository
+      </button>
+    </div>}
+    {running && <div className="run-options">
+      <strong role="status">Codex is working on this task</strong>
+      <span>You can leave this card. If the local server restarted, recover the interrupted run here.</span>
+      <button disabled={pending} type="button" onClick={() => void send("recover")}>Recover interrupted run</button>
+    </div>}
+    {ready && !automatic && !target && <button type="button" disabled={pending} onClick={() => void send("options")}>
       Prepare {label} run
     </button>}
     {ready && target && <div className="run-options">
@@ -760,7 +797,9 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
       Review checked changes
     </button>}
     {review && current?.patch && <>
-      <strong>Passed {current.test} · {current.model}</strong>
+      <strong>{current.test} · {current.model}</strong>
+      {automatic && <span>Loaded skills · {current.skills.join(", ") || "None"}</span>}
+      {current.tests.length > 0 && <details><summary>Tests run</summary>{current.tests.join(", ")}</details>}
       <pre tabIndex={0} aria-label="Proposed changes">{current.patch}</pre>
       <div className="task-action-row">
         <button type="button" disabled={pending} onClick={() => void send("approve")}>Commit to new branch</button>
@@ -768,7 +807,7 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
       </div>
     </>}
     {working && <span role="status">{working === "run" ? `Running ${label} and checking the proposal…` : "Checking task…"}</span>}
-    {response?.branch && <p role="status">Committed {response.commit?.slice(0, 10)} to <code>{response.branch}</code>. Integration pending.</p>}
+    {response?.branch && <p role="status">Committed {response.commit?.slice(0, 10)} to <code>{response.branch}</code>. {response.verification} Integration pending.</p>}
     {error && <p role="alert" className="inline-error">{error}</p>}
   </div>;
 }

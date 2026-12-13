@@ -37,12 +37,12 @@ def _call(name, args, cwd, env, prompt=None):
     return result
 
 
-def _codex(cwd, env, prompt):
+def _codex(cwd, env, prompt, response=Replacement):
     login = _call("codex", ["login", "status"], cwd, env)
     if b"logged in using chatgpt" not in (login.stdout + login.stderr).lower():
         raise Blocked("Sign in to Codex with ChatGPT on this computer")
     schema = cwd / "schema.json"
-    schema.write_text(json.dumps(Replacement.model_json_schema()), encoding="utf8")
+    schema.write_text(json.dumps(response.model_json_schema()), encoding="utf8")
     reply = cwd / "reply.json"
     disabled = ("shell_tool", "unified_exec", "shell_snapshot", "multi_agent", "apps", "plugins", "hooks",
                 "computer_use", "image_generation", "view_image", "browser_use", "code_mode_host", "goals")
@@ -54,6 +54,23 @@ def _codex(cwd, env, prompt):
     if not reply.exists() or reply.stat().st_size > 65536:
         raise Blocked("Codex returned no usable proposal")
     return reply.read_text(encoding="utf8")
+
+
+def codex_json(response, instructions, context):
+    from app.cognition.redaction import redact_excerpt
+
+    body = json.dumps(context, ensure_ascii=False)
+    if len(body.encode()) > 180_000 or redact_excerpt(body)[1]:
+        raise Blocked("Sensitive or oversized Codex context")
+    env = {k: v for k, v in os.environ.items() if k.upper() in _ENV}
+    try:
+        with TemporaryDirectory() as folder:
+            raw = _codex(Path(folder), env, instructions + "\n" + body, response)
+            return response.model_validate_json(raw)
+    except Blocked:
+        raise
+    except (OSError, ValueError):
+        raise Blocked("Codex returned an invalid structured response") from None
 
 
 def _opencode(cwd, env, prompt):

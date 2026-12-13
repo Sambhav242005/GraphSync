@@ -24,7 +24,7 @@ class Target(Contract):
 
 
 class HarnessCommand(IndexGraphRequest):
-    action: Literal["options", "run", "review", "approve", "reject"]
+    action: Literal["options", "run", "review", "approve", "reject", "repository", "recover", "output"]
     expected_version: Positive
     harness: Harness
     target: Target | None = None
@@ -38,10 +38,13 @@ class HarnessResult(Contract):
     model: str | None = None
     attempt_id: UUID | None = None
     preview_hash: str | None = None
+    skills: tuple[str, ...] = ()
+    tests: tuple[str, ...] = ()
     patch: str | None = None
     test: str | None = None
     branch: str | None = None
     commit: str | None = None
+    verification: str | None = None
 
 
 def _targets(db, project, scope, task):
@@ -73,12 +76,36 @@ def _targets(db, project, scope, task):
     return tuple(choices)
 
 
-def execute(db, project, task_id, command: HarnessCommand) -> HarnessResult:
+def execute(db, project, task_id, command: HarnessCommand, background=None) -> HarnessResult:
     board = ProjectService(db).board(project, command.snapshot_id, command.ref, command.commit_sha)
     task = next((item for item in board.tasks if item.id == task_id), None)
     if not task or task.version != command.expected_version or task.harness != command.harness:
         raise Blocked("Task version or harness changed. Refresh the board.")
     scope = IndexGraphRequest(snapshot_id=command.snapshot_id, ref=command.ref, commit_sha=command.commit_sha)
+    if command.action == "repository":
+        from .repository import start
+        return HarnessResult(task=start(db, task, scope, background))
+    if command.action == "output":
+        with db.read(project) as repos:
+            attempts = [a for a in repos.attempts.for_task(task.id) if a.snapshot_id == scope.snapshot_id
+                        and a.provider == "codex-repository" and a.state == "completed"]
+            if not attempts:
+                return HarnessResult(task=task)
+            latest = max(attempts, key=lambda a: (a.created_at, a.id))
+            output = repos.local_outputs.get(latest.id)
+            snapshot = repos.snapshots.get(output.snapshot_id) if output else None
+        if not snapshot:
+            raise Blocked("The reviewed output is unavailable.")
+        return HarnessResult(task=task, branch=snapshot.ref, commit=snapshot.commit_sha,
+                             verification="Branch tests passed." if task.stage == "optimize"
+                             and task.execution_state == "completed" else "Branch verification pending.")
+    if command.action == "recover":
+        with db.read(project) as repos:
+            active = next((a for a in repos.attempts.for_task(task.id) if a.snapshot_id == scope.snapshot_id
+                           and a.provider == "codex-repository" and a.state in ("queued", "running")), None)
+        if not active:
+            raise Blocked("No interrupted Codex repository run.")
+        return HarnessResult(task=recover(db, project, active.id, expected=task))
     model = ACCOUNT_MODELS.get(task.harness, "ministral-3:3b")
     if command.action in ("options", "run"):
         if ready(db, project, task_id) != (task, scope) or task.stage not in ("identify", "build", "optimize"):
@@ -106,7 +133,9 @@ def execute(db, project, task_id, command: HarnessCommand) -> HarnessResult:
     if command.action == "review":
         details = {}
         apply_proposal(db, project, attempt.id, lambda _: False, expected=task,
-                       inspect=lambda preview, test: details.update(patch=preview.patch, test=test))
+                       inspect=lambda preview, test: details.update(
+                           patch=preview.patch, test=test, skills=getattr(preview, "skills", ()),
+                           tests=getattr(preview, "tests", ())))
         return HarnessResult(task=task, attempt_id=attempt.id, preview_hash=saved.preview_hash,
                              model=attempt.model, **details)
     if (attempt.id, saved.preview_hash) != (command.attempt_id, command.preview_hash):
@@ -115,5 +144,14 @@ def execute(db, project, task_id, command: HarnessCommand) -> HarnessResult:
         return HarnessResult(task=recover(db, project, attempt.id, reject=True, expected=task))
     result = apply_proposal(db, project, attempt.id, lambda digest: digest == command.preview_hash,
                             expected=task, inspect=lambda *_: None)
+    verification = None
+    if attempt.provider == "codex-repository":
+        from .release import verify
+        try:
+            verify(db, project, attempt.id)
+            verification = "Branch tests passed."
+        except Exception:
+            verification = "Branch verification pending. Check the test suite before integration."
     with db.read(project) as repos:
-        return HarnessResult(task=repos.tasks.get(task_id), branch=result.branch_ref, commit=result.commit_sha)
+        return HarnessResult(task=repos.tasks.get(task_id), branch=result.branch_ref, commit=result.commit_sha,
+                             verification=verification)

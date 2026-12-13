@@ -97,6 +97,35 @@ class SkillIntegrationTest(TestCase):
             enabled=enabled,
         ))
 
+    def test_account_instructions_require_current_safe_enabled_content(self):
+        from app.agents.context import instructions
+        from app.capabilities.skills import SkillScopeRequest
+
+        def loaded():
+            scope = SkillScopeRequest(snapshot_id=self.snapshot.id, ref=MAIN, commit_sha=self.snapshot.commit_sha)
+            return instructions(self.database, self.project.id, scope)
+
+        self.assertEqual(loaded(), {})
+        alpha, beta, _ = self.listing().entries
+        self.enable(alpha)
+        self.enable(beta)
+        current = loaded()
+        self.assertEqual(list(current), [beta.path])
+        self.assertEqual(current[beta.path]["hash"], beta.content_hash)
+        self.assertEqual(current[beta.path]["text"].splitlines(), BETA.splitlines())
+        from app.agents.chat import Conversation, Reply, chat
+        request = Conversation(snapshot_id=self.snapshot.id, ref=MAIN, commit_sha=self.snapshot.commit_sha,
+                               messages=({"role": "user", "text": "What skills are enabled?"},))
+        reply = Reply(message="Beta", action="none", task_id="", title="", acceptance=[])
+        with patch("app.agents.chat.codex_json", return_value=reply) as client:
+            result = chat(self.database, self.project.id, request)
+            self.assertEqual(result.skills, (beta.path,))
+            self.assertEqual(client.call_args.args[2]["skills"], current)
+        (self.repo / beta.path).write_text(BETA + "Changed instructions", encoding="utf8")
+        self.commit("Update skill")
+        self.snapshot = self.projects.branches(self.project.id).snapshots[0]
+        self.assertEqual(loaded(), {})
+
     def test_discovery_is_bounded_and_detail_redacts_lazily(self):
         view = self.listing()
         paths = [entry.path for entry in view.entries]

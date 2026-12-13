@@ -39,14 +39,25 @@ From **Source evidence**, show the exact excerpt and draft a bounded replacement
 
 Open **Project skills** to review committed `SKILL.md` files under `.agents/skills`, `.claude/skills`, `.codex/skills`, `.opencode/skills`, or `skills`. Each enabled selection is pinned to the reviewed content hash on that branch. A changed file needs a new review. Enabled skills are eligible for advisory ranking under the existing tool policy.
 
-## Run a task from the local Kanban board
+## Run Codex from the local Kanban board
 
-1. Start an approved plan with a committed Python or JavaScript module and a sibling test in the task’s **Planned paths**, one path per line. For example, use `math.py` and `test_math.py`. The local checker needs Docker with the `node:22-bookworm` image already available.
-2. Open a **Ready** coding task on its pinned branch. Choose **Codex** or **OpenCode** under **Harness**. New tasks created in the plan editor start with Codex. Existing selections stay unchanged.
-3. Click **Prepare** to list definitions and checks from the approved revision. Select a pair, then click **Run Codex** or **Run OpenCode**. This sends the title, acceptance criteria and selected definition to the account provider. Use only content you are authorized to share. Provider quotas, retention and costs apply. The CLI may retain local session data.
-4. After the isolated check passes, select **Review checked changes**. You can reopen the card later. **Reject proposal** leaves Git unchanged. **Commit to new branch** creates a local review branch and advances the task to testing. Integration is separate.
+1. Open the project board and select the branch. Use **Chat with Codex** to ask a question or create a task. For example, ask “Create a task to fix rounding in the invoice total and add a regression test.” Check the proposed title and acceptance criteria before choosing **Approve and create task**. You can also use **Plans** and leave planned paths empty.
+2. Open a ready coding task. Select **Codex** and click **Run Codex on repository**. The task runs in the background on its pinned commit. You can leave the card and come back. Only use this with repositories you are authorized to share with the provider.
+3. Select **Review checked changes**. Inspect every changed file, the tests and the skills included in the request. **Reject proposal** leaves Git unchanged. **Commit to new branch** creates a local review branch, then GraphSync checks the committed revision. Integration stays separate. **Recover interrupted run** is for a stopped worker after a local server restart.
 
-The backend must run under the signed-in desktop user with native clients on PATH. Codex uses the ChatGPT login and default model. OpenCode uses the saved OpenCode connection with `opencode/hy4-flash-free`. The adapters target Codex 0.177.1 and OpenCode 2.4.5. If an account is unavailable or out of quota, retry later or change the harness before retrying. Ollama runs only when selected. Hosted workspaces cannot run the local clients.
+Codex uses the existing ChatGPT login of the desktop user running GraphSync. Install the native Codex client on PATH and sign in once. Docker and the local `node:22-bookworm` image are needed for isolated tests. No Ollama service is involved in Codex runs. Hosted deployments cannot access the local worker. Provider quotas and retention apply.
+
+### Board chat and project skills
+
+Chat sends up to 12 recent messages, branch card metadata, selected acceptance criteria and eligible project skills. Conversation history stays in the open board view and resets on reload or branch change. Codex can propose creation, pause, resume, retry, cancel, switching to Codex and starting repository work. Confirm each proposal in chat. The scheduler checks the task version and state again.
+
+In **Project skills**, enable a committed `SKILL.md` on the selected branch. Chat and repository runs include up to six unchanged enabled instructions in path order within 16 KiB. Oversized, sensitive and stale instructions are skipped. Look for **Loaded skills** after a reply or in the review. This confirms inclusion in context. A model can still ignore an instruction. These settings are separate from personal skills installed outside the project.
+
+### Repository execution limits
+
+Codex receives the task, an eligible path inventory and bounded text from committed files. Planned paths help prioritize context. A repository run explicitly allows selecting other eligible source files. The worker can request more files, add files and propose edits across up to 24 files. It cannot delete files, modify existing recognized tests or use a host shell. Protected files, hidden directories, binaries, detected secrets and files over 64 KiB are excluded. Uncommitted edits stay private.
+
+GraphSync checks supported source syntax and runs discovered Python unittest and Node test files in a network-disabled container. No dependency installation or arbitrary project scripts run. A project requiring external packages or another runner may need manual verification. With no supported tests, the review shows static checks only and verification remains pending. No automatic merge, push or deployment occurs. The separate focused-file workflow remains available for other harnesses.
 
 For optional live testing, set `GRAPHSYNC_CODEX_SMOKE=1` for the live board Playwright suite, or `GRAPHSYNC_HARNESS_SMOKE=1` for the backend dual-client test. Both use disposable Git data and consume provider usage.
 

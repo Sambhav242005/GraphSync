@@ -13,6 +13,8 @@ import unittest
 from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
+from app.agents import repository
+from app.agents.chat import Conversation, Reply, chat
 from app.agents.board import execute, HarnessCommand
 from app.agents import workflow as operator
 from app.agents.dispatch import Job, apply_proposal, dispatch, history, recover, _exclusive
@@ -146,6 +148,58 @@ class LocalReview(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", approved.branch), approved.commit)
         self.assertEqual(self.git("rev-parse", "HEAD"), self.scope.commit_sha)
         self.assertEqual(approved.task.stage, "test")
+
+    def test_repository_without_paths_and_multi_file_review(self):
+        job = Job(uuid4(), PATH, "add", TEST)
+        plan = self.service.create_plan(self.project, PlanDraft(requirements="Math", tasks=(TaskDraft(
+            id=job.task, title="Fix addition", acceptance=("Sum a and b",), harness="codex"),)))
+        approved = self.service.approve_plan(self.project, plan.id, plan.version)
+        self.service.start_run(self.project, RunRequest(plan_id=plan.id, expected_version=approved.version), "auto")
+        task, scope = operator.ready(self.db, self.project, job.task)
+        def send(action, **kwargs):
+            return execute(self.db, self.project, job.task, HarnessCommand(
+                **scope.model_dump(), expected_version=task.version, harness="codex", action=action, **kwargs))
+
+        edit = repository.Edit(path=PATH, before="a - b", after="a + b")
+        new = repository.Edit(path="docs/math.md", before="", after="Addition returns the sum.")
+        with patch.object(repository, "codex_json", side_effect=[
+                repository.Turn(reads=[PATH], edits=[]), repository.Turn(reads=[], edits=[edit, new])]), \
+                patch.object(repository, "local_docker"), patch.object(repository, "_run_check", return_value={"exit_code": 0}):
+            task = send("repository").task
+        self.assertEqual(task.execution_state, "paused", task.blocker)
+        review = send("review")
+        self.assertIn("docs/math.md", review.patch)
+        self.assertIn(TEST, review.tests)
+        with self.assertRaises(Blocked):
+            send("approve", attempt_id=review.attempt_id, preview_hash="bad")
+        with patch.object(repository, "local_docker"), patch.object(repository, "_run_check", return_value={"exit_code": 0}):
+            result = send("approve", attempt_id=review.attempt_id, preview_hash=review.preview_hash)
+        self.assertEqual(result.task.execution_state, "completed", result.verification)
+        task = result.task
+        self.assertEqual(send("output").commit, result.commit)
+        self.assertIn("a + b", self.git("show", result.branch + ":math.js"))
+        self.assertIn("sum", self.git("show", result.branch + ":docs/math.md"))
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.scope.commit_sha)
+
+    def test_repository_denies_hidden_and_escaping_paths(self):
+        for path in ("../secret.js", ".git/config", ".env", "skills/internal/SKILL.md", "src/credentials.json",
+                     "lib/config.py", "LIB", "out/link.js", "link.js/nested.js"):
+            with self.assertRaises(Blocked, msg=path):
+                repository.apply_edits({}, {"lib/config.py", "out/link.js", "link.js"}, {},
+                                       [repository.Edit(path=path, before="", after="text")])
+
+    def test_chat_is_advisory_and_branch_bound(self):
+        task, scope = operator.ready(self.db, self.project, self.task)
+        request = Conversation(**scope.model_dump(), messages=({"role":"user", "text":"Pause this task"},),
+                               selected=self.task)
+        reply = Reply(message="Please confirm.", action="pause", task_id=str(self.task), title="", acceptance=[])
+        with patch("app.agents.chat.codex_json", return_value=reply):
+            response = chat(self.db, self.project, request)
+            self.assertEqual(response.version, task.version)
+            self.assertEqual(response.action, "pause")
+            with self.assertRaises(Blocked):
+                chat(self.db, self.project, request.model_copy(update={"selected": uuid4()}))
+        self.assertEqual(operator.ready(self.db, self.project, self.task)[0], task)
 
     def test_feature_dispatch_uses_run_branch_pin(self):
         self.git("switch", "-c", "feature")

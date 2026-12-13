@@ -254,3 +254,7 @@ export function harnessCommand(project: string, task: string, input: components[
     `${projectPath(project)}/tasks/${encodeURIComponent(task)}/harness`, undefined, input,
   );
 }
+
+export function boardChat(project: string, input: components["schemas"]["Conversation"]) {
+  return request<components["schemas"]["ChatResult"]>(`${projectPath(project)}/chat`, undefined, input);
+}

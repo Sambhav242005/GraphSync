@@ -46,12 +46,27 @@ def _suite(root, sha, required_test):
 
 
 def _report(db, project, snapshot, attempt_id, root, test):
-    result, tests = _suite(root, snapshot.commit_sha, test)
+    with db.read(project) as repos:
+        attempt = _owned(repos, attempt_id)
+        proposal = repos.local_proposals.get(attempt_id)
+    if attempt.provider == "codex-repository":
+        from .repository import inventory, check as check_repository, digest
+        _, files = inventory(root, snapshot.commit_sha)
+        changes = json.loads(proposal.replacement)
+        if digest(changes) != proposal.content_hash or any(files.get(p) != v for p, v in changes.items()):
+            raise Blocked("The reviewed files changed before verification.")
+        tests, checks = check_repository(files, changes)
+        if not checks:
+            raise Blocked("No supported test suite found. Manual verification is required.")
+        result = {"exit_code": 0, "checks": checks}
+    else:
+        result, tests = _suite(root, snapshot.commit_sha, test)
     summary = {"kind": "local_suite", "attempt": str(attempt_id), "commit": snapshot.commit_sha,
                "tests": tests, "result": {k: v for k, v in result.items() if k not in {"stdout", "stderr"}}}
     record = KnowledgeIntake(db, project).ingest(KnowledgeSubmission(
         snapshot_id=snapshot.id, ref=snapshot.ref, kind="log", content=json.dumps(summary, sort_keys=True)))
-    print(json.dumps({**summary, "evidence": str(record.evidence.id)}))
+    if attempt.provider != "codex-repository":
+        print(json.dumps({**summary, "evidence": str(record.evidence.id)}))
     if result["exit_code"]:
         print(json.dumps({"stdout": result["stdout"], "stderr": result["stderr"]}))
     check = CommandResult(state="timed_out" if result["exit_code"] == 124 else "exited",
@@ -92,9 +107,22 @@ def verify(db, project, attempt_id):
 
 def _diff(db, repo, proposal, candidate):
     with db.read(repo.id) as repos:
-        path = repos.evidence.get(proposal.source_id).span.path
+        repository = _owned(repos, proposal.attempt_id).provider == "codex-repository"
+        if not repository:
+            path = repos.evidence.get(proposal.source_id).span.path
     git = GitSource(Path(repo.repo_root))
     changes = git.changes(candidate.expected_target_sha, candidate.candidate_sha, max_bytes=8192)
+    if repository:
+        from .repository import inventory, diff, digest
+        updates = json.loads(proposal.replacement)
+        if (digest(updates) != proposal.content_hash or any(c.status not in {"A", "M"} for c in changes)
+                or {c.path.decode() for c in changes} != set(updates)):
+            raise Blocked("The candidate file list changed.")
+        _, before = inventory(repo.repo_root, candidate.expected_target_sha)
+        _, after = inventory(repo.repo_root, candidate.candidate_sha)
+        if any(after.get(p) != text for p, text in updates.items()):
+            raise Blocked("The candidate differs from the reviewed proposal.")
+        return diff(before, updates).splitlines()
     if len(changes) != 1 or changes[0].status != "M" or changes[0].path != path.encode():
         raise Blocked("Candidate must modify only the reviewed file")
     before, after = [read_source(repo.repo_root, sha, path, 65536).text

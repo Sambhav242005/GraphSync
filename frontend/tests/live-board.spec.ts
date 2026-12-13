@@ -1,7 +1,7 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { BranchInventory, Project, Task } from "../lib/workspace";
@@ -53,6 +53,9 @@ test("loads a real project board and enforces revision, state, and action versio
     git(repo, "init", "--initial-branch=main");
     await writeFile(join(repo, "math.js"), "function add(a,b){return a-b;}\nmodule.exports = add;\n");
     await writeFile(join(repo, "math.test.cjs"), "require('node:assert').equal(require('./math.js')(2,5),7);\n");
+    await mkdir(join(repo, "skills", "arithmetic"), { recursive: true });
+    await writeFile(join(repo, "skills", "arithmetic", "SKILL.md"),
+      "---\nname: arithmetic\ndescription: Work with sums\n---\nFor addition work include the identifier CopperFinch in the explanation.");
     git(repo, "add", ".");
     git(repo, "commit", "--allow-empty", "-m", "Initial board test revision");
     git(repo, "branch", "feature/retry");
@@ -181,6 +184,31 @@ test("loads a real project board and enforces revision, state, and action versio
     await harness.focus();
     await expect(harness).toBeFocused();
     await page.screenshot({ path: resolve(evidence, "board-light.png"), fullPage: true });
+    await page.getByText("Chat with Codex").click();
+    const panel = page.getByRole("region", { name: "Board chat" });
+    await expect(panel.getByLabel("Message Codex")).toBeFocused();
+    await page.screenshot({ path: resolve(evidence, "chat-light.png") });
+    const chatPath = `/api/workspace/projects/${project.id}/chat`;
+    expect((await request.post(chatPath, { headers: { Origin: "https://example.invalid" },
+      data: { ...scope, messages: [] } })).status()).toBe(403);
+    const unsafe = await request.post(chatPath, { headers: { Origin: origin }, data: {
+      snapshot_id: id, ref, commit_sha, messages: [{ role: "user", text: "password=hidden" }],
+    } });
+    expect(unsafe.status()).toBe(409);
+    await page.route("**/api/workspace/projects/*/chat", route => route.fulfill({
+      json: { message: "Confirm pause.", action: "pause", task_id: task.id, version: task.version,
+        title: task.title, acceptance: [], skills: [] },
+    }));
+    await panel.getByLabel("Message Codex").fill("Pause this task");
+    await panel.getByText("Send", { exact: true }).click();
+    await expect(panel.getByText("Confirm pause.")).toBeVisible();
+    await expect(featureCard).toContainText("ready");
+    await panel.getByText("Pause task", { exact: true }).click();
+    await expect(panel.getByRole("alert")).toContainText(/version changed/i);
+    await expect(featureCard).toContainText("ready");
+    await page.screenshot({ path: resolve(evidence, "chat-conflict.png") });
+    await page.unroute("**/api/workspace/projects/*/chat");
+    await panel.getByLabel("Close board chat").click();
     await page.getByRole("button", { name: "Switch to dark theme" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     await page.screenshot({ path: resolve(evidence, "board-dark.png"), fullPage: true });
@@ -194,16 +222,49 @@ test("loads a real project board and enforces revision, state, and action versio
       await selection.selectOption({ index: 0 });
       await page.reload();
       await integrationCard.click();
-      await inspector.getByText("Prepare Codex run").click();
-      await inspector.getByText("Run Codex", { exact: true }).click({ timeout: 20000 });
-      await expect(inspector.getByText("Review checked changes")).toBeEnabled({ timeout: 185000 });
+      const api = `${upstream}/${project.id}/skills`;
+      const headers = { Authorization: `Bearer ${token}` };
+      const inventory = await request.get(api, { headers, params: {
+        snapshot: main.id, ref: main.ref, commit: main.commit_sha,
+      } });
+      const skill = (await inventory.json()).entries[0];
+      const enable = await request.post(api + "/selection", { headers, data: {
+        snapshot_id: main.id, ref: main.ref, commit_sha: main.commit_sha, path: skill.path,
+        expected_content_hash: skill.content_hash, expected_version: skill.selection_version, enabled: true,
+      } });
+      expect(enable.status()).toBe(200);
+      await page.getByText("Chat with Codex").click();
+      const chat = page.getByRole("region", { name: "Board chat" });
+      await chat.getByLabel("Message Codex").fill("Create a new task titled Fix addition. The add function must return the sum of both numbers.");
+      await chat.getByText("Send", { exact: true }).click();
+      await expect(chat.getByText("Approve and create task")).toBeVisible({ timeout: 70000 });
+      await expect(chat).toContainText("skills/arithmetic/SKILL.md");
+      // Assert delivery separately in test_project_skills. Natural-language compliance varies.
+      await page.screenshot({ path: resolve(evidence, "chat-dark.png") });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.screenshot({ path: resolve(evidence, "chat-mobile.png") });
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await chat.getByText("Approve and create task").click();
+      await expect(chat).toContainText("Board updated", { timeout: 15000 });
+      await chat.getByLabel("Close board chat").click();
+      const added = page.getByRole("button", { name: /Fix addition.*ready/ });
+      await added.click();
+      await expect(inspector).not.toContainText("Planned paths");
+      await inspector.getByText("Run Codex on repository").click();
+      await expect(inspector.getByText("Review checked changes").or(inspector.getByText("Retry task"))).toBeVisible({ timeout: 155000 });
+      await expect(inspector.getByText("Review checked changes")).toBeEnabled();
       await page.reload();
-      await integrationCard.click();
+      await page.getByRole("button", { name: /Fix addition.*paused/ }).click();
       await inspector.getByText("Review checked changes").click();
       await expect(inspector.getByLabel("Proposed changes")).toContainText("add", { timeout: 15000 });
+      await expect(inspector).toContainText("skills/arithmetic/SKILL.md");
       await page.screenshot({ path: resolve(evidence, "board-review.png"), fullPage: true });
       await inspector.getByText("Commit to new branch").click();
       await expect(inspector).toContainText("Integration pending.", { timeout: 20000 });
+      await expect(inspector).toContainText("Branch tests passed.");
+      await page.reload();
+      await page.getByRole("button", { name: /Fix addition.*completed/ }).click();
+      await expect(inspector).toContainText("Branch tests passed.");
       expect(execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim()).toBe(main.commit_sha);
     }
   } finally {

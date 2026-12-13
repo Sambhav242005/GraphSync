@@ -71,7 +71,10 @@ _BOOT = """
 const fs = require('node:fs');
 const {spawnSync} = require('node:child_process');
 const {files, tests, python} = JSON.parse(fs.readFileSync(0,'utf8'));
-for (const [name, text] of Object.entries(files)) fs.writeFileSync(name, text, {flag:'wx'});
+for (const [name, text] of Object.entries(files)) {
+  fs.mkdirSync(require('node:path').dirname(name), {recursive:true});
+  fs.writeFileSync(name, text, {flag:'wx'});
+}
 const r = spawnSync(python ? '/usr/bin/python3' : process.execPath,
                     python ? ['-B', '-m', 'unittest', ...tests] : ['--test', ...tests],
                     {timeout:15000,killSignal:'SIGKILL',maxBuffer:262144});

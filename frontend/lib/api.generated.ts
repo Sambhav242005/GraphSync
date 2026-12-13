@@ -90,6 +90,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Board Chat */
+        post: operations["board_chat_api_v1_projects__project_id__chat_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/tasks/{task_id}/harness": {
         parameters: {
             query?: never;
@@ -484,6 +501,42 @@ export interface components {
             /** Human Checkout Dirty */
             human_checkout_dirty: boolean;
         };
+        /** ChatResult */
+        ChatResult: {
+            /** Message */
+            message: string;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "none" | "create" | "pause" | "resume" | "cancel" | "retry" | "codex" | "run";
+            /** Task Id */
+            task_id: string | null;
+            /** Version */
+            version: number | null;
+            /** Title */
+            title: string;
+            /** Acceptance */
+            acceptance: string[];
+            /** Skills */
+            skills: string[];
+        };
+        /** Conversation */
+        Conversation: {
+            /**
+             * Snapshot Id
+             * Format: uuid
+             */
+            snapshot_id: string;
+            /** Ref */
+            ref: string;
+            /** Commit Sha */
+            commit_sha: string;
+            /** Messages */
+            messages: components["schemas"]["Message"][];
+            /** Selected */
+            selected?: string | null;
+        };
         /** Evidence */
         Evidence: {
             /**
@@ -827,7 +880,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "options" | "run" | "review" | "approve" | "reject";
+            action: "options" | "run" | "review" | "approve" | "reject" | "repository" | "recover" | "output";
             /** Expected Version */
             expected_version: number;
             /**
@@ -855,6 +908,16 @@ export interface components {
             attempt_id?: string | null;
             /** Preview Hash */
             preview_hash?: string | null;
+            /**
+             * Skills
+             * @default []
+             */
+            skills: string[];
+            /**
+             * Tests
+             * @default []
+             */
+            tests: string[];
             /** Patch */
             patch?: string | null;
             /** Test */
@@ -863,6 +926,8 @@ export interface components {
             branch?: string | null;
             /** Commit */
             commit?: string | null;
+            /** Verification */
+            verification?: string | null;
         };
         /** Health */
         Health: {
@@ -922,6 +987,16 @@ export interface components {
          */
         IntegrationState: "pending" | "proposed" | "checking" | "blocked" | "verified" | "merged";
         JsonValue: unknown;
+        /** Message */
+        Message: {
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "user" | "assistant";
+            /** Text */
+            text: string;
+        };
         /** NoteOriginal */
         NoteOriginal: {
             /**
@@ -2147,6 +2222,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Task"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    board_chat_api_v1_projects__project_id__chat_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Conversation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatResult"];
                 };
             };
             /** @description Unauthorized */

@@ -47,7 +47,7 @@ class LocalProposal(Contract):
     source_id: UUID
     content_hash: ContentHash
     preview_hash: ContentHash
-    replacement: Annotated[str, Field(min_length=1, max_length=8192, repr=False)]
+    replacement: Annotated[str, Field(min_length=1, max_length=524288, repr=False)]
     test_path: RepoPath
 
 

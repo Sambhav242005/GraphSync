@@ -5,11 +5,12 @@ import os
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.agents.board import HarnessCommand, HarnessResult, execute
 from app.agents.local import Blocked
+from app.agents.chat import ChatResult, Conversation, chat
 from app.contracts.domain import ApiError, BranchRef, CommitSha, Project, Task
 from app.projects.models import (
     Board, BranchList, Plan, PlanDraft, PlanEdit, ProjectClone, ProjectRegistration, RunRequest, TaskAction, VersionRequest,
@@ -84,13 +85,26 @@ def task_action(project_id: UUID, task_id: UUID, action: TaskAction, service: Se
     return service.task_action(project_id, task_id, action)
 
 
-@router.post("/{project_id}/tasks/{task_id}/harness")
-def harness(project_id: UUID, task_id: UUID, command: HarnessCommand, request: Request) -> HarnessResult:
+def _local(request: Request):
     if (os.getenv("GRAPHSYNC_HOSTED") == "1" or os.getenv("GRAPHSYNC_PUBLIC_ORIGIN")
             or not request.client or request.client.host not in {"127.0.0.1", "::1"}):
         raise ProjectError("local_only", "Harness runs require the local workspace.", status=403)
+
+
+@router.post("/{project_id}/chat")
+def board_chat(project_id: UUID, conversation: Conversation, request: Request) -> ChatResult:
+    _local(request)
     try:
-        return execute(request.app.state.database, project_id, task_id, command)
+        return chat(request.app.state.database, project_id, conversation)
+    except Blocked as error:
+        raise ProjectError("chat_blocked", str(error)) from None
+
+
+@router.post("/{project_id}/tasks/{task_id}/harness")
+def harness(project_id: UUID, task_id: UUID, command: HarnessCommand, request: Request, background: BackgroundTasks) -> HarnessResult:
+    _local(request)
+    try:
+        return execute(request.app.state.database, project_id, task_id, command, background)
     except Blocked as error:
         raise ProjectError("harness_blocked", str(error)) from None
 

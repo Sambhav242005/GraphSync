@@ -67,6 +67,6 @@ class AccountClients(unittest.TestCase):
         for host, hosted in [("127.0.0.1", "1"), ("192.0.2.1", "0")]:
             request.client.host = host
             with patch.dict(os.environ, GRAPHSYNC_HOSTED=hosted), self.assertRaises(ProjectError) as error:
-                harness(uuid4(), uuid4(), Mock(), request)
+                harness(uuid4(), uuid4(), Mock(), request, Mock())
             self.assertEqual(error.exception.status, 403)
         self.runner.assert_not_called()

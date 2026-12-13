@@ -37,7 +37,7 @@ function routeFor(path: string[], method: string): string | null {
       projectIdPattern.test(recordId) && (action === "actions" || action === "harness")) {
     return `projects/${projectId}/tasks/${recordId}/${action}`;
   }
-  if (method === "POST" && path.length === 3 && (resource === "plans" || resource === "runs")) {
+  if (method === "POST" && path.length === 3 && (resource === "plans" || resource === "runs" || resource === "chat")) {
     return `projects/${projectId}/${resource}`;
   }
   if (resource === "skills") {
@@ -81,7 +81,8 @@ async function forward(request: Request, context: Context) {
   const endpoint = routeFor((await context.params).path, request.method);
   if (!endpoint) return fail(404, "workspace_route_unavailable", "Workspace route unavailable.");
 
-  if (endpoint.endsWith("/harness") && (process.env.GRAPHSYNC_PUBLIC_ORIGIN || process.env.GRAPHSYNC_HOSTED === "1")) {
+  const localWorker = endpoint.endsWith("/harness") || endpoint.endsWith("/chat");
+  if (localWorker && (process.env.GRAPHSYNC_PUBLIC_ORIGIN || process.env.GRAPHSYNC_HOSTED === "1")) {
     return fail(403, "local_only", "Harness runs require the local workspace.");
   }
   const token = process.env.GRAPHSYNC_API_TOKEN;
@@ -97,7 +98,7 @@ async function forward(request: Request, context: Context) {
   const isGraphIndex = endpoint.endsWith("/knowledge/graph/index");
   const isSkills = endpoint.includes("/skills");
   const isSkillDetail = endpoint.endsWith("/skills/detail");
-  const timeout = endpoint.endsWith("/harness") ? 280_000 : endpoint === "projects/clone" ? 100_000 : isGraphIndex ? 60_000 : 10_000;
+  const timeout = localWorker ? 280_000 : endpoint === "projects/clone" ? 100_000 : isGraphIndex ? 60_000 : 10_000;
   const headers = new Headers({
     Authorization: `Bearer ${token}`,
     Accept: isEvents ? "text/event-stream" : "application/json",
