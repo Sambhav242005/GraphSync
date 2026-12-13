@@ -53,6 +53,14 @@ class Workers:
             "SELECT count(*) FROM attempts WHERE provider='codex-repository' AND state IN ('queued','running')"
         ).fetchone()[0]
 
+    def pending_input(self, ref, exclude_task):
+        return bool(self.db.execute(
+            """SELECT 1 FROM attempts a JOIN snapshots s
+               ON a.project_id=s.project_id AND s.id=a.snapshot_id
+               WHERE a.project_id=? AND s.ref=? AND a.task_id<>?
+               AND a.provider='codex-repository' AND a.state IN ('queued','running','paused') LIMIT 1""",
+            (self.project, ref, str(exclude_task))).fetchone())
+
     def save(self, attempt, payload):
         self.db.execute(
             """INSERT INTO worker_checkpoints VALUES (?,?,?,?,?)

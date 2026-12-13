@@ -12,12 +12,14 @@ from app.contracts.ports import CommandResult, VerificationResult
 from app.ingestion.git_source import GitSource
 from app.knowledge.intake import KnowledgeIntake
 from app.knowledge.types import KnowledgeSubmission
+from app.projects.service import _committed_snapshot
 from app.scheduler import Scheduler
 from app.workspace.merge import MergeApproval, MergeQueue
 
 from .dispatch import _exclusive, _owned
 from .local import Blocked, check_suite
-from .manifests import review_current
+from .manifests import intent, review_current
+from .workflow import approved_lineage
 from .project_checks import CheckFailed
 from .verification import Trace, VerificationService
 
@@ -140,6 +142,10 @@ def verify(db, project, attempt_id, *, expected=None):
         return Scheduler(db).record_verification(project, task.id, report, expected_version=task.version)
 
 
+class CandidateMismatch(Blocked):
+    """Git combined changes beyond the approved file contents."""
+
+
 def _diff(db, repo, proposal, candidate):
     with db.read(repo.id) as repos:
         repository = _owned(repos, proposal.attempt_id).provider == "codex-repository"
@@ -152,11 +158,11 @@ def _diff(db, repo, proposal, candidate):
         updates = json.loads(proposal.replacement)
         if (digest(updates) != proposal.content_hash or any(c.status not in {"A", "M"} for c in changes)
                 or {c.path.decode() for c in changes} != set(updates)):
-            raise Blocked("The candidate file list changed.")
+            raise CandidateMismatch("The candidate file list changed.")
         _, before = inventory(repo.repo_root, candidate.expected_target_sha)
         _, after = inventory(repo.repo_root, candidate.candidate_sha)
         if any(after.get(p) != text for p, text in updates.items()):
-            raise Blocked("The candidate differs from the reviewed proposal.")
+            raise CandidateMismatch("The candidate differs from the reviewed proposal.")
         return diff(before, updates).splitlines()
     if len(changes) != 1 or changes[0].status != "M" or changes[0].path != path.encode():
         raise Blocked("Candidate must modify only the reviewed file")
@@ -179,6 +185,21 @@ def _queue(db, repo, owned=None):
     return MergeQueue(db, repo.id, db.path.parent / "merge" / str(repo.id), owned_integration_ref=owned)
 
 
+def _checked_target(repos, task, attempt, target):
+    if attempt.provider != "codex-repository":
+        return
+    base = repos.snapshots.get(attempt.snapshot_id)
+    if base.ref != task.target_ref:
+        raise Blocked("The original task branch does not match the merge target.")
+    approved_lineage(repos, task.target_ref, base.commit_sha, target)
+    if base.commit_sha != target:
+        head = _committed_snapshot(task.project_id, task.target_ref, target)
+        _, previous = intent(repos, base, task)
+        _, active = intent(repos, head, task)
+        if {f.id for f in active} - {f.id for f in previous}:
+            raise Blocked("The new target has additional requirements. Start a new task on that revision.")
+
+
 def candidate_for(db, project, attempt_id, *, expected=None, target_sha=None):
     _, task, _, _ = _load(db, project, attempt_id)
     with _exclusive(db, task.id):
@@ -196,26 +217,34 @@ def candidate_for(db, project, attempt_id, *, expected=None, target_sha=None):
         target = GitSource(Path(repo.repo_root)).ref_head(repo.integration_ref)
         if target_sha is not None and target_sha != target:
             raise Blocked("Integration target changed. Refresh branches.")
+        with db.read(project) as repos:
+            _checked_target(repos, task, repos.attempts.get(attempt_id), target)
+            link = repos.local_candidates.latest(attempt_id)
+            candidate = repos.merge_candidates.get(link.candidate_id) if link else None
+        if task.integration_state not in {Integration.PENDING, Integration.BLOCKED}:
+            if not candidate:
+                raise Blocked("No candidate associated with this task")
+            if candidate.expected_target_sha != target and candidate.state in {"checking", "verified", "approved"}:
+                candidate = queue.supersede(candidate)
+                task = _transition(db, task, candidate, Integration.BLOCKED, candidate.reason)
         if task.integration_state in {Integration.PENDING, Integration.BLOCKED}:
             candidate = queue.prepare(source.id, target)
             task = _transition(db, task, candidate, Integration.PROPOSED)
-        else:
-            with db.read(project) as repos:
-                link = repos.local_candidates.latest(attempt_id)
-                if not link:
-                    raise Blocked("No candidate associated with this task")
-                candidate = repos.merge_candidates.get(link.candidate_id)
         if candidate.state in {"blocked", "stale"}:
             _transition(db, task, candidate, Integration.BLOCKED, candidate.reason)
             return candidate
         if task.integration_state == Integration.PROPOSED:
             task = _transition(db, task, candidate, Integration.CHECKING)
         if candidate.state == "checking":
-            _diff(db, repo, proposal, candidate)
-            with db.read(project) as repos:
-                scope = repos.snapshots.get(candidate.candidate_snapshot_id)
-            report = _report(db, project, scope, attempt_id, repo.repo_root, proposal.test_path)
-            candidate = queue.record_checks(candidate.id, candidate.version, report)
+            try:
+                _diff(db, repo, proposal, candidate)
+            except CandidateMismatch:
+                candidate = queue.block_unreviewed(candidate.id, candidate.version)
+            else:
+                with db.read(project) as repos:
+                    scope = repos.snapshots.get(candidate.candidate_snapshot_id)
+                report = _report(db, project, scope, attempt_id, repo.repo_root, proposal.test_path)
+                candidate = queue.record_checks(candidate.id, candidate.version, report)
         if task.integration_state == Integration.CHECKING:
             if candidate.state == "verified":
                 _transition(db, task, candidate, Integration.VERIFIED)
@@ -260,7 +289,10 @@ def publish(db, project, candidate_id, owned_ref, confirm, *, expected=None):
             def guard(repos):
                 if repos.tasks.get(task.id) != task or repos.local_candidates.latest(link.attempt_id) != link:
                     raise Blocked("The approved task or candidate changed.")
+                if repos.workers.pending_input(owned_ref, task.id):
+                    raise Blocked("Finish or dismiss the other active workers and review their proposals before merging.")
                 attempt = repos.attempts.get(link.attempt_id)
+                _checked_target(repos, task, attempt, candidate.expected_target_sha)
                 if attempt.context_manifest_id:
                     receipt = repos.contexts.get(attempt.context_manifest_id)
                     if not receipt or receipt.attempt_id != attempt.id:

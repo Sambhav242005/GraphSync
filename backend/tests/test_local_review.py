@@ -790,6 +790,156 @@ class LocalReview(unittest.TestCase):
             self.assertIn(disconnected[0], sessions)
         self.assertEqual(self.git("rev-parse", "HEAD"), self.scope.commit_sha)
 
+    def test_managed_parallel_tasks_merge_successive_verified_targets(self):
+        self.parallel_integration()
+
+    def test_parallel_conflict_remains_blocked_for_a_repair(self):
+        self.parallel_integration(conflict=True)
+
+    def test_clean_git_merge_cannot_publish_unreviewed_content_in_a_shared_file(self):
+        self.parallel_integration(overlap=True)
+
+    @unittest.skipUnless(os.getenv("GRAPHSYNC_MANAGED_SMOKE") == "1", "Signed-in Codex and Docker opt-in")
+    def test_signed_in_parallel_managed_tasks(self):
+        self.parallel_integration(live=True)
+
+    def parallel_integration(self, *, conflict=False, overlap=False, live=False):
+        shared = "// multiply here\n" + "".join(f"// line {n}\n" for n in range(12)) + "// subtract here\n"
+        (self.root / PATH).write_text(SOURCE.replace("a - b", "a + b") + (shared if overlap else ""))
+        self.git("add", PATH)
+        self.git("commit", "-m", "Green baseline")
+        initial = self.git("rev-parse", "HEAD")
+        db = Database(self.root.parent / "parallel.sqlite3")
+        db.migrate()
+        service = ProjectService(db)
+        project = service.register(ProjectRegistration(
+            repo_root=str(self.root), integration_ref=REF, goal="Arithmetic", managed_integration=True)).project
+        target = project.integration_ref
+        a, b, child = uuid4(), uuid4(), uuid4()
+        drafts = (
+            TaskDraft(id=a, title="Multiply integers", harness="codex", acceptance=(
+                "Create multiply.js exporting a CommonJS function that returns the product of two numbers. "
+                "Add focused tests in multiply.test.cjs. Leave other files alone.",)),
+            TaskDraft(id=b, title="Subtract integers", harness="codex", acceptance=(
+                "Create subtract.js exporting a CommonJS function that subtracts the second number from the first. "
+                "Add focused tests in subtract.test.cjs. Leave other files alone.",)),
+            TaskDraft(id=child, title="Document arithmetic", harness="codex", dependency_ids=(a, b),
+                      acceptance=("Add docs/arithmetic.md explaining the new modules.",)))
+        plan = service.create_plan(project.id, PlanDraft(requirements="Independent arithmetic helpers", tasks=drafts))
+        approved = service.approve_plan(project.id, plan.id, plan.version)
+        service.start_run(project.id, RunRequest(plan_id=plan.id, expected_version=approved.version), "parallel")
+
+        def scope():
+            head = next(s for s in service.branches(project.id).snapshots if s.ref == target)
+            return dict(snapshot_id=head.id, ref=target, commit_sha=head.commit_sha)
+
+        def send(task_id, action, **fields):
+            with db.read(project.id) as repos:
+                version = repos.tasks.get(task_id).version
+            return execute(db, project.id, task_id, HarnessCommand(
+                **scope(), action=action, expected_version=version, harness="codex", **fields))
+
+        def queue(action="inspect", expected=None):
+            return manage(db, project.id, QueueCommand(
+                **scope(), action=action, expected=expected, all_branches=False))
+
+        def branch(task_id):
+            reviewed = send(task_id, "review")
+            output = send(task_id, "approve", attempt_id=reviewed.attempt_id, preview_hash=reviewed.preview_hash)
+            self.assertEqual(output.task.stage, "optimize", output.verification)
+            return reviewed.attempt_id
+
+        def merge(task_id, candidate):
+            return send(task_id, "merge", attempt_id=candidate.attempt_id,
+                        candidate_id=candidate.candidate_id, candidate_sha=candidate.candidate_sha).task
+
+        both = Barrier(2, timeout=30)
+        native = repository.codex_json
+
+        def work(schema, prompt, content, *, session):
+            if not session.thread_id and content["task"] != "Document arithmetic":
+                both.wait()
+            if live:
+                return native(schema, prompt, content, session=session)
+            name = {"Multiply integers": "multiply", "Subtract integers": "subtract"}.get(content["task"])
+            if not name:
+                path, text = "docs/arithmetic.md", "Multiplication and subtraction"
+            else:
+                path = ("multiply" if conflict else name) + ".js"
+                text = "module.exports = (a, b) => " + ("a * b" if name == "multiply" else "a - b") + ";\n"
+            if overlap:
+                return schema(question="", reads=[], edits=[
+                    repository.Edit(path=PATH, before=f"// {name} here", after=f"// {name} operation")])
+            return schema(question="", reads=[], edits=[repository.Edit(path=path, before="", after=text)])
+
+        self.enterContext(patch.object(repository, "codex_json", side_effect=work))
+        if not live:
+            self.enterContext(patch.object(repository, "local_docker"))
+            self.enterContext(patch.object(repository, "_run_check", return_value={"exit_code": 0}))
+        pool = WorkerPool(db)
+        self.addCleanup(pool.close)
+        queue("schedule", queue().revision)
+        pool.tick()
+        if len(pool.jobs) != 2:
+            both.abort()
+        self.assertEqual({key[1] for key in pool.jobs}, {a, b})
+        for future in pool.jobs.values():
+            future.result(timeout=180)
+        with db.read(project.id) as repos:
+            self.assertEqual({repos.tasks.get(key).execution_state for key in (a, b)}, {"paused"})
+            self.assertEqual(repos.tasks.get(child).execution_state, "queued")
+        first = branch(a)
+        ca = send(a, "candidate", attempt_id=first)
+        with self.assertRaisesRegex(Blocked, "other.*(review|proposal)"):
+            merge(a, ca)
+        self.assertEqual(self.git("rev-parse", target), initial)
+        second = branch(b)
+        cb = send(b, "candidate", attempt_id=second)
+        self.assertEqual(cb.task.integration_state, "verified")
+        self.assertEqual(merge(a, ca).stage, "done")
+        pool.tick()
+        self.assertFalse(pool.jobs)
+        with self.assertRaises(Blocked):
+            merge(b, cb)
+        if not live:
+            outside = self.git("commit-tree", initial + "^{tree}", "-p", ca.candidate_sha, "-m", "External change")
+            self.git("update-ref", target, outside, ca.candidate_sha)
+            with self.assertRaisesRegex(Blocked, "outside approved merges"):
+                send(b, "candidate", attempt_id=second)
+            self.git("update-ref", target, ca.candidate_sha, outside)
+        updated = send(b, "candidate", attempt_id=second)
+        if conflict or overlap:
+            self.assertEqual(updated.task.integration_state, "blocked")
+            self.assertIn("conflict" if conflict else "reviewed proposal", updated.task.blocker)
+            self.assertEqual(self.git("rev-parse", target), ca.candidate_sha)
+            self.assertEqual(self.git("rev-parse", "HEAD"), initial)
+            return
+        self.assertNotEqual(cb.candidate_id, updated.candidate_id)
+        self.assertNotEqual(cb.candidate_sha, updated.candidate_sha)
+        self.assertIn("subtract.js", updated.patch)
+        self.assertNotIn("multiply.js", updated.patch)
+        with db.read(project.id) as repos:
+            self.assertEqual(repos.merge_candidates.get(cb.candidate_id).state, "stale")
+            record = repos.merge_candidates.get(updated.candidate_id)
+            self.assertEqual(record.expected_target_sha, ca.candidate_sha)
+            checked, = repos.verification.recent(repos.snapshots.get(record.candidate_snapshot_id))
+            self.assertEqual((checked.state, checked.phase, checked.reused_from), ("passed", "candidate", None))
+        with self.assertRaises(Blocked):
+            merge(b, cb)
+        self.assertEqual(merge(b, updated).stage, "done")
+        for name in ("multiply.js", "subtract.js"):
+            self.assertIn("exports", self.git("show", target + ":" + name))
+        self.assertEqual(self.git("rev-parse", "HEAD"), initial)
+        self.assertFalse(self.git("status", "--porcelain"))
+        pool.tick()
+        pending, = pool.jobs.values()
+        pending.result(timeout=180)
+        with db.read(project.id) as repos:
+            attempt, = repos.attempts.for_task(child)
+            self.assertEqual(attempt.state, "paused", repos.tasks.get(child).blocker)
+            self.assertEqual(repos.snapshots.get(attempt.snapshot_id).commit_sha, updated.candidate_sha)
+            self.assertFalse(repos.workers.queue())
+
     def test_board_managed_integration_requires_exact_approval(self):
         self.managed_integration()
 

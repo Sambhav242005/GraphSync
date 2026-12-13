@@ -158,13 +158,14 @@ class WorkerPool:
                         return
                 if not queue or repos.workers.occupied() >= 2:
                     continue
-            # A managed target must integrate a checked change before another scheduled
-            # writer starts there. Independent feature refs may work in parallel.
+            # Compute independent proposals on the same immutable input. Stop admitting
+            # more workers while that batch awaits a decision or local integration.
             busy = {t.target_ref for t in tasks.values()
                     if (t.target_ref == repo.integration_ref and t.target_ref.startswith("refs/heads/factory/integration/") and
-                     (t.execution_state == "running" or
-                      t.blocker in ("Checked proposal awaiting local review", repository.AWAITING) or
-                      t.stage == "test" or (t.stage == "optimize" and t.execution_state == "completed")))}
+                     (t.blocker in ("Checked proposal awaiting local review", repository.AWAITING) or
+                      (t.stage == "test" and t.execution_state == "ready") or
+                      (t.stage == "optimize" and t.execution_state == "completed"
+                       and t.integration_state != "blocked")))}
             for entry in queue:
                 if self.stop.is_set() or len(self.jobs) >= 2:
                     return
@@ -174,8 +175,6 @@ class WorkerPool:
                         or key in self.jobs or task.target_ref in busy):
                     continue
                 self.jobs[key] = self.executor.submit(self._dispatch, repo.id, task, entry)
-                if task.target_ref == repo.integration_ref and task.target_ref.startswith("refs/heads/factory/integration/"):
-                    busy.add(task.target_ref)
 
     def _dispatch(self, project, task, entry):
         try:
@@ -187,7 +186,7 @@ class WorkerPool:
             repository.start(self.db, task, scope, None, ticket=entry.ticket)
             return
         except SchedulerError as error:
-            if error.code in ("workers_busy", "ticket_changed"):
+            if error.code in ("workers_busy", "ticket_changed", "target_advancing"):
                 return
             reason = "Task is no longer eligible. Review its dependencies and attempt budget."
         except Blocked as error:

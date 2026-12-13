@@ -31,7 +31,7 @@ from .harnesses import ACCOUNT_MODELS, codex_json
 from .local import Blocked, local_docker, _run_check
 from .manifests import Changed, IntentConflict, Manifest, review_current
 from .verification import InvalidCheckpoint, Trace, VerificationService, recovery_hash
-from .workflow import ready
+from .workflow import approved_lineage, ready
 from .session import CodexSession, Disconnected
 from .project_checks import MANIFESTS, CheckFailed, SetupBlocked, project_suite
 
@@ -514,15 +514,7 @@ def _pin_input(db, task, scope):
             if initial == scope:
                 return
             raise Blocked("The branch changed since run start. Create a new task at this revision.")
-        parents = {c.candidate_sha: c.expected_target_sha for c in repos.merge_candidates.listing("published")
-                   if c.target_ref == scope.ref and c.approval_id and c.checks and c.candidate_sha}
-        current = scope.commit_sha
-        if current in parents.values():
-            raise Blocked("The managed target was moved back behind a published merge.")
-        while current != initial.commit_sha:
-            if current not in parents:
-                raise Blocked("The target changed outside approved merges. Create a new task at this revision.")
-            current = parents.pop(current)
+        approved_lineage(repos, scope.ref, initial.commit_sha, scope.commit_sha)
         if not repos.snapshots.get(snapshot.id):
             repos.snapshots.add(snapshot)
 

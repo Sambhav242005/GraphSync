@@ -528,6 +528,10 @@ function SnapshotBoard({ snapshot, mode, onReset }: {
     (!runFilter || (task.run_id ?? "none") === runFilter),
   );
   const current = visible.find(({ task }) => task.id === selected);
+  const pendingPeer = tasks.find(({ task }) => task.id !== selected && task.harness === "codex"
+    && task.target_ref === snapshot.ref && (task.execution_state === "running" ||
+      (task.execution_state === "paused" && ["Checked proposal awaiting local review", "Codex needs clarification"]
+        .includes(task.blocker ?? ""))))?.task.title;
   function refreshTasks() {
     setRetry((value) => value + 1);
   }
@@ -577,7 +581,7 @@ function SnapshotBoard({ snapshot, mode, onReset }: {
           })}
         </div>
       </section>
-      {current && <TaskInspector key={current.task.id} item={current} snapshot={snapshot}
+      {current && <TaskInspector key={current.task.id} item={current} snapshot={snapshot} pendingPeer={pendingPeer}
         live={mode === "live"} onUpdated={updateTask} onConflict={refreshTasks} />}
     </>
   );
@@ -634,8 +638,9 @@ function TaskCard({ item, selected, mode, onSelect }: {
   );
 }
 
-function TaskInspector({ item, snapshot, live, onUpdated, onConflict }: {
+function TaskInspector({ item, snapshot, live, pendingPeer, onUpdated, onConflict }: {
   item: BoardTask;
+  pendingPeer?: string;
   snapshot: Snapshot;
   live: boolean;
   onUpdated: (task: Task) => void;
@@ -656,7 +661,7 @@ function TaskInspector({ item, snapshot, live, onUpdated, onConflict }: {
       {task.planned_paths.length > 0 && <div><dt>Planned paths</dt><dd>{task.planned_paths.join(", ")}</dd></div>}
       {task.dependency_ids.length > 0 && <div><dt>Dependencies</dt><dd>{task.dependency_ids.join(", ")}</dd></div>}
     </dl>
-    {live && <TaskActions task={task} snapshot={snapshot} onUpdated={onUpdated} onConflict={onConflict} />}
+    {live && <TaskActions task={task} snapshot={snapshot} pendingPeer={pendingPeer} onUpdated={onUpdated} onConflict={onConflict} />}
   </section>;
 }
 
@@ -671,8 +676,9 @@ const actionsByState: Record<Task["execution_state"], TaskAction[]> = {
   canceled: [],
 };
 
-function TaskActions({ task, snapshot, onUpdated, onConflict }: {
+function TaskActions({ task, snapshot, pendingPeer, onUpdated, onConflict }: {
   task: Task;
+  pendingPeer?: string;
   snapshot: Snapshot;
   onUpdated: (task: Task) => void;
   onConflict: () => void;
@@ -725,7 +731,7 @@ function TaskActions({ task, snapshot, onUpdated, onConflict }: {
         ? "Saved for this task. Codex and OpenCode use your local sign-ins."
         : "Harness selection is locked at this stage."}</span>
     </div>
-    <HarnessPanel key={task.id + snapshot.id + task.harness} task={task} snapshot={snapshot}
+    <HarnessPanel key={task.id + snapshot.id + task.harness} task={task} snapshot={snapshot} pendingPeer={pendingPeer}
       ready={editableHarness && task.execution_state === "ready"} review={review} pending={pending}
       onUpdated={onUpdated} onConflict={onConflict} setPending={setPending} />
     <div className="task-action-row">
@@ -754,8 +760,9 @@ function TaskActions({ task, snapshot, onUpdated, onConflict }: {
 type HarnessResponse = Awaited<ReturnType<typeof harnessCommand>>;
 type HarnessAction = Parameters<typeof harnessCommand>[2]["action"];
 
-function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUpdated, onConflict }: {
+function HarnessPanel({ task, snapshot, ready, review, pendingPeer, pending, setPending, onUpdated, onConflict }: {
   task: Task;
+  pendingPeer?: string;
   snapshot: Snapshot;
   ready: boolean;
   review: boolean;
@@ -938,11 +945,12 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
         <button disabled={pending} type="button" onClick={() => void send("verify")}>Retry branch verification</button>}
       {task.stage === "optimize" && task.execution_state === "completed" && (current.managed_target ? <>
         <span>Local target · <code>{shortRef(current.managed_target)}</code> at {snapshot.commit_sha.slice(0, 10)}</span>
+        {pendingPeer && <p role="status">“{pendingPeer}” still uses this commit. Finish its review or stop that task before merging.</p>}
         {current.candidate_sha && current.patch ? <>
           <strong>Verified merge · {current.candidate_sha.slice(0, 10)}</strong>
           <pre tabIndex={0} aria-label="Changes to integrate">{current.patch}</pre>
           <span>Approval advances only this local target. Your checkout and remote stay unchanged.</span>
-          <button className="run-primary" disabled={pending} type="button" onClick={() => void send("merge")}>
+          <button className="run-primary" disabled={pending || Boolean(pendingPeer)} type="button" onClick={() => void send("merge")}>
             Approve local merge
           </button>
         </> : <button disabled={pending} type="button" onClick={() => void send("candidate")}>

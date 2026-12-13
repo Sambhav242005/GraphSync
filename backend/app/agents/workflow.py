@@ -19,6 +19,19 @@ from .harnesses import ACCOUNT_MODELS, ADAPTERS
 from .local import Blocked, check, validate_pair
 
 
+def approved_lineage(repos, ref, initial, current):
+    if ref != repos.projects.get().integration_ref or not ref.startswith("refs/heads/factory/integration/"):
+        raise Blocked("Only the managed integration branch may follow approved publications.")
+    parents = {c.candidate_sha: c.expected_target_sha for c in repos.merge_candidates.listing("published")
+               if c.target_ref == ref and c.approval_id and c.checks and c.candidate_sha}
+    if current in parents.values():
+        raise Blocked("The managed target was moved back behind a published merge.")
+    while current != initial:
+        if current not in parents:
+            raise Blocked("The target changed outside approved merges. Create a new task at this revision.")
+        current = parents.pop(current)
+
+
 def ready(db, project, task_id):
     task = next((t for t in Scheduler(db).ready(project) if t.id == task_id and t.run_id), None)
     if task is None:

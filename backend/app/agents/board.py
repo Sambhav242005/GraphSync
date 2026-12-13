@@ -102,7 +102,7 @@ def _targets(db, project, scope, task):
 
 
 def _integration(db, task, scope, command):
-    from .release import _diff, candidate_for, publish, verify
+    from .release import _checked_target, _diff, candidate_for, publish, verify
     from .repository import _policy
     project = task.project_id
     with db.read(project) as repos:
@@ -122,7 +122,9 @@ def _integration(db, task, scope, command):
             if command.attempt_id != attempt.id:
                 raise Blocked("Review the current branch before continuing.")
             if scope.snapshot_id != attempt.snapshot_id:
-                raise Blocked("The target moved since this run. Run a new task against its current revision.")
+                if not managed:
+                    raise Blocked("The target moved since this run. Run a new task against its current revision.")
+                _checked_target(repos, task, attempt, scope.commit_sha)
         if command.action in ("candidate", "merge") and not managed:
             raise Blocked("Only the dedicated project integration branch can be updated.")
         if command.action == "merge":

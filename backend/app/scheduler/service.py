@@ -215,6 +215,12 @@ class Scheduler:
             snapshot = repos.snapshots.get(snapshot_id)
             if snapshot is None or snapshot.state == "unavailable":
                 raise SchedulerError("snapshot_unavailable", "The requested project snapshot is unavailable")
+            if provider == "codex-repository" and snapshot.ref.startswith("refs/heads/factory/integration/"):
+                # Serialized with the publication claim. A reservation cannot slip
+                # between the last review check and the compare-and-swap Git update.
+                if any(c.target_ref == snapshot.ref and c.expected_target_sha == snapshot.commit_sha
+                       for state in ("publishing", "published") for c in repos.merge_candidates.listing(state)):
+                    raise SchedulerError("target_advancing", "The integration branch is advancing. Refresh and retry.")
             attempt = Attempt(
                 id=uuid4(), project_id=project_id, task_id=task.id, run_id=run.id,
                 snapshot_id=snapshot.id, worktree_id=snapshot.worktree_id, provider=provider, model=model,

@@ -80,7 +80,8 @@ export function WorkerQueue({ snapshot, runId }: { snapshot: Snapshot; runId: st
         }} /> Include all project branches</label>
       </div>
       <p>Schedule the available Codex tasks below for the next 24 hours. Workers wait for dependencies.
-        Changes on the same managed branch wait for merge approval. The board status filter does not limit this list.</p>
+        Two independent tasks can share a starting commit. Review both proposals before merging them one at a time.
+        The board status filter does not limit this list.</p>
       {error && <div role="alert" className="inline-error">{error} <button onClick={() => setRefresh(v => v + 1)}>Reload queue</button></div>}
       {!error && !view && <p role="status">Loading tasks…</p>}
       {view && (items.length ? <ul tabIndex={0} aria-label="Worker tasks">

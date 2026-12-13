@@ -83,6 +83,22 @@ class MergeQueue:
             self._event(repos, record)
         return record
 
+    def supersede(self, candidate: MergeCandidate) -> MergeCandidate:
+        """Retire a reviewed or in-progress candidate after the target has advanced."""
+        with self._db.transaction(self._project) as repos:
+            current = repos.merge_candidates.get(candidate.id)
+            if (current != candidate or current.target_ref != self._target
+                    or current.state not in {"checking", "verified", "approved"}
+                    or self._target_head() == current.expected_target_sha):
+                raise GitError("Merge candidate or target changed during review")
+            return self._change(repos, current, "stale", reason="The integration target advanced. Review a new candidate.")
+
+    def block_unreviewed(self, candidate_id: UUID, expected_version: int) -> MergeCandidate:
+        with self._db.transaction(self._project) as repos:
+            candidate = self._require(repos, candidate_id, expected_version, "checking")
+            return self._change(repos, candidate, "blocked",
+                reason="The combined files differ from the reviewed proposal. Repair against the new target.")
+
     def record_checks(self, candidate_id: UUID, expected_version: int, report: VerificationResult) -> MergeCandidate:
         with self._db.transaction(self._project) as repos:
             candidate = self._require(repos, candidate_id, expected_version, "checking")
