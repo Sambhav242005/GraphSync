@@ -10,6 +10,12 @@ GraphSync is a branch-aware software factory under development. Its Python backe
 - [Task backlog](docs/TODO.md)
 - [Agent instructions](AGENTS.md)
 
+## Open an installed Windows workspace
+
+Double-click **Start GraphSync.cmd**. It builds the production frontend and opens [Projects](http://127.0.0.1:3052/projects) when both services respond. Allow a minute for startup. Run it again to reopen the board. **Stop GraphSync.cmd** closes the local services. Stop active tasks in the board first. Closing the browser tab leaves the services running.
+
+The launcher uses the existing backend virtual environment, frontend installation, local database, Node.js, and loopback ports 3052 and 8052. A new checkout needs the dependency installation below. Repository execution also needs Git, Docker and your signed-in Codex client. The launcher checks for the Windows Store Codex app when the native client is missing from PATH.
+
 ## Development
 
 Install Python 3.12, uv, Node.js, and npm. The exact tested versions are in [dependencies.lock.yaml](dependencies.lock.yaml).

@@ -75,6 +75,8 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 - [ ] **T51 (QA)** — Independent security/recovery/branch/screenshot tests, access isolation, grants, secrets, accessibility, model failures. Depends T50. Evidence: actual reports, limitations recorded.
 - [ ] **T52 (Lead)** — Operator instructions, third-party credit, pins, release evidence and explicit unsupported features. Depends T50,T51.
 
+- [ ] **T52.1 (Local delivery)** — Terminal-free launch and shutdown of the installed Windows workspace. Claimed by Codex on codex/product at b90077f13b3b666765d60778852c424dc1a6295b targeting main. Paths include Windows launcher scripts, local production startup checks and documentation.
+
 ## Future research / non-goals
 - [ ] Annotated collective KG extraction quality and broader semantic accuracy study.
 - [ ] Optional local inference KV-cache experimentation only with independent equivalence tests.
