@@ -147,9 +147,11 @@ def _integration(db, task, scope, command):
     with db.read(project) as repos:
         updated = repos.tasks.get(task.id)
     verified = updated.stage in ("optimize", "done") and updated.execution_state == "completed"
+    status = "Branch tests passed." if verified else "Branch verification pending."
+    if updated.blocker == "Configured verification checks failed":
+        status = "Branch checks failed. Review the evidence and retry the task."
     return HarnessResult(task=updated, branch=source.ref, commit=source.commit_sha, attempt_id=attempt.id,
-                         managed_target=scope.ref if managed else None,
-                         verification="Branch tests passed." if verified else "Branch verification pending.", **details)
+                         managed_target=scope.ref if managed else None, verification=status, **details)
 
 
 def _clarification(db, task, scope, command):
@@ -290,8 +292,9 @@ def execute(db, project, task_id, command: HarnessCommand, background=None) -> H
     if attempt.provider == "codex-repository":
         from .release import verify
         try:
-            verify(db, project, attempt.id)
-            verification = "Branch tests passed."
+            checked = verify(db, project, attempt.id)
+            verification = ("Branch tests passed." if checked.execution_state == "completed" else
+                            "Branch checks failed. Review the evidence and retry the task.")
         except Exception:
             verification = "Branch verification pending. Check the test suite before integration."
     with db.read(project) as repos:

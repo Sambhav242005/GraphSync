@@ -9,6 +9,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query, Request,
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.agents.access import AccessCommand, AccessView, manage_access
+from app.agents.verification import VerificationArtifact, VerificationHistory, VerificationService
 from app.agents.workforce import Workforce, workforce
 from app.knowledge.graph_types import IndexGraphRequest
 from app.agents.pool import QueueCommand, QueueView, manage
@@ -107,6 +108,22 @@ def worker_access(project_id: UUID, command: AccessCommand, request: Request) ->
         return manage_access(request.app.state.database, project_id, command)
     except Blocked as error:
         raise ProjectError("permission_blocked", str(error)) from None
+
+
+@router.get("/{project_id}/verification")
+def verification_history(project_id: UUID, request: Request, snapshot: UUID, ref: BranchRef, commit: CommitSha,
+                         candidate: UUID | None = None) -> VerificationHistory:
+    _local(request)
+    scope = IndexGraphRequest(snapshot_id=snapshot, ref=ref, commit_sha=commit)
+    return VerificationService(request.app.state.database).history(project_id, scope, candidate)
+
+
+@router.get("/{project_id}/artifacts/{artifact_id}")
+def verification_artifact(project_id: UUID, artifact_id: UUID, request: Request, snapshot: UUID, ref: BranchRef,
+                          commit: CommitSha, run: UUID, candidate: UUID | None = None) -> VerificationArtifact:
+    _local(request)
+    scope = IndexGraphRequest(snapshot_id=snapshot, ref=ref, commit_sha=commit)
+    return VerificationService(request.app.state.database).artifact(project_id, scope, run, artifact_id, candidate)
 
 
 @router.post("/{project_id}/workspace")

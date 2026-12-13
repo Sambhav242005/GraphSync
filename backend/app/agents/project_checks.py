@@ -18,6 +18,7 @@ from app.cognition.redaction import redact_excerpt
 from app.ingestion.git_source import GitSource
 
 from .local import Blocked, local_docker
+from .verification import safe_output
 
 MANIFESTS = {"package.json", "package-lock.json", "uv.lock", "pyproject.toml", "requirements.txt",
              "requirements-dev.txt", "pytest.ini", "setup.cfg", "setup.py", "playwright.config.ts"}
@@ -33,13 +34,12 @@ class SetupBlocked(Blocked):
 
 
 class CheckFailed(Blocked):
-    def __init__(self, step, code, output):
+    def __init__(self, step, code, output, *, output_hash=None):
         super().__init__(f"{step} failed (exit {code}).")
         self.step = step
         self.code = code
-        self.log_hash = sha256(output.encode()).hexdigest()
-        text = re.sub(r"\x1b\[[\d;]*[A-Za-z]", "", output)
-        self.diagnostic = redact_excerpt(text[-3000:])[0]
+        self.log_hash = output_hash or sha256(output.encode()).hexdigest()
+        self.diagnostic = safe_output(output)[0][-3000:]
 
 
 @dataclass
@@ -268,6 +268,7 @@ for (const [name, data] of files) {
   fs.writeFileSync(dest, Buffer.from(data, 'base64'), {flag:'wx'});
 }
 const report = [];
+let budget = 1000000;
 for (const [dir, kind, args] of jobs) {
   const cwd = path.resolve('/work', dir);
   const env = {...process.env, PATH:cwd+'/.venv/bin:'+process.env.PATH};
@@ -278,7 +279,10 @@ for (const [dir, kind, args] of jobs) {
   const output = (r.stdout || '') + '\n' + (r.stderr || '');
   let code = r.status ?? (r.error?.code === 'ETIMEDOUT' ? 124 : 125);
   if (kind === 'test' && (/Ran 0 tests?\b/.test(output) || /^# tests 0$/m.test(output))) code = 1;
-  report.push({code,ms:Date.now()-start,output:output.slice(-8192),
+  const size = Buffer.byteLength(output);
+  const truncated = size > budget;
+  if (!truncated) budget -= size;
+  report.push({code,ms:Date.now()-start,output:truncated ? '' : output,truncated,
     hash:require('node:crypto').createHash('sha256').update(output).digest('hex')});
   if (code) break;
 }
@@ -286,7 +290,7 @@ fs.writeFileSync(1,JSON.stringify(report));
 """
 
 
-def run_project(files, plan, image, docker):
+def run_project(files, plan, image, docker, *, trace=None):
     if not any(kind == "test" for _, kind, _ in plan.commands):
         raise SetupBlocked("No supported project tests found. Add an npm test script or a Python or Node test.")
     payload = json.dumps({"files": [(p, base64.b64encode(data).decode()) for p, data in sorted(files.items())],
@@ -302,15 +306,32 @@ def run_project(files, plan, image, docker):
     except subprocess.TimeoutExpired:
         subprocess.run([*docker, "rm", "-f", container], capture_output=True, timeout=12)
         raise SetupBlocked("The isolated build and tests exceeded ten minutes.") from None
-    if result.returncode or len(result.stdout) > 2_000_000:
+    if result.returncode or len(result.stdout) > 6_500_000:
         raise SetupBlocked("The isolated build container stopped. Check Docker resources.")
-    reports = json.loads(result.stdout)
+    try:
+        reports = json.loads(result.stdout)
+        if (not isinstance(reports, list) or not 0 < len(reports) <= len(plan.commands)
+                or any(not isinstance(r, dict) or type(r.get("code")) is not int or not 0 <= r["code"] <= 255
+                       or type(r.get("ms")) is not int or not 0 <= r["ms"] <= 600_000
+                       or not isinstance(r.get("output"), str) or type(r.get("truncated", False)) is not bool
+                       or not isinstance(r.get("hash"), str) or not re.fullmatch("[a-f0-9]{64}", r["hash"])
+                       or (r.get("truncated") and r["output"])
+                       or (not r.get("truncated") and sha256(r["output"].encode()).hexdigest() != r["hash"])
+                       for r in reports)):
+            raise ValueError
+    except (ValueError, RecursionError):
+        raise SetupBlocked("The isolated runner returned invalid check evidence.") from None
     evidence = []
     inputs = fingerprint(files)
+    if trace is not None:
+        trace.inputs = inputs
     for (directory, kind, argv), report in zip(plan.commands, reports):
         step = (directory.rstrip("/") or "root") + " · " + " ".join(argv)
+        if trace is not None:
+            trace.add(step, kind, report["code"], report["output"], duration_ms=report["ms"], image=image,
+                      output_sha256=report["hash"], truncated=report.get("truncated", False))
         if report["code"]:
-            raise CheckFailed(step, report["code"], report["output"])
+            raise CheckFailed(step, report["code"], report["output"], output_hash=report["hash"])
         evidence.append(dict(step=step, kind=kind, exit_code=0, image=image, duration_ms=report["ms"],
                              output_sha256=report["hash"], inputs=inputs))
     if len(reports) != len(plan.commands):
@@ -331,7 +352,7 @@ def fingerprint(files):
     return sha256(json.dumps(pairs).encode()).hexdigest()
 
 
-def project_suite(root, sha, changes, progress):
+def project_suite(root, sha, changes, progress, *, trace=None):
     files = snapshot(root, sha)
     files.update({p: text.encode() for p, text in changes.items()})
     plan = discover(files)
@@ -344,6 +365,6 @@ def project_suite(root, sha, changes, progress):
         with local_docker() as docker:
             image = provision(docker, plan)
             progress("Running project build and tests")
-            return run_project(files, plan, image, docker)
+            return run_project(files, plan, image, docker, trace=trace)
     except (OSError, subprocess.SubprocessError):
         raise SetupBlocked("Docker setup or project execution was unavailable or timed out.") from None

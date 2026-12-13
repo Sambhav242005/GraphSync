@@ -23,6 +23,7 @@ MIGRATIONS = (
     MIGRATION_ROOT / "011_workers.sql",
     MIGRATION_ROOT / "012_architecture.sql",
     MIGRATION_ROOT / "013_worker_contexts.sql",
+    MIGRATION_ROOT / "014_verification.sql",
 )
 
 

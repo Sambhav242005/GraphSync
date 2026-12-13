@@ -16,7 +16,7 @@ _SECRETS = re.compile(
 )
 _PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)", re.S)
 _AUTH = re.compile(r"""(?i)\b(?:bearer|basic)[ \t]+([^\s,;'"\\]+)""")
-_URI = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]*://([^/\s:@]+:[^/\s@]+)@")
+_URI = re.compile(r"://([^/\s:@]+:[^/\s@]+)@")
 _SENSITIVE_SUFFIXES = (
     "password", "passwd", "passphrase", "pwd", "apikey", "accesskey", "privatekey", "signingkey",
     "token", "secret", "authorization", "credential", "credentials", "cookie", "sessionid", "connectionstring",

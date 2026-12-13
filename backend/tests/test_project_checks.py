@@ -1,5 +1,6 @@
 """No external services or Docker daemon required."""
 
+from hashlib import sha256
 import io
 import json
 import tarfile
@@ -56,7 +57,7 @@ class ProjectChecks(unittest.TestCase):
     def test_offline_no_host_mount_and_exit_status(self, process):
         plan = runner.discover(self.files)
         process.return_value = SimpleNamespace(returncode=0, stdout=json.dumps([
-            {"code": 2, "ms": 12, "output": "Error\npassword=hidden", "hash": "a"*64}
+            {"code": 2, "ms": 12, "output": "Error\npassword=hidden", "hash": sha256(b"Error\npassword=hidden").hexdigest()}
         ]).encode())
         with self.assertRaises(runner.CheckFailed) as error:
             runner.run_project(self.files, plan, "image", ["docker"])
@@ -68,6 +69,31 @@ class ProjectChecks(unittest.TestCase):
         self.assertNotIn("--mount", args)
         self.assertNotIn("-v", args)
         self.assertIn("--user=1000:1000", args)
+
+    @patch("app.agents.project_checks.subprocess.run")
+    def test_forged_partial_or_inconsistent_reports_fail_closed(self, process):
+        plan = runner.discover(self.files)
+        ok = {"code": 0, "ms": 5, "output": "ok", "hash": sha256(b"ok").hexdigest()}
+        for forged in ([ok], [dict(ok, output="fake")] * 4, [dict(ok, code=False)] * 4,
+                       [dict(ok, truncated=True)] * 4, [ok] * 5, {}, ["ok"]):
+            with self.subTest(report=forged):
+                process.return_value = SimpleNamespace(returncode=0, stdout=json.dumps(forged).encode())
+                with self.assertRaises(runner.SetupBlocked):
+                    runner.run_project(self.files, plan, "image", ["docker"])
+
+    def test_redacts_before_tail_limits_and_distinguishes_raw_hash(self):
+        from app.agents.verification import Trace
+        text = "password=" + "never-expose" * 12000 + "\nTest failed"
+        trace = Trace()
+        trace.add("node --test", "test", 1, text)
+        step, = trace.steps
+        self.assertTrue(step.truncated)
+        self.assertTrue(step.redacted)
+        self.assertEqual(step.output_sha256, sha256(text.encode()).hexdigest())
+        _, payload = trace.files[step.artifact_id]
+        self.assertNotIn(b"never-expose", payload)
+        self.assertIn(b"Test failed", payload)
+        self.assertNotIn("never-expose", runner.CheckFailed("test", 1, text).diagnostic)
 
     def test_every_file_participates_in_verification(self):
         before = runner.fingerprint(self.files)

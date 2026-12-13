@@ -22,6 +22,7 @@ from .merge_candidates import MergeCandidates
 from .notes import KnowledgeNotes
 from .project_skills import SkillSelections
 from .records import Attempt, Entity, LocalCandidate, LocalOutput, LocalProposal, Policy, Ref, Run
+from .verification import VerificationRecords
 from .workers import Workers
 from .workspaces import Workspaces
 
@@ -625,6 +626,7 @@ class UnitOfWork:
         self.grants = Grants(connection, project_id)
         self.usage = UsageRows(connection, project_id)
         self.events = Events(connection, project_id)
+        self.verification = VerificationRecords(connection, project_id)
         self.workspaces = Workspaces(connection, project_id)
         self.planning = ProjectStore(connection, project_id)
         self.merge_candidates = MergeCandidates(connection, project_id)

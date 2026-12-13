@@ -30,6 +30,7 @@ from .dispatch import _exclusive
 from .harnesses import ACCOUNT_MODELS, codex_json
 from .local import Blocked, local_docker, _run_check
 from .manifests import Changed, IntentConflict, Manifest, review_current
+from .verification import Trace, VerificationService
 from .workflow import ready
 from .session import CodexSession, Disconnected
 from .project_checks import MANIFESTS, CheckFailed, SetupBlocked, project_suite
@@ -165,7 +166,7 @@ def apply_edits(files, names, shown, edits, *, created=()):
     return updated
 
 
-def check(files, changes, *, root=None, sha=None, progress=lambda _: None):
+def check(files, changes, *, root=None, sha=None, progress=lambda _: None, trace=None):
     tests = []
     for path in changes:
         language = _LANGUAGES.get(PurePosixPath(path).suffix.lower())
@@ -177,7 +178,7 @@ def check(files, changes, *, root=None, sha=None, progress=lambda _: None):
             except ValueError:
                 raise Blocked(f"Invalid JSON in {path}") from None
     if root:
-        suite = project_suite(root, sha, changes, progress)
+        suite = project_suite(root, sha, changes, progress, trace=trace)
         if suite is not None:
             return suite
     progress("Running isolated tests")
@@ -193,11 +194,17 @@ def check(files, changes, *, root=None, sha=None, progress=lambda _: None):
             (".py", ".json", ".txt") if python else (".js", ".cjs", ".mjs", ".ts", ".mts", ".cts", ".json", ".txt"))}
         payload = json.dumps(dict(files=inputs, tests=selected, python=python), sort_keys=True).encode()
         control.checkpoint()
+        started = time()
         with local_docker() as docker:
             result = _run_check(docker, payload, python)
+        output = result.get("stdout", "") + "\n" + result.get("stderr", "")
+        if trace is not None:
+            trace.add("Python unittest" if python else "Node test", "test", result["exit_code"], output,
+                      duration_ms=max(0, int((time() - started)*1000)), image=result.get("image"),
+                      output_sha256=result.get("output_sha256"), redacted=result.get("redacted", False))
         if result["exit_code"]:
-            raise CheckFailed(f"Isolated {kind} tests", result["exit_code"],
-                              result.get("stdout", "") + "\n" + result.get("stderr", ""))
+            raise CheckFailed(f"Isolated {kind} tests", result["exit_code"], output,
+                              output_hash=result.get("output_sha256"))
         checks.append({k: v for k, v in result.items() if k not in {"stdout", "stderr"}})
         tests.extend(selected)
     return tests, checks
@@ -395,9 +402,23 @@ def generate(db, task, scope, attempt, root, version, session):
                 raise Blocked("The proposed edit repeats a failed candidate.")
             tried.add(digest(changes))
             validate()
-            tests, checks = check(updated, changes, root=root, sha=scope.commit_sha, progress=guarded_progress)
-            if not checks:
-                raise CheckFailed("Test discovery", 1, "Add a focused, executable regression test.")
+            trace = Trace()
+            verifier = VerificationService(db)
+            try:
+                tests, checks = check(updated, changes, root=root, sha=scope.commit_sha,
+                                      progress=guarded_progress, trace=trace)
+                if not checks:
+                    raise CheckFailed("Test discovery", 1, "Add a focused, executable regression test.")
+            except Blocked as failure:
+                trace.error(failure)
+                verifier.record(project, scope.snapshot_id, "proposal", trace.inputs or digest(updated), trace,
+                                attempt_id=attempt.id, turn=turn+1, problem=str(failure))
+                raise
+            if not trace.steps:
+                for item in checks:
+                    trace.add(item.get("step", "Isolated test"), item.get("kind", "test"), item["exit_code"])
+            verified = verifier.record(project, scope.snapshot_id, "proposal", trace.inputs or digest(updated), trace,
+                                       attempt_id=attempt.id, turn=turn+1)
             if not manifest.current():
                 working = original
                 seen, tried = {}, set()
@@ -434,6 +455,7 @@ def generate(db, task, scope, attempt, root, version, session):
     validate()
     report = dict(kind="repository_check", grant=str(access.grant.id), task=str(task.id), attempt=str(attempt.id), base=scope.commit_sha,
                   manifest=str(manifest.item.id), intent_revision=manifest.item.intent_revision,
+                  verification_id=str(verified.id),
                   policy=version, skills={p: s["hash"] for p, s in skills.items()}, tests=tests, checks=checks,
                   files=sorted(changes), content=digest(changes), turns=turn+1, repairs=len(failures),
                   session=session.thread_id, source_reads=session.reads, routing=routing,

@@ -163,6 +163,9 @@ def _run_check(docker: list[str], payload: bytes, python: bool) -> dict:
         elif (not re.search(rb"(?m)^# pass [1-9][0-9]*$", result.stdout)
               or re.search(rb"(?m)^# (?:skipped|todo) [1-9]", result.stdout)):
             raise Blocked("No passing Node test confirmed")
+    from .verification import safe_output
+    stdout, redacted_out = safe_output(result.stdout.decode(errors="replace"))
+    stderr, redacted_err = safe_output(result.stderr.decode(errors="replace"))
     return {"image": image, "exit_code": result.returncode, "suite_sha256": sha256(payload).hexdigest(),
-            "stdout": redact_excerpt(result.stdout.decode(errors="replace"))[0],
-            "stderr": redact_excerpt(result.stderr.decode(errors="replace"))[0]}
+            "output_sha256": sha256(result.stdout + b"\n" + result.stderr).hexdigest(),
+            "redacted": redacted_out or redacted_err, "stdout": stdout, "stderr": stderr}

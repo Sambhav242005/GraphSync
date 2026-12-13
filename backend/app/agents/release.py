@@ -3,7 +3,7 @@
 from difflib import unified_diff
 import json
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from app.capabilities.read_source import ReadSourceArgs, read_source
 from app.cognition.redaction import redact_excerpt
@@ -18,6 +18,8 @@ from app.workspace.merge import MergeApproval, MergeQueue
 from .dispatch import _exclusive, _owned
 from .local import Blocked, check_suite
 from .manifests import review_current
+from .project_checks import CheckFailed
+from .verification import Trace, VerificationService
 
 
 def _suite(root, sha, required_test):
@@ -66,16 +68,32 @@ def _report(db, project, snapshot, attempt_id, root, test):
         report = json.loads(note.content)
         if digest(report) != proposal.preview_hash:
             raise Blocked("The saved check report changed.")
-        if any("inputs" in c for c in report["checks"]):
-            actual = fingerprint(build_snapshot(root, snapshot.commit_sha))
-            if not all(c.get("inputs") == actual and c["exit_code"] == 0 for c in report["checks"]):
-                raise Blocked("Project inputs changed after testing. Fresh checks are required.")
-            tests, checks = report["tests"], report["checks"]
-        else:
-            tests, checks = check_repository(files, changes, root=root, sha=snapshot.commit_sha)
-        if not checks:
-            raise Blocked("No supported test suite found. Manual verification is required.")
-        result = {"exit_code": 0, "checks": checks}
+        trace = Trace()
+        reused = problem = None
+        with db.read(project) as repos:
+            output = repos.local_outputs.get(attempt_id)
+            phase = "branch" if output and output.snapshot_id == snapshot.id else "candidate"
+        actual = fingerprint(build_snapshot(root, snapshot.commit_sha))
+        tests, checks, code = [], [], 0
+        try:
+            if (report.get("verification_id") and report["checks"] and all(
+                    c.get("inputs") == actual and c["exit_code"] == 0 for c in report["checks"])):
+                reused = UUID(report["verification_id"])
+                tests, checks = report["tests"], report["checks"]
+            else:
+                tests, checks = check_repository(files, changes, root=root, sha=snapshot.commit_sha, trace=trace)
+            if not checks:
+                raise Blocked("No supported test suite found. Manual verification is required.")
+        except Blocked as error:
+            trace.error(error)
+            problem = str(error)
+            code = error.code if isinstance(error, CheckFailed) else None
+        checked = VerificationService(db).record(
+            project, snapshot.id, phase, trace.inputs or (actual if reused else digest(files)), trace,
+            attempt_id=attempt.id, reused_from=reused, problem=problem)
+        if checked.state == "blocked":
+            raise Blocked(problem or "Missing verification evidence.")
+        result = {"exit_code": code, "checks": checks, "verification_id": str(checked.id)}
     else:
         result, tests = _suite(root, snapshot.commit_sha, test)
     summary = {"kind": "local_suite", "attempt": str(attempt_id), "commit": snapshot.commit_sha,
@@ -84,8 +102,6 @@ def _report(db, project, snapshot, attempt_id, root, test):
         snapshot_id=snapshot.id, ref=snapshot.ref, kind="log", content=json.dumps(summary, sort_keys=True)))
     if attempt.provider != "codex-repository":
         print(json.dumps({**summary, "evidence": str(record.evidence.id)}))
-    if result["exit_code"]:
-        print(json.dumps({"stdout": result["stdout"], "stderr": result["stderr"]}))
     check = CommandResult(state="timed_out" if result["exit_code"] == 124 else "exited",
                           exit_code=result["exit_code"], artifact_ids=(record.evidence.id,))
     return VerificationResult(snapshot_id=snapshot.id, checks=(check,))

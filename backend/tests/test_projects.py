@@ -148,6 +148,24 @@ class ProjectApiTest(unittest.IsolatedAsyncioTestCase):
             original = repos.notes.get(UUID(feature["id"]), UUID(created["original"]["id"]))
             self.assertEqual(original.text(), body["content"])
 
+    async def test_verification_scope_denial_and_absent_artifact(self):
+        _, project = await self.register()
+        path = f"{PROJECTS}/{project['id']}"
+        _, inventory = await self.request("GET", path + "/branches")
+        head, feature = inventory["snapshots"]
+        query = dict(snapshot=head["id"], ref=head["ref"], commit=head["commit_sha"])
+        url = path + "/verification"
+        self.assertEqual((await self.request("GET", url, token=None, query=query))[0], 401)
+        status, data = await self.request("GET", url, query=query)
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["scope"]["id"], head["id"])
+        self.assertEqual(data["runs"], [])
+        self.assertEqual((await self.request("GET", url, query=dict(query, snapshot=feature["id"])))[0], 409)
+        self.assertEqual((await self.request("GET", url, query=dict(query, candidate=str(uuid4()))))[0], 404)
+        artifact = path + "/artifacts/" + str(uuid4())
+        self.assertEqual((await self.request("GET", artifact, query=dict(query, run=str(uuid4()))))[0], 404)
+        self.assertEqual((await self.request("GET", artifact, query=query))[0], 422)
+
     async def test_branch_overview_compares_pinned_commits_and_withholds_sensitive_diff(self):
         self.git("switch", "feature")
         (self.repo / "tracked.txt").write_text("feature text\n")

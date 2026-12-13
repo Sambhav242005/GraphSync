@@ -153,6 +153,52 @@ class LocalReview(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "HEAD"), self.scope.commit_sha)
         self.assertEqual(approved.task.stage, "test")
 
+    def test_check_evidence_is_scoped_redacted_and_failed_branch_creates_repair(self):
+        from app.agents.verification import VerificationService
+        from app.knowledge.graph_types import IndexGraphRequest
+        task = self.select_harness(Job(self.task, PATH, "add", TEST), "codex")
+        _, scope = operator.ready(self.db, self.project, self.task)
+        service = VerificationService(self.db)
+        def turn(before, after):
+            return repository.Turn(reads=[], edits=[repository.Edit(path=PATH, before=before, after=after)])
+        error = {"exit_code": 7, "stdout": "expected 8 got 15", "stderr": "password=do-not-share"}
+        success = {"exit_code": 0, "stdout": "Test passed", "stderr": ""}
+        with patch.object(repository, "codex_json", side_effect=[
+                turn("a - b", "a * b"), turn("a * b", "a + b")]), patch.object(repository, "local_docker"), \
+                patch.object(repository, "_run_check", side_effect=[error, success, error]):
+            result = repository.start(self.db, task, scope, None)
+            review = execute(self.db, self.project, self.task, HarnessCommand(**scope.model_dump(),
+                expected_version=result.version, action="review", harness="codex"))
+            approval = execute(self.db, self.project, self.task, HarnessCommand(**scope.model_dump(),
+                expected_version=result.version, action="approve", preview_hash=review.preview_hash,
+                attempt_id=review.attempt_id, harness="codex"))
+        self.assertEqual((approval.task.stage, approval.task.execution_state), ("build", "failed"))
+        self.assertIn("failed", approval.verification)
+        items = service.history(self.project, scope).runs
+        self.assertEqual([(r.phase, r.state) for r in items], [("proposal", "passed"), ("proposal", "failed")])
+        passed, failed = items
+        self.assertNotEqual(passed.inputs, failed.inputs)
+        self.assertEqual(failed.turn, 1)
+        self.assertEqual(failed.attempt_id, review.attempt_id)
+        step, = failed.steps
+        self.assertEqual(step.exit_code, 7)
+        self.assertTrue(step.redacted)
+        self.assertNotIn("do-not-share", failed.model_dump_json())
+        log = service.artifact(self.project, scope, failed.id, step.artifact_id)
+        self.assertIn("expected 8 got 15", log.content)
+        self.assertNotIn("do-not-share", log.content)
+        pin = next(s for s in self.service.branches(self.project).snapshots if s.ref == approval.branch)
+        branch = IndexGraphRequest(snapshot_id=pin.id, ref=pin.ref, commit_sha=pin.commit_sha)
+        actual, = VerificationService(Database(self.db.path)).history(self.project, branch).runs
+        self.assertEqual((actual.phase, actual.state, actual.steps[0].exit_code), ("branch", "failed", 7))
+        for request, run, artifact in [(branch, failed.id, step.artifact_id), (scope, passed.id, step.artifact_id),
+                                       (scope, failed.id, uuid4())]:
+            with self.assertRaises(ProjectError) as denied:
+                service.artifact(self.project, request, run, artifact)
+            self.assertEqual(denied.exception.status, 404)
+        with self.assertRaises(ProjectError):
+            service.history(self.project, scope.model_copy(update={"ref": approval.branch}))
+
     def test_repository_without_paths_and_multi_file_review(self):
         job = Job(uuid4(), PATH, "add", TEST)
         plan = self.service.create_plan(self.project, PlanDraft(requirements="Math", tasks=(TaskDraft(
@@ -229,6 +275,27 @@ class LocalReview(unittest.TestCase):
         with self.db.read(self.project) as repos:
             self.assertEqual(repos.attempts.get(review.attempt_id).session_id, session.thread_id)
         self.assertEqual(len(review.commands), 2)
+        from app.agents.verification import VerificationService
+        from app.knowledge.graph_types import IndexGraphRequest
+        evidence = VerificationService(self.db)
+        history = evidence.history(self.project, scope)
+        self.assertEqual(history.runs[-1].state, "failed")
+        self.assertEqual(history.runs[0].state, "passed")
+        self.assertEqual([s.kind for s in history.runs[0].steps], ["build", "test"])
+        self.assertNotEqual(history.runs[-1].inputs, history.runs[0].inputs)
+        failed = history.runs[-1]
+        log = evidence.artifact(self.project, scope, failed.id, failed.steps[1].artifact_id)
+        self.assertIn("AssertionError", log.content)
+        approved = execute(self.db, self.project, task_id, HarnessCommand(**scope.model_dump(),
+            expected_version=result.version, action="approve", harness="codex",
+            attempt_id=review.attempt_id, preview_hash=review.preview_hash))
+        self.assertEqual(approved.task.execution_state, "completed", approved.verification)
+        pin = next(s for s in self.service.branches(self.project).snapshots if s.ref == approved.branch)
+        command = IndexGraphRequest(snapshot_id=pin.id, ref=pin.ref, commit_sha=pin.commit_sha)
+        linked, = evidence.history(self.project, command).runs
+        self.assertEqual(linked.reused_from, history.runs[0].id)
+        self.assertEqual(linked.inputs, history.runs[0].inputs)
+        self.assertIn("pass", evidence.artifact(self.project, command, linked.id, linked.steps[1].artifact_id).content)
         self.assertEqual(self.git("rev-parse", "HEAD"), scope.commit_sha)
 
     def worker_plan(self, count=2):
