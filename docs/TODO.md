@@ -33,6 +33,8 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 
 - [ ] **T13.7 (Execution/UI)** — Active Codex cancellation, session usage and tab-scoped conversation recovery. Claimed by Codex on codex/product at cf1fe9c076ae293401299e5b18214254b91f4f90 targeting main. Paths include backend agents, board chat, generated client, tests and docs. Depends T13.6,T37.2.
 
+- [ ] **T14.2 (Execution)** — Reconcile local attempts and interrupted publication on startup, pin follow-up work to the verified managed target. Claimed by Codex on codex/product at 5a093648901e51a81aa39117b1cb02ca1b98ffda targeting main. Paths include backend agents, lifespan, tests and docs. Depends T14.1,T19.1,T13.7.
+
 ## Gate 2 — Own cognitive knowledge engine
 - [x] **T20 (Knowledge)** — Revision-anchored note, log and decision proposal intake, immutable originals, deduplication, and a durable extraction queue. Evidence: [intake and recovery tests](../backend/tests/test_knowledge_intake.py) and [HTTP scope test](../backend/tests/test_projects.py).
 - [x] **T28 (Indexer)** — GraphSync structural index for Python and JS/TS/TSX with Git history, exact spans, and unresolved and unsupported states. Evidence: [real Git index tests](../backend/tests/test_indexer.py).

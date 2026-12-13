@@ -14,6 +14,7 @@ from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
 from app.agents import repository
+from app.agents.recovery import reconcile
 from app.agents.chat import Conversation, Reply, chat
 from app.agents.board import execute, HarnessCommand
 from app.agents import workflow as operator
@@ -236,8 +237,12 @@ class LocalReview(unittest.TestCase):
             repo_root=str(self.root), integration_ref=REF, goal="Math", managed_integration=True)).project
         target = project.integration_ref
         self.assertTrue(target.startswith("refs/heads/factory/integration/"))
-        plan = service.create_plan(project.id, PlanDraft(requirements="Math", tasks=(TaskDraft(
-            id=self.task, title="Fix addition", acceptance=("Add two numbers",), harness="codex"),)))
+        follow = uuid4()
+        plan = service.create_plan(project.id, PlanDraft(requirements="Math", tasks=(
+            TaskDraft(id=self.task, title="Fix addition", acceptance=("Add two numbers",), harness="codex"),
+            TaskDraft(id=follow, title="Add documentation", acceptance=("Explain addition",),
+                      dependency_ids=(self.task,), harness="codex"),
+        )))
         approved = service.approve_plan(project.id, plan.id, plan.version)
         service.start_run(project.id, RunRequest(plan_id=plan.id, expected_version=approved.version), "auto")
         task, scope = operator.ready(db, project.id, self.task)
@@ -269,7 +274,14 @@ class LocalReview(unittest.TestCase):
             with self.assertRaises(Blocked):
                 send("merge", **{**approval, key: value})
         self.assertEqual(self.git("rev-parse", target), scope.commit_sha)
-        task = send("merge", **approval).task
+        with patch("app.agents.release._transition", side_effect=RuntimeError("simulated crash")):
+            with self.assertRaises(RuntimeError):
+                send("merge", **approval)
+        with patch("app.workspace.merge.MergeQueue.publish", side_effect=AssertionError("no replay")):
+            reconcile(Database(db.path))
+            reconcile(Database(db.path))
+        with db.read(project.id) as repos:
+            task = repos.tasks.get(task.id)
         self.assertEqual(task.stage, "done")
         self.assertEqual(self.git("rev-parse", target), candidate.candidate_sha)
         self.assertEqual(self.git("rev-parse", "HEAD"), scope.commit_sha)
@@ -278,6 +290,27 @@ class LocalReview(unittest.TestCase):
         head = service.branches(project.id).snapshots[0]
         scope = scope.model_copy(update=dict(snapshot_id=head.id, commit_sha=head.commit_sha))
         self.assertEqual(send("output").commit, candidate.commit)
+        task, initial = operator.ready(db, project.id, follow)
+        self.assertNotEqual(initial.commit_sha, scope.commit_sha)
+        self.git("update-ref", target, initial.commit_sha, head.commit_sha)
+        with self.assertRaisesRegex(Blocked, "moved back"):
+            repository.start(db, task, initial, None)
+        self.git("update-ref", target, head.commit_sha, initial.commit_sha)
+        edit = repository.Edit(path="docs/math.md", before="", after="Addition returns the sum.")
+        with patch.object(repository, "codex_json", return_value=repository.Turn(reads=[], edits=[edit])):
+            task = send("repository").task
+        self.assertEqual(task.execution_state, "paused", task.blocker)
+        with db.read(project.id) as repos:
+            self.assertEqual(repos.attempts.for_task(follow)[0].snapshot_id, head.id)
+        proposal = send("review")
+        task = send("reject", attempt_id=proposal.attempt_id, preview_hash=proposal.preview_hash).task
+        task = Scheduler(db).retry(project.id, follow, expected_version=task.version)
+        self.git("commit", "--allow-empty", "-m", "Independent change")
+        self.git("update-ref", target, "HEAD", head.commit_sha)
+        changed = service.branches(project.id).snapshots[0]
+        scope = scope.model_copy(update=dict(snapshot_id=changed.id, commit_sha=changed.commit_sha))
+        with self.assertRaisesRegex(Blocked, "outside approved merges"):
+            send("repository")
 
     def test_repository_repair_uses_last_candidate_and_redacted_failure(self):
         task = self.select_harness(Job(self.task, PATH, "add", TEST), "codex")
@@ -313,6 +346,23 @@ class LocalReview(unittest.TestCase):
         self.assertEqual(context["commands"], ("npm test",))
         self.assertNotIn("patch", context)
         self.assertEqual(self.git("rev-parse", "HEAD"), scope.commit_sha)
+
+    def test_startup_recovery_leaves_live_worker_and_fails_abandoned_attempt(self):
+        task = self.select_harness(Job(self.task, PATH, "add", TEST), "codex")
+        scheduler = Scheduler(self.db)
+        reserved, attempt = scheduler.reserve_attempt(self.project, task.id, self.scope.id,
+            expected_version=task.version, provider=repository.PROVIDER)
+        running = scheduler.record_attempt(self.project, task.id, attempt.id, "running",
+                                           expected_version=reserved.version)
+        with _exclusive(self.db, task.id):
+            reconcile(Database(self.db.path))
+        with self.db.read(self.project) as repos:
+            self.assertEqual(repos.tasks.get(task.id), running)
+        reconcile(Database(self.db.path))
+        reconcile(Database(self.db.path))
+        with self.db.read(self.project) as repos:
+            self.assertEqual(repos.tasks.get(task.id).execution_state, "failed")
+            self.assertEqual(repos.attempts.get(attempt.id).state, "failed")
 
     def test_running_stop_is_scoped_and_confirmed_after_exit(self):
         from concurrent.futures import ThreadPoolExecutor

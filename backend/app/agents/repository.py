@@ -348,11 +348,38 @@ def generate(db, task, scope, attempt, root, version, session):
                          test_path=tests[0] if tests else sorted(changes)[0], preview_hash=digest(report))
 
 
+def _pin_input(db, task, scope):
+    planned, initial = ready(db, task.project_id, task.id)
+    if task.harness != "codex" or planned != task or initial.ref != scope.ref:
+        raise Blocked("Repository execution requires a ready Codex task on its pinned branch.")
+    if initial == scope and not scope.ref.startswith("refs/heads/factory/integration/"):
+        return
+    # The operator selected a later revision. Only approved publications may connect
+    # it to the plan input. Never follow arbitrary commits, resets or feature refs.
+    project = task.project_id
+    snapshot = ProjectService(db).board(project, scope.snapshot_id, scope.ref, scope.commit_sha).scope
+    with db.transaction(project) as repos:
+        if scope.ref != repos.projects.get().integration_ref or not scope.ref.startswith("refs/heads/factory/integration/"):
+            if initial == scope:
+                return
+            raise Blocked("The branch changed since run start. Create a new task at this revision.")
+        parents = {c.candidate_sha: c.expected_target_sha for c in repos.merge_candidates.listing("published")
+                   if c.target_ref == scope.ref and c.approval_id and c.checks and c.candidate_sha}
+        current = scope.commit_sha
+        if current in parents.values():
+            raise Blocked("The managed target was moved back behind a published merge.")
+        while current != initial.commit_sha:
+            if current not in parents:
+                raise Blocked("The target changed outside approved merges. Create a new task at this revision.")
+            current = parents.pop(current)
+        if not repos.snapshots.get(snapshot.id):
+            repos.snapshots.add(snapshot)
+
+
 def start(db, task, scope, background):
     project = task.project_id
     with _exclusive(db, task.id):
-        if task.harness != "codex" or ready(db, project, task.id) != (task, scope):
-            raise Blocked("Repository execution requires a ready Codex task on its pinned branch.")
+        _pin_input(db, task, scope)
         with db.read(project) as repos:
             version = _policy(repos, task)
             root = repos.projects.get().repo_root

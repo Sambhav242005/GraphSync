@@ -36,6 +36,9 @@ async def lifespan(app: FastAPI):
     default_path = Path(__file__).resolve().parents[2] / ".graphsync" / "factory.sqlite3"
     database = Database(Path(os.environ.get("GRAPHSYNC_DB_PATH", default_path)))
     database.migrate()
+    if os.getenv("GRAPHSYNC_HOSTED") != "1" and not os.getenv("GRAPHSYNC_PUBLIC_ORIGIN"):
+        from .agents.recovery import reconcile
+        reconcile(database)
     app.state.database = database
     app.state.project_service = ProjectService(database)
     app.state.event_replay = ReplayService(database, app.state.project_service)

@@ -48,7 +48,9 @@ Open **Project skills** to review committed `SKILL.md` files under `.agents/skil
 3. Select **Review checked changes**. Inspect every changed file, the tests and the skills included in the request. **Reject proposal** leaves Git unchanged. **Commit to new branch** creates a local review branch, then GraphSync checks the committed revision. If branch verification was interrupted, use **Retry branch verification**.
 4. For a dedicated integration branch choose **Review local merge**. Check the destination, revision and diff, then choose **Approve local merge**. GraphSync verifies the candidate, updates only the dedicated local target and refreshes the board. A changed target needs a new task on the new revision. No remote is updated.
 
-**Recover interrupted run** is for a stopped worker after a local server restart.
+On restart the local server checks for interrupted runs. A saved proposal returns to review. An interrupted run without a proposal becomes failed and can be retried within its budget. GraphSync checks previously approved publications against Git without replaying the merge. **Recover interrupted run** is a manual fallback.
+
+When a dependency merges, start the newly ready task on the updated dedicated branch. GraphSync accepts a changed input only through a chain of approved local merges and records the exact revision used by the new attempt. Existing attempts keep their original inputs.
 
 Codex uses the existing ChatGPT login of the desktop user running GraphSync. Use a native Codex client on PATH with App Server stdio and dynamic tool support (tested with 0.177.4). Sign in once. Start Docker with Linux containers and BuildKit enabled. GraphSync prepares the project runner automatically. Standalone tests without a package manifest use the local `node:22-bookworm` image. No Ollama service is involved in Codex runs. Hosted deployments cannot access the local worker. Provider quotas and retention apply.
 
