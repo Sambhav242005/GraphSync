@@ -54,11 +54,12 @@ export function BoardChat({ snapshot, selected, refresh }: {
     }
   }
 
-  async function confirm(result: Reply) {
+  async function confirm(result: Reply, run = false) {
     if (busy) return;
     setBusy(true);
     setError("");
     setReply(undefined);
+    let created: string | undefined;
     try {
       const { action, version } = result;
       let id = result.task_id;
@@ -69,7 +70,14 @@ export function BoardChat({ snapshot, selected, refresh }: {
           id, title: result.title, acceptance: result.acceptance, harness: "codex",
           target_ref: snapshot.ref, dependency_ids: [], planned_paths: [],
         }] });
-        await plans.start(await plans.approve(plan));
+        const started = await plans.start(await plans.approve(plan));
+        const task = started.tasks.find(t => t.id === id);
+        if (!task) throw new Error("Refresh the board to check the new task.");
+        created = task.id;
+        if (run) {
+          await harnessCommand(project, task.id, { ...scope, expected_version: task.version,
+            action: "repository", harness: "codex" });
+        }
       } else if (id && version && action !== "none") {
         if (action === "run") {
           await harnessCommand(project, id, { ...scope, expected_version: version, action: "repository", harness: "codex" });
@@ -80,9 +88,10 @@ export function BoardChat({ snapshot, selected, refresh }: {
       }
       if (id) refresh(id);
       setMessages(previous => [...previous, { role: "assistant",
-        text: action === "run" ? "Codex started. Follow progress on the task card." : `Board updated · ${result.title}` }]);
+        text: run || action === "run" ? "Codex started. Follow progress on the task card." : `Board updated · ${result.title}` }]);
     } catch (reason) {
-      setError((reason as Error).message);
+      if (created) refresh(created);
+      setError((created ? "Task created. Check its status before retrying. " : "") + (reason as Error).message);
     } finally {
       setBusy(false);
     }
@@ -105,7 +114,9 @@ export function BoardChat({ snapshot, selected, refresh }: {
         {!messages.length && <div className="chat-intro">
           <h3>What should we work on?</h3>
           <p>Ask a question or propose a board change. You confirm each action.</p>
-          {["What’s ready on this branch?", "Create a task to improve test coverage"].map(text =>
+          {[...(selected?.harness === "codex" && ["paused", "running", "completed"].includes(selected.execution_state)
+            ? ["What happened on the selected task?"] : []),
+            "What’s ready on this branch?", "Create a task to improve test coverage"].map(text =>
             <button key={text} type="button" onClick={() => { setDraft(text); input.current?.focus(); }}>{text}</button>)}
         </div>}
         {messages.map((m, i) => <div className="chat-entry" key={i} data-role={m.role}>
@@ -117,16 +128,18 @@ export function BoardChat({ snapshot, selected, refresh }: {
           <strong>{reply.title}</strong>
           {reply.task_id && <code>{reply.task_id.slice(0, 8)}</code>}
           {reply.acceptance.map((text, i) => <p key={i}>{text}</p>)}
-          {reply.action === "create" && <p>Creates a ready Codex task with up to three attempts.</p>}
-          {reply.action === "run" && <p>Share eligible files with Codex, install public dependencies and run isolated checks with up to four repairs. Review before commit.</p>}
+          {reply.action === "create" && <p>Create a Codex task with up to three attempts.</p>}
+          {(reply.action === "run" || reply.action === "create") && <p>Running shares eligible files with Codex, installs public dependencies and runs isolated checks with up to four repairs. Review before commit.</p>}
+          {reply.action === "create" && <button type="button" className="chat-run"
+            onClick={() => void confirm(reply, true)}>Create and run</button>}
           <button type="button" onClick={() => void confirm(reply)}>{labels[reply.action]}</button>
           <button type="button" onClick={() => setReply(undefined)}>Dismiss</button>
         </div>}
         {error && <p role="alert" className="inline-error">{error}</p>}
       </div>
       <form onSubmit={e => { e.preventDefault(); void send(); }}>
-        <small>Shares recent messages, branch task details and enabled skills with your Codex account.</small>
-        {selected && <small>Selected · {selected.title}</small>}
+        <small>Shares recent messages, branch tasks, selected run details and enabled skills with your Codex account.</small>
+        {selected && <small>Selected · {selected.title} · {selected.execution_state}</small>}
         <textarea aria-label="Message Codex" placeholder="Message Codex…" rows={2} ref={input} value={draft}
           maxLength={4000} disabled={busy} onChange={e => setDraft(e.target.value)}
           onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {

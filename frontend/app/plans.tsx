@@ -28,7 +28,7 @@ export type PlanApi = {
   list(signal: AbortSignal): Promise<Plan[]>;
   save(draft: PlanDraft, previous?: Plan): Promise<Plan>;
   approve(plan: Plan): Promise<Plan>;
-  start(plan: Plan): Promise<void>;
+  start(plan: Plan): Promise<components["schemas"]["StartedRun"]>;
 };
 
 const emptyTask = (): TaskInput => ({

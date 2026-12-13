@@ -41,19 +41,21 @@ Open **Project skills** to review committed `SKILL.md` files under `.agents/skil
 
 ## Run Codex from the local Kanban board
 
-1. Open the project board and select the branch. Use **Chat with Codex** to ask a question or create a task. For example, ask “Create a task to fix rounding in the invoice total and add a regression test.” Check the proposed title and acceptance criteria before choosing **Approve and create task**. You can also use **Plans** and leave planned paths empty.
-2. Open a ready coding task. Select **Codex** and click **Run Codex on repository**. The task runs in the background on its pinned commit. You can leave the card and come back. Only use this with repositories you are authorized to share with the provider.
+1. Open the project board and select the branch. Use **Chat with Codex** to ask a question or create a task. For example, ask “Create a task to fix rounding in the invoice total and add a regression test.” Check the proposed title and acceptance criteria and choose **Create and run** to start immediately or **Approve and create task** to queue it for later. You can also use **Plans** and leave planned paths empty.
+2. To start an existing task, open a ready coding task. Select **Codex** and click **Run Codex on repository**. The task runs in the background on its pinned commit. You can leave the card and come back. Only use this with repositories you are authorized to share with the provider.
 3. Select **Review checked changes**. Inspect every changed file, the tests and the skills included in the request. **Reject proposal** leaves Git unchanged. **Commit to new branch** creates a local review branch, then GraphSync checks the committed revision. Integration stays separate. **Recover interrupted run** is for a stopped worker after a local server restart.
 
-Codex uses the existing ChatGPT login of the desktop user running GraphSync. Install the native Codex client on PATH and sign in once. Start Docker with Linux containers and BuildKit enabled. GraphSync prepares the project runner automatically. Standalone tests without a package manifest use the local `node:22-bookworm` image. No Ollama service is involved in Codex runs. Hosted deployments cannot access the local worker. Provider quotas and retention apply.
+Codex uses the existing ChatGPT login of the desktop user running GraphSync. Use a native Codex client on PATH with App Server stdio and dynamic tool support (tested with 0.177.4). Sign in once. Start Docker with Linux containers and BuildKit enabled. GraphSync prepares the project runner automatically. Standalone tests without a package manifest use the local `node:22-bookworm` image. No Ollama service is involved in Codex runs. Hosted deployments cannot access the local worker. Provider quotas and retention apply.
 
 ### Board chat and project skills
 
-Chat sends up to 12 recent messages, branch card metadata, selected acceptance criteria and eligible project skills. Conversation history stays in the open board view and resets on reload or branch change. Codex can propose creation, pause, resume, retry, cancel, switching to Codex and starting repository work. Confirm each proposal in chat. The scheduler checks the task version and state again.
+Chat sends up to 12 recent messages, branch card metadata, selected acceptance criteria, selected run status or check summaries and eligible project skills. Select a running or reviewed card to ask about progress, commands or repairs. Conversation history stays in the open board view and resets on reload or branch change. Codex can propose creation, pause, resume, retry, cancel, switching to Codex and starting repository work. Confirm each proposal in chat. The scheduler checks the task version and state again.
 
 In **Project skills**, enable a committed `SKILL.md` on the selected branch. Chat and repository runs include up to six unchanged enabled instructions in path order within 16 KiB. Oversized, sensitive and stale instructions are skipped. Look for **Loaded skills** after a reply or in the review. This confirms inclusion in context. A model can still ignore an instruction. These settings are separate from personal skills installed outside the project.
 
 ### Repository execution limits
+
+Each attempt opens one ephemeral Codex thread. It retains context through file reads, edits and repairs until the attempt ends. Retrying opens a new thread. GraphSync keeps the review, session counts and verification evidence locally. The thread cannot be resumed after a server restart.
 
 Codex receives the task, an eligible path inventory and bounded text from committed files. Planned paths help prioritize context. A repository run explicitly allows selecting other eligible source files. The worker can request more files, add files and propose edits across up to 24 files. It cannot delete files, modify existing recognized tests or use a host shell. Protected files, hidden directories, binaries, detected secrets and files over 64 KiB are excluded. Uncommitted edits stay private.
 

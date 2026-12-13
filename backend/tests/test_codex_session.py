@@ -1,0 +1,99 @@
+"""Offline App Server protocol and authority checks."""
+
+import queue
+import unittest
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+from app.agents.local import Blocked
+from app.agents.session import CodexSession, DISABLED, _Server
+
+
+class SessionTests(unittest.TestCase):
+    def setUp(self):
+        self.session = CodexSession()
+        self.addCleanup(self.session.close)
+        self.session.thread_id = str(uuid4())
+        self.session.read_source = Mock(return_value="bounded file")
+        self.server = self.session.server = Mock()
+        self.server.request.return_value = {"turn": {"id": "one"}}
+
+    def turn(self, *events):
+        self.server.receive.side_effect = events
+        return self.session.turn({}, "instructions", "body", {})
+
+    def event(self, method, **params):
+        return dict(method=method, params=dict(threadId=self.session.thread_id, **params))
+
+    def tool(self, **overrides):
+        params = dict(turnId="one", tool="read_source", arguments={"path": "a.py"})
+        params.update(overrides)
+        return dict(id=7, **self.event("item/tool/call", **params))
+
+    def test_tool_and_two_scoped_turns(self):
+        for turn in ("one", "two"):
+            self.server.request.return_value = {"turn": {"id": turn}}
+            reply = self.turn(
+                self.tool(turnId=turn),
+                self.event("item/completed", turnId=turn, item=dict(type="agentMessage", text="answer")),
+                self.event("item/completed", turnId="other", item=dict(type="agentMessage", text="wrong")),
+                self.event("turn/completed", turn=dict(id=turn, status="completed")),
+            )
+            self.assertEqual(reply, "answer")
+            self.assertEqual(self.server.request.call_args.args[1]["threadId"], self.session.thread_id)
+        self.assertEqual(self.session.reads, 2)
+        self.assertEqual(self.server.send.call_args.args[0], {"id": 7, "result": {
+            "success": True, "contentItems": [{"type": "inputText", "text": "bounded file"}]}})
+
+    def test_capabilities_are_not_granted_by_requests(self):
+        for event in (self.tool(tool="shell"), self.tool(turnId="other"), self.tool(namespace="host"),
+                      dict(self.tool(), method="item/commandExecution/requestApproval"),
+                      dict(self.tool(), params=dict(self.tool()["params"], threadId="foreign"))):
+            with self.assertRaises(Blocked):
+                self.turn(event)
+        self.session.reads = 24
+        with self.assertRaises(Blocked):
+            self.turn(self.tool())
+        self.session.read_source.assert_not_called()
+        self.server.send.assert_not_called()
+
+    def test_failed_or_incomplete_turn_cannot_produce_a_proposal(self):
+        with self.assertRaises(Blocked):
+            self.turn(self.event("item/completed", turnId="one", item=dict(type="agentMessage", text="partial")),
+                      self.event("turn/completed", turn=dict(id="one", status="failed")))
+        with self.assertRaises(Blocked):
+            self.turn(self.event("turn/completed", turn=dict(id="one", status="completed")))
+
+    def test_deadline_applies_even_to_busy_servers(self):
+        server = _Server.__new__(_Server)
+        server.messages = queue.Queue()
+        server.messages.put({"method": "noise"})
+        with self.assertRaisesRegex(Blocked, "timed out"):
+            server.receive(0)
+
+    @patch("app.agents.session.shutil.which", return_value="codex")
+    @patch("app.agents.session._Server")
+    def test_refuse_active_mcp_or_shell_before_thread(self, server, _):
+        client = server.return_value.__enter__.return_value
+        for config in (
+            dict(mcp_servers={"custom": {"enabled": True}}),
+            dict(features={**dict.fromkeys(DISABLED, False), "shell_tool": True}, web_search="disabled"),
+        ):
+            client.request.return_value = {"config": config}
+            with self.assertRaisesRegex(Blocked, "isolate"):
+                self.session.start({}, "instructions")
+        self.assertTrue(all(call.args[0] == "config/read" for call in client.request.call_args_list))
+
+    @patch("app.agents.session.shutil.which", return_value="codex")
+    @patch("app.agents.session._Server")
+    def test_refuse_network_enabled_sandbox(self, server, _):
+        client = server.return_value.__enter__.return_value
+        client.request.side_effect = [
+            {"config": dict(features=dict.fromkeys(DISABLED, False), web_search="disabled")},
+            {"account": {"type": "chatgpt"}},
+            {"sandbox": {"type": "readOnly", "networkAccess": True}},
+        ]
+        with self.assertRaisesRegex(Blocked, "restricted"):
+            self.session.start({}, "instructions")
+        self.assertEqual(client.request.call_args.args[0], "thread/start")
+        self.assertEqual(client.request.call_args.args[1]["environments"], [])

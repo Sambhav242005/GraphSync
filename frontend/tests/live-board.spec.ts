@@ -212,6 +212,16 @@ test("loads a real project board and enforces revision, state, and action versio
     await expect(featureCard).toContainText("ready");
     await page.screenshot({ path: resolve(evidence, "chat-conflict.png") });
     await page.unroute("**/api/workspace/projects/*/chat");
+    await page.route("**/api/workspace/projects/*/chat", route => route.fulfill({
+      status: 409, json: { message: "Codex session disconnected" },
+    }));
+    const input = panel.getByLabel("Message Codex");
+    await input.fill("Check this task");
+    await input.press("Enter");
+    await expect(panel.getByRole("alert")).toBeVisible();
+    await expect(input).toHaveValue("Check this task");
+    await expect(input).toBeFocused();
+    await page.unroute("**/api/workspace/projects/*/chat");
     await panel.getByLabel("Close board chat").click();
     await page.getByRole("button", { name: "Switch to dark theme" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
@@ -247,14 +257,15 @@ test("loads a real project board and enforces revision, state, and action versio
       await page.screenshot({ path: resolve(evidence, "chat-dark.png") });
       await page.setViewportSize({ width: 390, height: 844 });
       await page.screenshot({ path: resolve(evidence, "chat-mobile.png") });
+      await expect(chat.getByLabel("Message Codex")).toBeFocused();
+      await expect(chat.getByText("Create and run", { exact: true })).toBeVisible();
+      expect(await chat.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       await page.setViewportSize({ width: 1440, height: 1000 });
-      await chat.getByText("Approve and create task").click();
-      await expect(chat).toContainText("Board updated", { timeout: 15000 });
+      await chat.getByText("Create and run", { exact: true }).click();
+      await expect(chat).toContainText("Codex started", { timeout: 15000 });
       await chat.getByLabel("Close board chat").click();
-      const added = page.getByRole("button", { name: /Fix addition.*ready/ });
-      await added.click();
+      await expect(inspector).toContainText("Fix addition");
       await expect(inspector).not.toContainText("Planned paths");
-      await inspector.getByText("Run Codex on repository").click();
       await expect(inspector.getByText("Review checked changes").or(inspector.getByText("Retry task"))).toBeVisible({ timeout: 720000 });
       await expect(inspector.getByText("Review checked changes")).toBeEnabled();
       await page.reload();
@@ -265,6 +276,7 @@ test("loads a real project board and enforces revision, state, and action versio
       await expect(inspector).toContainText("npm run build");
       await expect(inspector).toContainText("npm test");
       await expect(inspector).toContainText("Automatic repairs");
+      await expect(inspector).toContainText(/Codex session · [1-9] turn/);
       await page.screenshot({ path: resolve(evidence, "board-review.png"), fullPage: true });
       await inspector.getByText("Commit to new branch").click();
       await expect(inspector).toContainText("Integration pending.", { timeout: 20000 });

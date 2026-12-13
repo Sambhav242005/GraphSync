@@ -940,6 +940,16 @@ export interface components {
              * @default 0
              */
             repairs: number;
+            /**
+             * Session Turns
+             * @default 0
+             */
+            session_turns: number;
+            /**
+             * Source Reads
+             * @default 0
+             */
+            source_reads: number;
         };
         /** Health */
         Health: {

@@ -64,11 +64,9 @@ export function plansFor(projectId: string) {
       ? request<Plan>(planUrl(previous.id), undefined, { draft, expected_version: previous.version }, "PATCH")
       : request<Plan>(url, undefined, draft),
     approve: (plan: Plan) => request<Plan>(`${planUrl(plan.id)}/approve`, undefined, { expected_version: plan.version }),
-    start: async (plan: Plan) => {
-      await request<components["schemas"]["StartedRun"]>(`${api}/runs`, undefined,
+    start: (plan: Plan) => request<components["schemas"]["StartedRun"]>(`${api}/runs`, undefined,
         { plan_id: plan.id, expected_version: plan.version }, "POST",
-        { "Idempotency-Key": `workspace-${plan.id}-${plan.version}` });
-    },
+        { "Idempotency-Key": `workspace-${plan.id}-${plan.version}` }),
   };
 }
 

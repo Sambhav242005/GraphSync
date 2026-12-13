@@ -199,8 +199,10 @@ class LocalReview(unittest.TestCase):
         live = repository.codex_json
         first = repository.Turn(reads=[], edits=[repository.Edit(path=PATH, before="a - b", after="a * b")])
 
-        def inject(response, instructions, context):
-            return live(response, instructions, context) if context["feedback"] else first
+        def inject(response, instructions, context, **kwargs):
+            proposal = live(response, instructions, context, **kwargs)
+            # Corrupt only the first candidate after a genuine provider turn.
+            return proposal if context["feedback"] else first
 
         with patch.object(repository, "codex_json", side_effect=inject) as client:
             result = repository.start(self.db, task, scope, None)
@@ -209,6 +211,11 @@ class LocalReview(unittest.TestCase):
         review = execute(self.db, self.project, task_id, HarnessCommand(**scope.model_dump(),
                          expected_version=result.version, action="review", harness="codex"))
         self.assertGreaterEqual(review.repairs, 1)
+        self.assertGreaterEqual(review.session_turns, 2)
+        session = client.call_args_list[0].kwargs["session"]
+        self.assertTrue(all(call.kwargs["session"] is session for call in client.call_args_list))
+        with self.db.read(self.project) as repos:
+            self.assertEqual(repos.attempts.get(review.attempt_id).session_id, session.thread_id)
         self.assertEqual(len(review.commands), 2)
         self.assertEqual(self.git("rev-parse", "HEAD"), scope.commit_sha)
 
@@ -234,6 +241,16 @@ class LocalReview(unittest.TestCase):
         self.assertEqual(review.repairs, 2)
         self.assertIn("a + b", review.patch)
         self.assertEqual(review.commands, ("npm test",))
+        request = Conversation(**scope.model_dump(), selected=self.task,
+                               messages=({"role": "user", "text": "Which checks passed?"},))
+        reply = Reply(message="npm test", action="none", task_id="", title="", acceptance=[])
+        with patch("app.agents.chat.codex_json", return_value=reply) as client:
+            chat(self.db, self.project, request)
+        context = client.call_args.args[2]["selected_run"]
+        self.assertEqual(context["repairs"], 2)
+        self.assertEqual(context["commands"], ("npm test",))
+        self.assertNotIn("patch", context)
+        self.assertEqual(self.git("rev-parse", "HEAD"), scope.commit_sha)
 
     def test_repository_denies_hidden_and_escaping_paths(self):
         for path in ("../secret.js", ".git/config", ".env", "skills/internal/SKILL.md", "src/credentials.json",

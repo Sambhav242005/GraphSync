@@ -267,10 +267,10 @@ p.inline-error { color: var(--danger); }
   border-radius: 8px; padding: 7px 12px; min-height: 36px; font-weight: 550;
 }
 .board-chat button:hover { background: var(--tint); }
-.board-chat .chat-toggle, .task-controls .run-primary, .chat-panel form button {
+.board-chat .chat-run, .board-chat .chat-toggle, .task-controls .run-primary, .chat-panel form button {
   color: white; background: #5142dc; border: 1px solid #5142dc; font-weight: 600;
 }
-.board-chat .chat-toggle:hover, .task-controls .run-primary:hover, .chat-panel form button:hover { background: #4232bd; }
+.board-chat .chat-run:hover, .board-chat .chat-toggle:hover, .task-controls .run-primary:hover, .chat-panel form button:hover { background: #4232bd; }
 .chat-panel {
   position: fixed; inset: auto 22px 22px auto; z-index: 8; width: min(438px, calc(100vw - 44px));
   height: min(680px, calc(100dvh - 44px)); background: var(--panel); border: 1px solid var(--line);

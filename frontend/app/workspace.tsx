@@ -810,6 +810,7 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
     {review && current?.patch && <>
       <strong>{current.test} · {current.model}</strong>
       {automatic && <span>Loaded skills · {current.skills.join(", ") || "None"}</span>}
+      {current.session_turns > 0 && <span>Codex session · {current.session_turns} {current.session_turns === 1 ? "turn" : "turns"} · {current.source_reads} extra file reads</span>}
       {automatic && <span>Automatic repairs · {current.repairs}</span>}
       {current.commands.length > 0 && <details open><summary>Build and test results</summary>
         {current.commands.map((step, i) => <div key={i}>Passed · <code>{step}</code></div>)}

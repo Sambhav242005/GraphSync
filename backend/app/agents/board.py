@@ -48,6 +48,8 @@ class HarnessResult(Contract):
     progress: str | None = None
     commands: tuple[str, ...] = ()
     repairs: int = 0
+    session_turns: int = 0
+    source_reads: int = 0
 
 
 def _targets(db, project, scope, task):
@@ -142,7 +144,9 @@ def execute(db, project, task_id, command: HarnessCommand, background=None) -> H
                        inspect=lambda preview, test: details.update(
                            patch=preview.patch, test=test, skills=getattr(preview, "skills", ()),
                            tests=getattr(preview, "tests", ()), commands=getattr(preview, "commands", ()),
-                           repairs=getattr(preview, "repairs", 0)))
+                           repairs=getattr(preview, "repairs", 0),
+                           session_turns=getattr(preview, "session_turns", 0),
+                           source_reads=getattr(preview, "source_reads", 0)))
         return HarnessResult(task=task, attempt_id=attempt.id, preview_hash=saved.preview_hash,
                              model=attempt.model, **details)
     if (attempt.id, saved.preview_hash) != (command.attempt_id, command.preview_hash):

@@ -8,6 +8,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from typing import Protocol
 
+from .session import CodexSession, DISABLED
 from .local import Blocked, Replacement, bounded_prompt, propose
 
 
@@ -44,11 +45,9 @@ def _codex(cwd, env, prompt, response=Replacement):
     schema = cwd / "schema.json"
     schema.write_text(json.dumps(response.model_json_schema()), encoding="utf8")
     reply = cwd / "reply.json"
-    disabled = ("shell_tool", "unified_exec", "shell_snapshot", "multi_agent", "apps", "plugins", "hooks",
-                "computer_use", "image_generation", "view_image", "browser_use", "code_mode_host", "goals")
     args = ["exec", "--ignore-user-config", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
             "-c", 'approval_policy="never"', "-c", 'web_search="disabled"', "-c", "mcp_servers={}",
-            *[item for flag in disabled for item in ("--disable", flag)],
+            *[item for flag in (*DISABLED, "code_mode_host") for item in ("--disable", flag)],
             "--output-schema", str(schema), "--output-last-message", str(reply), "-"]
     _call("codex", args, cwd, env, prompt)
     if not reply.exists() or reply.stat().st_size > 65536:
@@ -56,7 +55,7 @@ def _codex(cwd, env, prompt, response=Replacement):
     return reply.read_text(encoding="utf8")
 
 
-def codex_json(response, instructions, context):
+def codex_json(response, instructions, context, *, session=None):
     from app.cognition.redaction import redact_excerpt
 
     body = json.dumps(context, ensure_ascii=False)
@@ -64,12 +63,15 @@ def codex_json(response, instructions, context):
         raise Blocked("Sensitive or oversized Codex context")
     env = {k: v for k, v in os.environ.items() if k.upper() in _ENV}
     try:
-        with TemporaryDirectory() as folder:
-            raw = _codex(Path(folder), env, instructions + "\n" + body, response)
-            return response.model_validate_json(raw)
+        if session is None:
+            with CodexSession() as chat:
+                raw = chat.turn(env, instructions, body, response.model_json_schema())
+        else:
+            raw = session.turn(env, instructions, body, response.model_json_schema())
+        return response.model_validate_json(raw)
     except Blocked:
         raise
-    except (OSError, ValueError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.TimeoutExpired):
         raise Blocked("Codex returned an invalid structured response") from None
 
 
