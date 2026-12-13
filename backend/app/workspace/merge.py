@@ -120,11 +120,12 @@ class MergeQueue:
             return self._observe_publication(candidate)
         return self._observe_publication(candidate, confirmed=True)
 
-    def reconcile(self) -> tuple[MergeCandidate, ...]:
+    def reconcile(self, candidate_id: UUID | None = None) -> tuple[MergeCandidate, ...]:
         """During startup, observe interrupted publications without reapplying refs."""
         with self._db.read(self._project) as repos:
             pending = repos.merge_candidates.listing("publishing")
-        return tuple(self._observe_publication(candidate) for candidate in pending)
+        return tuple(self._observe_publication(candidate) for candidate in pending
+                     if candidate_id is None or candidate.id == candidate_id)
 
     def _observe_publication(self, candidate: MergeCandidate, *, confirmed: bool = False) -> MergeCandidate:
         with self._db.transaction(self._project) as repos:

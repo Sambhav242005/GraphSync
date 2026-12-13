@@ -1,0 +1,197 @@
+"""Verify small standalone projects on the exact branch and merge revisions."""
+
+from difflib import unified_diff
+import json
+from pathlib import Path
+from uuid import uuid4
+
+from app.capabilities.read_source import ReadSourceArgs, read_source
+from app.cognition.redaction import redact_excerpt
+from app.contracts.domain import ExecutionState, IntegrationState as Integration, Stage
+from app.contracts.ports import CommandResult, VerificationResult
+from app.ingestion.git_source import GitSource
+from app.knowledge.intake import KnowledgeIntake
+from app.knowledge.types import KnowledgeSubmission
+from app.scheduler import Scheduler
+from app.workspace.merge import MergeApproval, MergeQueue
+
+from .dispatch import _exclusive, _owned
+from .local import Blocked, check_suite
+
+
+def _suite(root, sha, required_test):
+    git = GitSource(Path(root))
+    entries = git.tree(sha, (), max_bytes=32768)
+    if len(entries) > 128 or any(e.mode not in {b"100644", b"100755"} or e.size is None for e in entries):
+        raise Blocked("Only small regular-file projects are supported")
+    if sum(e.size for e in entries) > 1024 * 1024:
+        raise Blocked("Project exceeds the sandbox input limit")
+    selected = {}
+    for entry in entries:
+        path = entry.path.decode()
+        if path in {"README.md", "LICENSE", ".gitignore"}:
+            continue
+        ReadSourceArgs(path=path)
+        selected[path] = entry
+    tests = [path for path in selected if (path.startswith("test_") and path.endswith(".py"))
+             or path.endswith((".test.js", ".test.cjs", ".test.mjs"))]
+    if any(path not in tests and (path.endswith("_test.py") or ".spec." in path or path.startswith("test."))
+           for path in selected):
+        raise Blocked("Unsupported test naming convention. No partial suite will be reported.")
+    if required_test not in tests:
+        raise Blocked("The planned test is missing from this revision")
+    blobs = git.blobs(selected.values())
+    files = {name: blobs[entry.oid].decode() for name, entry in selected.items()}
+    return check_suite(files, tests), tests
+
+
+def _report(db, project, snapshot, attempt_id, root, test):
+    result, tests = _suite(root, snapshot.commit_sha, test)
+    summary = {"kind": "local_suite", "attempt": str(attempt_id), "commit": snapshot.commit_sha,
+               "tests": tests, "result": {k: v for k, v in result.items() if k not in {"stdout", "stderr"}}}
+    record = KnowledgeIntake(db, project).ingest(KnowledgeSubmission(
+        snapshot_id=snapshot.id, ref=snapshot.ref, kind="log", content=json.dumps(summary, sort_keys=True)))
+    print(json.dumps({**summary, "evidence": str(record.evidence.id)}))
+    if result["exit_code"]:
+        print(json.dumps({"stdout": result["stdout"], "stderr": result["stderr"]}))
+    check = CommandResult(state="timed_out" if result["exit_code"] == 124 else "exited",
+                          exit_code=result["exit_code"], artifact_ids=(record.evidence.id,))
+    return VerificationResult(snapshot_id=snapshot.id, checks=(check,))
+
+
+def _load(db, project, attempt_id):
+    with db.read(project) as repos:
+        attempt = _owned(repos, attempt_id)
+        output = repos.local_outputs.get(attempt.id)
+        if not output or attempt.state != ExecutionState.COMPLETED:
+            raise Blocked("No approved branch for this attempt")
+        task = repos.tasks.get(attempt.task_id)
+        latest = max(repos.attempts.for_task(task.id), key=lambda item: (item.created_at, item.id))
+        if latest.id != attempt.id:
+            raise Blocked("Superseded attempt")
+        return (repos.projects.get(), task, repos.snapshots.get(output.snapshot_id),
+                repos.local_proposals.get(attempt.id))
+
+
+def _current(root, source):
+    if GitSource(Path(root)).ref_head(source.ref) != source.commit_sha:
+        raise Blocked("The reviewed branch moved")
+
+
+def verify(db, project, attempt_id):
+    _, task, _, _ = _load(db, project, attempt_id)
+    with _exclusive(db, task.id):
+        repo, task, source, proposal = _load(db, project, attempt_id)
+        if (task.stage, task.execution_state) != (Stage.TEST, ExecutionState.READY):
+            raise Blocked("This task is not ready for verification")
+        _current(repo.repo_root, source)
+        report = _report(db, project, source, attempt_id, repo.repo_root, proposal.test_path)
+        _current(repo.repo_root, source)
+        return Scheduler(db).record_verification(project, task.id, report, expected_version=task.version)
+
+
+def _diff(db, repo, proposal, candidate):
+    with db.read(repo.id) as repos:
+        path = repos.evidence.get(proposal.source_id).span.path
+    git = GitSource(Path(repo.repo_root))
+    changes = git.changes(candidate.expected_target_sha, candidate.candidate_sha, max_bytes=8192)
+    if len(changes) != 1 or changes[0].status != "M" or changes[0].path != path.encode():
+        raise Blocked("Candidate must modify only the reviewed file")
+    before, after = [read_source(repo.repo_root, sha, path, 65536).text
+                     for sha in (candidate.expected_target_sha, candidate.candidate_sha)]
+    if any(redact_excerpt(text)[1] for text in (before, after)):
+        raise Blocked("Sensitive candidate cannot be displayed")
+    patch = list(unified_diff(before.splitlines(True), after.splitlines(True), fromfile=path, tofile=path, lineterm=""))
+    if not patch:
+        raise Blocked("Candidate has no reviewable text change")
+    return patch
+
+
+def _transition(db, task, candidate, state, reason=None):
+    return Scheduler(db).record_integration(task.project_id, task.id, state, candidate.id,
+                                            expected_version=task.version, reason=reason)
+
+
+def _queue(db, repo, owned=None):
+    return MergeQueue(db, repo.id, db.path.parent / "merge" / str(repo.id), owned_integration_ref=owned)
+
+
+def candidate_for(db, project, attempt_id):
+    _, task, _, _ = _load(db, project, attempt_id)
+    with _exclusive(db, task.id):
+        repo, task, source, proposal = _load(db, project, attempt_id)
+        if (task.stage, task.execution_state) != (Stage.OPTIMIZE, ExecutionState.COMPLETED):
+            raise Blocked("Verify the branch first")
+        if not repo.integration_ref.startswith("refs/heads/factory/integration/"):
+            raise Blocked("Local publication requires a dedicated factory integration ref")
+        _current(repo.repo_root, source)
+        queue = _queue(db, repo)
+        target = GitSource(Path(repo.repo_root)).ref_head(repo.integration_ref)
+        if task.integration_state in {Integration.PENDING, Integration.BLOCKED}:
+            candidate = queue.prepare(source.id, target)
+            task = _transition(db, task, candidate, Integration.PROPOSED)
+        else:
+            with db.read(project) as repos:
+                link = repos.local_candidates.latest(attempt_id)
+                if not link:
+                    raise Blocked("No candidate associated with this task")
+                candidate = repos.merge_candidates.get(link.candidate_id)
+        if candidate.state in {"blocked", "stale"}:
+            _transition(db, task, candidate, Integration.BLOCKED, candidate.reason)
+            return candidate
+        if task.integration_state == Integration.PROPOSED:
+            task = _transition(db, task, candidate, Integration.CHECKING)
+        if candidate.state == "checking":
+            _diff(db, repo, proposal, candidate)
+            with db.read(project) as repos:
+                scope = repos.snapshots.get(candidate.candidate_snapshot_id)
+            report = _report(db, project, scope, attempt_id, repo.repo_root, proposal.test_path)
+            candidate = queue.record_checks(candidate.id, candidate.version, report)
+        if task.integration_state == Integration.CHECKING:
+            if candidate.state == "verified":
+                _transition(db, task, candidate, Integration.VERIFIED)
+            else:
+                _transition(db, task, candidate, Integration.BLOCKED, candidate.reason or "Candidate unavailable")
+        return candidate
+
+
+def publish(db, project, candidate_id, owned_ref, confirm):
+    with db.read(project) as repos:
+        link = repos.local_candidates.get(candidate_id)
+        if not link or repos.local_candidates.latest(link.attempt_id) != link:
+            raise Blocked("Unknown or superseded local candidate")
+    _, task, _, _ = _load(db, project, link.attempt_id)
+    with _exclusive(db, task.id):
+        repo, task, source, proposal = _load(db, project, link.attempt_id)
+        if owned_ref != repo.integration_ref or not owned_ref.startswith("refs/heads/factory/integration/"):
+            raise Blocked("An explicit factory-owned target is required")
+        queue = _queue(db, repo, owned_ref)
+        with db.read(project) as repos:
+            candidate = repos.merge_candidates.get(candidate_id)
+        if candidate.state == "publishing":
+            candidate, = queue.reconcile(candidate_id)
+            if candidate.state == "stale":
+                _transition(db, task, candidate, Integration.BLOCKED, candidate.reason)
+                return candidate
+        if (task.integration_state != Integration.VERIFIED or candidate.source_snapshot_id != source.id
+                or candidate.state not in {"verified", "approved", "published"}):
+            raise Blocked("The candidate is not ready for publication")
+        if candidate.state != "published":
+            _current(repo.repo_root, source)
+            print(candidate.model_dump_json())
+            for line in _diff(db, repo, proposal, candidate):
+                print(json.dumps(line)[1:-1])
+            if not confirm(candidate.candidate_sha):
+                return candidate
+            _current(repo.repo_root, source)
+            if candidate.state == "verified":
+                approval = MergeApproval(uuid4(), candidate.id, source.commit_sha, candidate.expected_target_sha,
+                                         candidate.candidate_sha)
+                candidate = queue.approve(approval, candidate.version)
+            if candidate.state == "approved":
+                candidate = queue.publish(candidate.id, candidate.version)
+        if candidate.state == "published":
+            _transition(db, task, candidate, Integration.MERGED)
+        elif candidate.state == "stale":
+            _transition(db, task, candidate, Integration.BLOCKED, candidate.reason)
+        return candidate

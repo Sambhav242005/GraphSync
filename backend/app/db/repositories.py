@@ -20,7 +20,7 @@ from .extraction_results import ExtractionResults
 from .merge_candidates import MergeCandidates
 from .notes import KnowledgeNotes
 from .project_skills import SkillSelections
-from .records import Attempt, Entity, Policy, Ref, Run
+from .records import Attempt, Entity, LocalCandidate, LocalOutput, LocalProposal, Policy, Ref, Run
 from .workspaces import Workspaces
 
 
@@ -240,6 +240,18 @@ class Runs(_Rows[Run, UUID]):
         if current is not None and current.created_at != record.created_at:
             raise ValueError("Run creation time is immutable")
         self._replace(record, ("state", "budgets", "finished_at"))
+
+
+class LocalCandidates(_Rows[LocalCandidate, UUID]):
+    def __init__(self, connection: sqlite3.Connection, project_id: UUID):
+        super().__init__(connection, project_id, "local_candidates", LocalCandidate, key="candidate_id")
+
+    def latest(self, attempt_id: UUID) -> LocalCandidate | None:
+        row = self.connection.execute(
+            """SELECT * FROM local_candidates WHERE project_id = ? AND attempt_id = ?
+               ORDER BY task_version DESC LIMIT 1""", (self.scope, str(attempt_id)),
+        ).fetchone()
+        return self._decode(row) if row else None
 
 
 class Attempts(_Rows[Attempt, UUID]):
@@ -500,6 +512,13 @@ class UnitOfWork:
         self.runs = Runs(connection, project_id)
         self.tasks = Tasks(connection, project_id)
         self.attempts = Attempts(connection, project_id)
+        self.local_proposals = _Rows[LocalProposal, UUID](
+            connection, project_id, "local_proposals", LocalProposal, key="attempt_id",
+        )
+        self.local_outputs = _Rows[LocalOutput, UUID](
+            connection, project_id, "local_outputs", LocalOutput, key="attempt_id",
+        )
+        self.local_candidates = LocalCandidates(connection, project_id)
         self.refs = Refs(connection, project_id)
         self.snapshots = Snapshots(connection, project_id)
         self.entities = _Rows[Entity, UUID](connection, project_id, "entities", Entity)

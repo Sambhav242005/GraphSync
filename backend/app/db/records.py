@@ -6,7 +6,7 @@ from uuid import UUID
 from pydantic import Field, JsonValue, model_validator
 
 from app.contracts.domain import (
-    BranchRef, CommitSha, Contract, ExecutionState, Positive, UtcTimestamp,
+    BranchRef, CommitSha, ContentHash, Contract, ExecutionState, Positive, RepoPath, UtcTimestamp,
 )
 
 
@@ -23,6 +23,32 @@ class Run(Contract):
         if self.finished_at is not None and self.finished_at < self.created_at:
             raise ValueError("Run finished before its creation")
         return self
+
+
+class LocalOutput(Contract):
+    project_id: UUID
+    attempt_id: UUID
+    snapshot_id: UUID
+
+
+class LocalCandidate(Contract):
+    project_id: UUID
+    attempt_id: UUID
+    candidate_id: UUID
+    task_version: Positive
+
+
+class LocalProposal(Contract):
+    project_id: UUID
+    attempt_id: UUID
+    task_id: UUID
+    snapshot_id: UUID
+    evidence_id: UUID
+    source_id: UUID
+    content_hash: ContentHash
+    preview_hash: ContentHash
+    replacement: Annotated[str, Field(min_length=1, max_length=8192, repr=False)]
+    test_path: RepoPath
 
 
 class Attempt(Contract):

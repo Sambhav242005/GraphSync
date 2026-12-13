@@ -3,13 +3,14 @@
 from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import Literal
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from pydantic import JsonValue
 
 from app.contracts.domain import ExecutionState as Execution, IntegrationState as Integration, Stage, Task
 from app.contracts.ports import VerificationResult
 from app.db import Attempt, Database, Run, UnitOfWork, WriteConflict
+from app.db.records import LocalCandidate, LocalOutput
 
 from .dag import SchedulerError, ordered_tasks
 
@@ -189,7 +190,7 @@ class Scheduler:
             return graph[task.id]
 
     def reserve_attempt(self, project_id: UUID, task_id: UUID, snapshot_id: UUID, *,
-                        expected_version: int) -> tuple[Task, Attempt]:
+                        expected_version: int, provider: str | None = None, model: str | None = None) -> tuple[Task, Attempt]:
         """Persist an attempt reservation before an adapter starts any work."""
         with self._database.transaction(project_id) as repos:
             task = _require_task(repos, task_id, expected_version)
@@ -208,7 +209,7 @@ class Scheduler:
                 raise SchedulerError("snapshot_unavailable", "The requested project snapshot is unavailable")
             attempt = Attempt(
                 id=uuid4(), project_id=project_id, task_id=task.id, run_id=run.id,
-                snapshot_id=snapshot.id, worktree_id=snapshot.worktree_id,
+                snapshot_id=snapshot.id, worktree_id=snapshot.worktree_id, provider=provider, model=model,
                 created_at=datetime.now(timezone.utc),
             )
             repos.attempts.add(attempt)
@@ -220,7 +221,7 @@ class Scheduler:
 
     def record_attempt(self, project_id: UUID, task_id: UUID, attempt_id: UUID, state: AttemptState, *,
                        expected_version: int, reason: str | None = None, provider: str | None = None,
-                       session_id: str | None = None) -> Task:
+                       session_id: str | None = None, output_snapshot_id: UUID | None = None) -> Task:
         """Persist an observed adapter state. This method issues no host commands."""
         with self._database.transaction(project_id) as repos:
             task = _require_task(repos, task_id, expected_version)
@@ -236,6 +237,18 @@ class Scheduler:
                 "provider": provider or attempt.provider, "session_id": session_id or attempt.session_id,
                 "finished_at": datetime.now(timezone.utc) if state in TERMINAL_ATTEMPTS else None,
             })
+            local = repos.local_proposals.get(attempt.id)
+            if state == Execution.COMPLETED and local and output_snapshot_id is None:
+                raise SchedulerError("scope_mismatch", "Completion requires the reviewed output snapshot")
+            if output_snapshot_id is not None:
+                output = repos.snapshots.get(output_snapshot_id)
+                if (state != Execution.COMPLETED or attempt.state != Execution.PAUSED
+                        or not local or not output or output.overlay_hash or output.state == "unavailable"
+                        or output.ref != "refs/heads/factory/edits/" + str(
+                            uuid5(project_id, f"approved-edit:{local.preview_hash}"))):
+                    raise SchedulerError("scope_mismatch", "Expected a reviewed local output")
+                repos.local_outputs.add(LocalOutput(project_id=project_id, attempt_id=attempt.id,
+                                                    snapshot_id=output_snapshot_id))
             repos.attempts.update(attempt_update)
             stage = Stage.BUILD if task.stage == Stage.IDENTIFY else task.stage
             task_state = state
@@ -302,7 +315,10 @@ class Scheduler:
             snapshot = repos.snapshots.get(report.snapshot_id)
             if attempt is None or attempt.state != Execution.COMPLETED or snapshot is None:
                 raise SchedulerError("missing_verification", "Verification needs a completed attempt and snapshot")
-            initial = repos.snapshots.get(attempt.snapshot_id)
+            output = repos.local_outputs.get(attempt.id)
+            if output and snapshot.id != output.snapshot_id:
+                raise SchedulerError("scope_mismatch", "Verification must cover the exact reviewed output")
+            initial = repos.snapshots.get(output.snapshot_id if output else attempt.snapshot_id)
             if (initial is None or snapshot.state == "unavailable" or snapshot.ref != initial.ref
                     or snapshot.worktree_id != initial.worktree_id):
                 raise SchedulerError("scope_mismatch", "Verification must use the attempt's ref and worktree")
@@ -341,6 +357,23 @@ class Scheduler:
                 raise SchedulerError(
                     "invalid_transition", f"Cannot change integration from {task.integration_state} to {state}",
                 )
+            latest = max(repos.attempts.for_task(task_id), key=lambda a: (a.created_at, a.id), default=None)
+            output = repos.local_outputs.get(latest.id) if latest else None
+            if output:
+                candidate = repos.merge_candidates.get(candidate_id)
+                link = repos.local_candidates.latest(latest.id)
+                if state == Integration.PROPOSED:
+                    if not candidate or candidate.state not in {"checking", "blocked", "stale"}:
+                        raise SchedulerError("scope_mismatch", "Expected a newly prepared merge candidate")
+                    link = LocalCandidate(project_id=project_id, candidate_id=candidate_id,
+                                          attempt_id=latest.id, task_version=task.version + 1)
+                    repos.local_candidates.add(link)
+                if (not link or link.candidate_id != candidate_id or not candidate
+                        or candidate.source_snapshot_id != output.snapshot_id
+                        or candidate.target_ref != task.target_ref
+                        or (state == Integration.VERIFIED and candidate.state != "verified")
+                        or (state == Integration.MERGED and candidate.state != "published")):
+                    raise SchedulerError("scope_mismatch", "Candidate does not match the checked local output")
             if state == Integration.BLOCKED and not reason:
                 raise SchedulerError("missing_reason", "A blocked integration needs an observation reason")
             updated = _change(

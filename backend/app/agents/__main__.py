@@ -4,107 +4,27 @@ import argparse
 from http.client import HTTPException
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import sqlite3
 from subprocess import SubprocessError
 import sys
 from uuid import UUID
 
-from app.capabilities.read_source import ReadSourceArgs, read_source
 from app.cognition.redaction import redact_excerpt
 from app.db import Database
-from app.knowledge.edit_branch import GraphEditBranchService, GraphEditCommitRequest
-from app.knowledge.graph import GraphService
-from app.knowledge.graph_types import IndexGraphRequest
-from app.knowledge.intake import KnowledgeIntake
-from app.knowledge.types import KnowledgeSubmission
-from app.knowledge.source_edit import GraphEditPreviewRequest, GraphSourceService
 from app.projects.service import ProjectError, ProjectService
-from app.scheduler import Scheduler
+from app.scheduler import Scheduler, SchedulerError
 
-from .local import Blocked, check, propose, validate_pair
-
-
-def ready(db, project, task_id):
-    task = next((t for t in Scheduler(db).ready(project) if t.id == task_id and t.run_id), None)
-    if task is None:
-        raise Blocked("Task must be ready in a started run")
-    with db.read(project) as repos:
-        for plan in repos.planning.plans():
-            if plan.state != "approved" or not any(t.id == task_id for t in plan.draft.tasks):
-                continue
-            row = repos.planning.run_for_plan(plan.id)
-            if row and row["run_id"] == str(task.run_id) and row["plan_version"] == plan.version:
-                scope = repos.snapshots.get(UUID(row["integration_snapshot_id"]))
-                if scope and task.target_ref == scope.ref:
-                    return task, IndexGraphRequest(snapshot_id=scope.id, ref=scope.ref, commit_sha=scope.commit_sha)
-    raise Blocked("Requires an approved task on the run's integration snapshot")
+from .dispatch import Job, apply_proposal, dispatch, history, recover
+from .local import Blocked
+from .release import candidate_for, publish, verify
+from .workflow import review
 
 
-def review(db, project, task_id, path, symbol, test_path, model, confirm):
-    task, scope = ready(db, project, task_id)
-    if not {path, test_path}.issubset(task.planned_paths) or path == test_path:
-        raise Blocked("Both files must be distinct exact paths in the approved plan")
-    module, test = PurePosixPath(path), PurePosixPath(test_path)
-    validate_pair(module.name, test.name)
-    if module.parent != test.parent:
-        raise Blocked("Use a sibling test file")
-    for item in (path, test_path):
-        ReadSourceArgs(path=item)
-    projects = ProjectService(db)
-    graph = GraphService(db, projects)
-    view = graph.index(project, scope)
-    matches = [n for n in view.nodes if n.path == path and n.name == symbol and n.kind == "definition"]
-    if len(matches) != 1 or not matches[0].evidence:
-        raise Blocked("Select a unique indexed definition")
-    proof = matches[0].evidence
-    sources = GraphSourceService(db, graph)
-    excerpt = sources.get(project, scope, proof.id)
-    if not excerpt.editable:
-        raise Blocked("The selected definition cannot be edited safely")
-    root = projects.branches(project).project.repo_root
-    test_text = read_source(root, scope.commit_sha, test_path, 65536).text
-    if not test_text.strip() or redact_excerpt(test_text)[1]:
-        raise Blocked("Empty or sensitive test")
-    answer = propose(model, task.title, task.acceptance, excerpt.text)
-    draft = GraphEditPreviewRequest(**scope.model_dump(), evidence_id=proof.id,
-                                   expected_content_hash=proof.content_hash, replacement=answer.replacement)
-    prepared = sources.prepare_edit(project, draft)
-    preview = prepared.preview
-    if not preview.syntax.valid or prepared.updated == prepared.original:
-        raise Blocked("Invalid syntax or unchanged proposal")
-    if ready(db, project, task_id) != (task, scope):
-        raise Blocked("Task changed during generation")
-    sources.assert_current(project, scope, preview.scope)
-    result = check(module.name, prepared.updated, test.name, test_text)
-    summary = dict(kind="local_proposal_check", project=str(project), task=str(task_id), model=model,
-                   **scope.model_dump(mode="json"), preview_hash=preview.preview_hash,
-                   check={k: v for k, v in result.items() if k not in {"stdout", "stderr"}})
-    # Retain hashes and outcome only. Test output is untrusted and may contain source text.
-    record = KnowledgeIntake(db, project).ingest(KnowledgeSubmission(
-        snapshot_id=scope.snapshot_id, ref=scope.ref, kind="log", task_id=task_id,
-        content=json.dumps(summary, sort_keys=True)))
-    print(json.dumps(dict(**summary, evidence_id=str(record.evidence.id)), ensure_ascii=True), flush=True)
-    for stream in ("stdout", "stderr"):
-        if result.get(stream):
-            print(json.dumps({stream: result[stream]}, ensure_ascii=True))
-    if result["exit_code"] != 0:
-        raise Blocked("Isolated check failed")
-    # Escape terminal controls and bidi characters in untrusted diffs.
-    for line in preview.patch.split("\n"):
-        print(json.dumps(line, ensure_ascii=True)[1:-1])
-    if not confirm(preview.preview_hash):
-        return None
-    if ready(db, project, task_id) != (task, scope):
-        raise Blocked("Task changed during review")
-    request = GraphEditCommitRequest(**draft.model_dump(), expected_preview_hash=preview.preview_hash, approve=True)
-    return GraphEditBranchService(db, graph).commit(project, request)
-
-
-def confirm(digest):
+def confirm(digest, action="Create local branch"):
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         return False
-    return input(f"Create local branch? Type {digest[:12]} to approve this diff, Enter to skip: ") == digest[:12]
+    return input(f"{action}? Type {digest[:12]} to approve this diff, Enter to skip: ") == digest[:12]
 
 
 def main():
@@ -120,10 +40,62 @@ def main():
     command.add_argument("symbol")
     command.add_argument("test")
     command.add_argument("--model", default="ministral-3:3b")
+    batch = sub.add_parser("dispatch")
+    batch.add_argument("project", type=UUID)
+    batch.add_argument("--job", action="append", nargs=4, required=True, metavar=("TASK", "MODULE", "SYMBOL", "TEST"))
+    batch.add_argument("--model", default="ministral-3:3b")
+    batch.add_argument("--repair", action="store_true")
+    release = sub.add_parser("publish")
+    release.add_argument("project", type=UUID)
+    release.add_argument("candidate", type=UUID)
+    release.add_argument("--owned-ref", required=True)
+    for name in ("history", "apply", "reject", "recover", "verify", "candidate"):
+        action = sub.add_parser(name)
+        action.add_argument("project", type=UUID)
+        if name != "history":
+            action.add_argument("attempt", type=UUID)
     args = parser.parse_args()
     if not args.db.is_file():
         raise Blocked("Open the local workspace first or specify --db")
     db = Database(args.db)
+    if args.action == "publish":
+        candidate = publish(db, args.project, args.candidate, args.owned_ref,
+                            lambda digest: confirm(digest, "Publish the candidate to the local integration ref"))
+        print(candidate.model_dump_json())
+        if candidate.state != "published":
+            sys.exit(1)
+        return
+    if args.action == "verify":
+        task = verify(db, args.project, args.attempt)
+        print(json.dumps({"task": str(task.id), "state": task.execution_state, "stage": task.stage}))
+        if task.execution_state != "completed":
+            sys.exit(1)
+        return
+    if args.action == "candidate":
+        candidate = candidate_for(db, args.project, args.attempt)
+        print(candidate.model_dump_json())
+        if candidate.state != "verified":
+            sys.exit(1)
+        return
+    if args.action == "dispatch":
+        jobs = [Job(UUID(task), path, symbol, test) for task, path, symbol, test in args.job]
+        results = dispatch(db, args.project, jobs, args.model, repair=args.repair)
+        print(json.dumps(results))
+        if any("error" in result for result in results):
+            sys.exit(1)
+        return
+    if args.action == "history":
+        for item in history(db, args.project):
+            print(json.dumps(item))
+        return
+    if args.action == "apply":
+        result = apply_proposal(db, args.project, args.attempt, confirm)
+        print(result.model_dump_json() if result else "Review deferred.")
+        return
+    if args.action in ("recover", "reject"):
+        result = recover(db, args.project, args.attempt, reject=args.action == "reject")
+        print(json.dumps({"task": str(result.id), "state": result.execution_state}))
+        return
     if args.action == "list":
         for project in ProjectService(db).projects():
             for task in Scheduler(db).ready(project.id):
@@ -138,7 +110,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (Blocked, ProjectError) as exc:
+    except (Blocked, ProjectError, SchedulerError) as exc:
         sys.exit(str(exc))
     except (ValueError, OSError, HTTPException, SubprocessError, sqlite3.Error, EOFError) as exc:
         sys.exit(f"Review stopped ({type(exc).__name__}). Check workspace, local model and Docker availability.")

@@ -1,4 +1,4 @@
-"""Tool-free local inference and an isolated two-file check."""
+"""Tool-free local inference and isolated Node and Python checks."""
 
 from hashlib import sha256
 from http.client import HTTPConnection
@@ -13,6 +13,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.cognition.redaction import redact_excerpt
 
 
+MODELS = frozenset({"ministral-3:3b", "granite4.1:3b", "qwen3.5:2b"})
+
+
 class Blocked(ValueError):
     pass
 
@@ -23,7 +26,7 @@ class Replacement(BaseModel):
 
 
 def propose(model: str, title: str, acceptance: tuple[str, ...], source: str) -> Replacement:
-    if model not in {"ministral-3:3b", "granite4.1:3b", "qwen3.5:2b"}:
+    if model not in MODELS:
         raise Blocked("Select a supported local model")
     prompt = json.dumps(dict(task=title, acceptance=acceptance, definition=source), ensure_ascii=False)
     if len(prompt.encode()) > 6000 or any(redact_excerpt(part)[1] for part in (title, *acceptance, source)):
@@ -57,12 +60,10 @@ def propose(model: str, title: str, acceptance: tuple[str, ...], source: str) ->
 _BOOT = """
 const fs = require('node:fs');
 const {spawnSync} = require('node:child_process');
-const {name, source, test, testName} = JSON.parse(fs.readFileSync(0,'utf8'));
-fs.writeFileSync(name, source, {flag:'wx'});
-fs.writeFileSync(testName, test, {flag:'wx'});
-const python = name.endsWith('.py');
+const {files, tests, python} = JSON.parse(fs.readFileSync(0,'utf8'));
+for (const [name, text] of Object.entries(files)) fs.writeFileSync(name, text, {flag:'wx'});
 const r = spawnSync(python ? '/usr/bin/python3' : process.execPath,
-                    python ? ['-B', '-m', 'unittest', testName] : ['--test', testName],
+                    python ? ['-B', '-m', 'unittest', ...tests] : ['--test', ...tests],
                     {timeout:15000,killSignal:'SIGKILL',maxBuffer:262144});
 if (r.error || r.status === null) process.exit(124);
 fs.writeSync(1,r.stdout);
@@ -72,6 +73,9 @@ process.exit(r.status);
 
 
 def validate_pair(name: str, test_name: str) -> None:
+    if ((name.startswith("test_") and name.endswith(".py")) or name.endswith("_test.py")
+            or ".test." in name or ".spec." in name):
+        raise Blocked("Test modules cannot be edited by a coding proposal")
     if name == test_name:
         raise Blocked("Select distinct source and test files")
     if re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]{0,95}\.py", name):
@@ -87,22 +91,41 @@ def check(name: str, source: bytes, test_name: str, test: str) -> dict:
     validate_pair(name, test_name)
     if len(source) > 65536 or len(test.encode()) > 65536 or redact_excerpt(test)[1]:
         raise Blocked("Sensitive or oversized test input")
+    result = check_suite({name: source.decode(), test_name: test}, [test_name])
+    return {**result, "source_sha256": sha256(source).hexdigest(), "test_sha256": sha256(test.encode()).hexdigest()}
+
+
+def check_suite(files: dict[str, str], tests: list[str]) -> dict:
+    if not tests or not set(tests).issubset(files) or len(files) > 128:
+        raise Blocked("A bounded test suite is required")
+    python = tests[0].endswith(".py")
+    pattern = r"[A-Za-z_][A-Za-z0-9_]{0,110}\.py" if python else r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,110}\.(js|cjs|mjs)"
+    if any(not re.fullmatch(pattern, name) for name in files):
+        raise Blocked("Only flat, single-language projects are supported")
+    for test in tests:
+        validate_pair("module.py" if python else "module.js", test)
+        if not files[test].strip():
+            raise Blocked("Empty test file")
+    if sum(len(text.encode()) for text in files.values()) > 1024 * 1024:
+        raise Blocked("Suite exceeds the sandbox input limit")
+    if any(redact_excerpt(text)[1] for text in files.values()):
+        raise Blocked("Sensitive suite input")
+    payload = json.dumps(dict(files=files, tests=tests, python=python), sort_keys=True).encode()
     endpoint = run(["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
                    capture_output=True, timeout=10, check=True).stdout.decode().strip()
     if not endpoint.startswith(("npipe:////./pipe/", "unix:///")):
         raise Blocked("Local Docker required")
     # An empty CLI configuration prevents automatic injection of user proxy credentials.
     with TemporaryDirectory(prefix="graphsync-docker-") as config:
-        return _run_check(["docker", "--config", config, "--host", endpoint], name, source, test_name, test)
+        return _run_check(["docker", "--config", config, "--host", endpoint], payload, python)
 
 
-def _run_check(docker: list[str], name: str, source: bytes, test_name: str, test: str) -> dict:
+def _run_check(docker: list[str], payload: bytes, python: bool) -> dict:
     image = run([*docker, "image", "inspect", "node:22-bookworm", "--format", "{{.Id}}"],
                 capture_output=True, timeout=10, check=True).stdout.decode().strip()
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
         raise Blocked("Missing local Node image")
     container = "graphsync-check-" + uuid4().hex
-    payload = json.dumps(dict(name=name, source=source.decode(), testName=test_name, test=test)).encode()
     try:
         result = run([*docker, "run", "--rm", "--pull=never", "-i", "--name", container,
                       "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
@@ -115,12 +138,12 @@ def _run_check(docker: list[str], name: str, source: bytes, test_name: str, test
         raise
     # A successful unittest invocation with no discovered coverage cannot authorize publication.
     if result.returncode == 0:
-        if name.endswith(".py"):
+        if python:
             if not re.search(rb"Ran [1-9][0-9]* tests? in ", result.stderr) or b"skipped=" in result.stderr:
                 raise Blocked("No complete Python test execution confirmed")
-        elif not re.search(rb"(?m)^# pass [1-9][0-9]*$", result.stdout):
+        elif (not re.search(rb"(?m)^# pass [1-9][0-9]*$", result.stdout)
+              or re.search(rb"(?m)^# (?:skipped|todo) [1-9]", result.stdout)):
             raise Blocked("No passing Node test confirmed")
-    return {"image": image, "exit_code": result.returncode, "source_sha256": sha256(source).hexdigest(),
-            "test_sha256": sha256(test.encode()).hexdigest(),
+    return {"image": image, "exit_code": result.returncode, "suite_sha256": sha256(payload).hexdigest(),
             "stdout": redact_excerpt(result.stdout.decode(errors="replace"))[0],
             "stderr": redact_excerpt(result.stderr.decode(errors="replace"))[0]}

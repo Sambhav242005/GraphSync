@@ -2,6 +2,8 @@
 
 from contextlib import redirect_stdout
 from io import StringIO
+from hashlib import sha256
+from threading import Barrier
 import json
 import os
 from pathlib import Path
@@ -11,8 +13,12 @@ import unittest
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
-from app.agents import __main__ as operator
-from app.agents.local import Blocked, Replacement, check, propose
+from app.agents import workflow as operator
+from app.agents.dispatch import Job, PROVIDER, apply_proposal, dispatch, history, recover, _exclusive
+from app.scheduler import Scheduler, SchedulerError
+from app.contracts.ports import CommandResult, VerificationResult
+from app.agents.release import candidate_for, publish, verify
+from app.agents.local import Blocked, Replacement, check, check_suite, propose
 from app.db import Database
 from app.projects.models import PlanDraft, ProjectRegistration, RunRequest, TaskDraft, TaskAction
 from app.projects.service import ProjectError, ProjectService
@@ -42,6 +48,8 @@ class LocalReview(unittest.TestCase):
         self.git("init", "-b", "main")
         (self.root / PATH).write_text(SOURCE)
         (self.root / TEST).write_text(CHECK)
+        (self.root / "extra.js").write_text(SOURCE.replace("a - b", "a + b"))
+        (self.root / "extra.test.cjs").write_text(CHECK.replace("./math.js", "./extra.js"))
         self.git("add", ".")
         self.git("commit", "-m", "Base")
         self.db = Database(folder / "workspace.sqlite3")
@@ -66,6 +74,192 @@ class LocalReview(unittest.TestCase):
         self.generate = self.enterContext(patch.object(operator, "propose", return_value=Replacement(
             replacement="function add(a,b){return a+b;}")))
         self.enterContext(patch.object(operator, "check", return_value={"exit_code": code}))
+
+    def jobs(self):
+        task = uuid4()
+        plan = self.service.create_plan(self.project, PlanDraft(requirements="More math", tasks=(TaskDraft(
+            id=task, title="Rename add parameters", acceptance=("Rename parameters a and b to left and right. Return their sum.",),
+            planned_paths=("extra.js", "extra.test.cjs")),)))
+        approved = self.service.approve_plan(self.project, plan.id, plan.version)
+        self.service.start_run(self.project, RunRequest(plan_id=plan.id, expected_version=approved.version), "second")
+        return [Job(self.task, PATH, "add", TEST), Job(task, "extra.js", "add", "extra.test.cjs")]
+
+    @unittest.skipUnless(os.getenv("GRAPHSYNC_LOCAL_REVIEW_SMOKE") == "1", "Local model and Docker opt-in")
+    def test_live_parallel(self):
+        results = dispatch(self.db, self.project, self.jobs(), "ministral-3:3b")
+        self.assertTrue(all(item.get("state") == "paused" for item in results), results)
+        branches = [apply_proposal(self.db, self.project, UUID(item["attempt"]), lambda _: True)
+                    for item in results]
+        self.assertNotEqual(branches[0].branch_ref, branches[1].branch_ref)
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.scope.commit_sha)
+
+    def test_durable_concurrent_dispatch_and_review(self):
+        self.offline()
+        barrier = Barrier(2)
+
+        def check_pair(name, source, test_name, test):
+            barrier.wait(timeout=30)
+            return {"source_sha256": sha256(source).hexdigest(), "exit_code": 0}
+
+        jobs = self.jobs()
+        with patch.object(operator, "check", side_effect=check_pair):
+            results = dispatch(self.db, self.project, jobs, "ministral-3:3b")
+        self.assertTrue(all(r.get("state") == "paused" for r in results), results)
+        db = Database(self.db.path)
+        self.assertEqual(len(list(history(db, self.project))), 2)
+        self.assertFalse(Scheduler(db).ready(self.project))
+        self.assertIn("error", dispatch(db, self.project, jobs[:1], "ministral-3:3b")[0])
+        first, second = [UUID(item["attempt"]) for item in results]
+        with self.assertRaises(Blocked):
+            apply_proposal(db, uuid4(), first, lambda _: True)
+        self.assertIsNone(apply_proposal(db, self.project, first, lambda _: False))
+        self.assertEqual(self.git("branch", "--format=%(refname)"), REF)
+        a, b = [apply_proposal(db, self.project, job, lambda _: True) for job in (first, second)]
+        self.assertNotEqual(a.branch_ref, b.branch_ref)
+        self.assertEqual(self.git("diff", "--name-only", "HEAD", a.commit_sha), PATH)
+        self.assertEqual(self.git("diff", "--name-only", "HEAD", b.commit_sha), "extra.js")
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.scope.commit_sha)
+        with db.read(self.project) as repos:
+            task = repos.tasks.get(self.task)
+            self.assertEqual((task.stage, task.execution_state, task.integration_state), ("test", "ready", "pending"))
+        with self.assertRaises(Blocked):
+            apply_proposal(db, self.project, first, lambda _: True)
+
+    def test_recover_requires_stopped_dispatcher(self):
+        scheduler = Scheduler(self.db)
+        task = scheduler.ready(self.project)[0]
+        _, attempt = scheduler.reserve_attempt(self.project, self.task, self.scope.id,
+                                               expected_version=task.version, provider=PROVIDER)
+        with _exclusive(self.db, self.task), self.assertRaises(Blocked):
+            recover(self.db, self.project, attempt.id)
+        failed = recover(self.db, self.project, attempt.id)
+        self.assertEqual(failed.execution_state, "failed")
+        self.assertEqual(scheduler.retry(self.project, self.task, expected_version=failed.version).execution_state, "ready")
+
+    def test_bounded_repair_and_rejection(self):
+        self.offline()
+        job = Job(self.task, PATH, "add", TEST)
+        with patch.object(operator, "check", side_effect=[{"exit_code": 1}, {"exit_code": 0}]):
+            result = dispatch(self.db, self.project, [job], "ministral-3:3b", repair=True)[0]
+        self.assertEqual(result.get("state"), "paused", result)
+        self.assertEqual(self.generate.call_count, 2)
+        self.assertIn("prior candidate", self.generate.call_args.args[2][-1])
+        self.assertEqual(recover(self.db, self.project, UUID(result["attempt"]), reject=True).execution_state, "failed")
+        self.assertEqual(self.git("branch", "--format=%(refname)"), REF)
+
+    def managed(self):
+        target = "refs/heads/factory/integration/product"
+        self.git("branch", target.removeprefix("refs/heads/"))
+        db = Database(self.db.path.with_name("managed.sqlite3"))
+        db.migrate()
+        service = ProjectService(db)
+        project = service.register(ProjectRegistration(repo_root=str(self.root), integration_ref=target,
+                                                        goal="Release math")).project.id
+        task = uuid4()
+        plan = service.create_plan(project, PlanDraft(requirements="Math", tasks=(TaskDraft(
+            id=task, title="Fix addition", acceptance=("Return the sum of a and b",),
+            planned_paths=(PATH, TEST)),)))
+        approved = service.approve_plan(project, plan.id, plan.version)
+        service.start_run(project, RunRequest(plan_id=plan.id, expected_version=approved.version), "managed")
+        result = dispatch(db, project, [Job(task, PATH, "add", TEST)], "ministral-3:3b")[0]
+        self.assertEqual(result.get("state"), "paused", result)
+        attempt = UUID(result["attempt"])
+        apply_proposal(db, project, attempt, lambda _: True)
+        return db, project, task, attempt, target
+
+    def mock_checks(self):
+        self.offline()
+        self.enterContext(patch.object(operator, "check", side_effect=lambda name, source, *args: {
+            "source_sha256": sha256(source).hexdigest(), "exit_code": 0}))
+        return self.enterContext(patch("app.agents.release.check_suite", return_value={"exit_code": 0}))
+
+    def test_unsupported_suite_does_not_launch_docker(self):
+        with patch("app.agents.local.run") as runner:
+            with self.assertRaises(Blocked):
+                check_suite({"nested/math.js": SOURCE, TEST: CHECK}, [TEST])
+            with self.assertRaises(Blocked):
+                check_suite({"other.py": "x=1", TEST: CHECK}, [TEST])
+            with self.assertRaises(Blocked):
+                check("test_subject.py", b"x=1", "test_other.py", "pass")
+            runner.assert_not_called()
+
+    def test_target_move_after_approval_is_blocked(self):
+        self.mock_checks()
+        db, project, task, attempt, target = self.managed()
+        verify(db, project, attempt)
+        candidate = candidate_for(db, project, attempt)
+
+        def move(_):
+            self.git("commit", "--allow-empty", "-m", "Independent change")
+            self.git("update-ref", target, "HEAD", self.scope.commit_sha)
+            return True
+
+        result = publish(db, project, candidate.id, target, move)
+        self.assertEqual(result.state, "stale")
+        self.assertEqual(self.git("rev-parse", target), self.git("rev-parse", "HEAD"))
+        with db.read(project) as repos:
+            self.assertEqual(repos.tasks.get(task).integration_state, "blocked")
+        replacement = candidate_for(db, project, attempt)
+        self.assertNotEqual(replacement.id, candidate.id)
+        self.assertEqual(replacement.state, "verified")
+
+    def test_cannot_verify_base_or_replay_superseded_candidate(self):
+        self.mock_checks()
+        db, project, task, attempt, target = self.managed()
+        with db.read(project) as repos:
+            base = repos.attempts.get(attempt).snapshot_id
+            version = repos.tasks.get(task).version
+        report = VerificationResult(snapshot_id=base, checks=(CommandResult(state="exited", exit_code=0),))
+        with self.assertRaises(SchedulerError):
+            Scheduler(db).record_verification(project, task, report, expected_version=version)
+        verify(db, project, attempt)
+        with patch("app.agents.release.check_suite", return_value={"exit_code": 1, "stdout": "", "stderr": ""}):
+            first = candidate_for(db, project, attempt)
+        self.assertEqual(first.state, "blocked")
+        replacement = candidate_for(db, project, attempt)
+        self.assertEqual(candidate_for(Database(db.path), project, attempt).id, replacement.id)
+        with self.assertRaises(Blocked):
+            publish(db, project, first.id, target, lambda _: self.fail("Obsolete candidate"))
+        self.assertEqual(self.git("rev-parse", target), self.scope.commit_sha)
+
+    def test_verified_release(self):
+        checks = self.mock_checks()
+        db, project, task, attempt, target = self.managed()
+        self.assertEqual(verify(db, project, attempt).stage, "optimize")
+        candidate = candidate_for(db, project, attempt)
+        self.assertEqual(candidate.state, "verified")
+        self.assertEqual(checks.call_count, 2)
+        self.assertEqual(len(checks.call_args.args[1]), 2)
+        with self.assertRaises(Blocked):
+            publish(db, project, candidate.id, REF, lambda _: True)
+        self.assertEqual(publish(db, project, candidate.id, target, lambda _: False).state, "verified")
+        self.assertEqual(self.git("rev-parse", target), self.scope.commit_sha)
+        result = publish(Database(db.path), project, candidate.id, target, lambda _: True)
+        self.assertEqual(result.state, "published")
+        self.assertEqual(self.git("rev-parse", target), result.candidate_sha)
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.scope.commit_sha)
+        with db.read(project) as repos:
+            self.assertEqual(repos.tasks.get(task).stage, "done")
+
+    def test_full_check_failure_blocks_candidate(self):
+        checks = self.mock_checks()
+        checks.return_value = {"exit_code": 1, "stdout": "", "stderr": "failure"}
+        db, project, task, attempt, target = self.managed()
+        result = verify(db, project, attempt)
+        self.assertEqual((result.stage, result.execution_state), ("build", "failed"))
+        with self.assertRaises(Blocked):
+            candidate_for(db, project, attempt)
+        self.assertEqual(self.git("rev-parse", target), self.scope.commit_sha)
+
+    @unittest.skipUnless(os.getenv("GRAPHSYNC_LOCAL_REVIEW_SMOKE") == "1", "Local model and Docker opt-in")
+    def test_live_release(self):
+        db, project, task, attempt, target = self.managed()
+        self.assertEqual(verify(db, project, attempt).stage, "optimize")
+        candidate = candidate_for(db, project, attempt)
+        self.assertEqual(candidate.state, "verified")
+        self.assertEqual(publish(db, project, candidate.id, target, lambda _: True).state, "published")
+        self.assertEqual(self.git("rev-parse", target), candidate.candidate_sha)
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.scope.commit_sha)
 
     def test_review_and_publish_preserve_dirty_checkout(self):
         self.offline()
