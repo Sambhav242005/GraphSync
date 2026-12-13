@@ -1,5 +1,6 @@
 """Verification and operator gates for immutable Git merge candidates."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -104,9 +105,14 @@ class MergeQueue:
                 return self._change(repos, candidate, "stale", reason="The integration target moved or is unavailable")
             return self._change(repos, candidate, "approved", approval_id=approval.id)
 
-    def publish(self, candidate_id: UUID, expected_version: int) -> MergeCandidate:
+    def publish(self, candidate_id: UUID, expected_version: int, *,
+                guard: Callable[[UnitOfWork], None] | None = None) -> MergeCandidate:
         with self._db.transaction(self._project) as repos:
             candidate = self._require(repos, candidate_id, expected_version, "approved")
+            if repos.local_candidates.get(candidate.id) and not guard:
+                raise ValueError("A worker candidate requires a current approval check")
+            if guard:
+                guard(repos)
             if self._target_head() != candidate.expected_target_sha:
                 return self._change(repos, candidate, "stale", reason="The integration target moved or is unavailable")
             if candidate.target_ref != self._owned_target:

@@ -16,6 +16,7 @@ from app.contracts.ports import Grant
 from app.projects.store import ProjectStore
 
 from .capability_audit import CapabilityAudit
+from .contexts import WorkerContexts
 from .extraction_results import ExtractionResults
 from .merge_candidates import MergeCandidates
 from .notes import KnowledgeNotes
@@ -588,6 +589,7 @@ class Events:
 class UnitOfWork:
     def __init__(self, connection: sqlite3.Connection, project_id: UUID) -> None:
         self.workers = Workers(connection, project_id)
+        self.contexts = WorkerContexts(connection, project_id)
         self.projects = Projects(connection, project_id)
         self.runs = Runs(connection, project_id)
         self.tasks = Tasks(connection, project_id)

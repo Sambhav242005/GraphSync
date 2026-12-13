@@ -139,6 +139,7 @@ class CodexSession(ExitStack):
         self.persist = None
         self.turn_id = None
         self.restored = None
+        self.replayed = False
         self.identity = None
         self.model = None
         self.thread_id = None
@@ -223,7 +224,8 @@ class CodexSession(ExitStack):
         if self.thread_id is None:
             self.start(env, instructions)
         checkpoint()
-        if self.restored is not None:
+        self.replayed = self.restored is not None
+        if self.replayed:
             answer, self.restored = self.restored, None
             return answer
         self.total_tokens = None

@@ -278,6 +278,103 @@ class LocalReview(unittest.TestCase):
         self.queue("clear", self.queue().revision)
         self.assertEqual(self.queue().items[0].status, "available")
 
+    def test_worker_context_refreshes_after_a_scoped_decision_without_claiming_model_compliance(self):
+        from app.knowledge.facts import Decision, FactService
+        task, = self.worker_plan(1)
+        _, scope = operator.ready(self.db, self.project, task.id)
+        facts = FactService(self.db)
+        sent, states = [], []
+        def inspect():
+            with self.db.read(self.project) as repos:
+                return repos.contexts.recent(scope.snapshot_id)
+        def choose(ref, text, previous=None):
+            return facts.decide(self.project, Decision(**ref.model_dump(), topic="Example format",
+                text=text, previous_id=previous))
+        first = next(f for f in choose(scope, "Keep the filename.").facts if f.predicate == "intent.decision")
+        def run_turn(*args, session):
+            sent.append(args[2]["knowledge"])
+            states.append(inspect()[0].status)
+            session.thread_id = session.thread_id or str(uuid4())
+            session.persist(False)
+            session.turn_id = str(uuid4())
+            session.persist(True)
+            session.persist(True)
+            states.append(inspect()[0].status)
+            if len(sent) == 1:
+                choose(type(scope)(snapshot_id=self.scope.id, ref=REF, commit_sha=self.scope.commit_sha),
+                       "This decision belongs only to main.")
+                states.append(inspect()[0].status)
+                choose(scope, "Keep the filename and public API.", first.id)
+                states.append(inspect()[0].status)
+            return repository.WorkerTurn(question="", reads=[], edits=[
+                repository.Edit(path=PATH, before="a - b", after="a * b" if len(sent) == 1 else "a + b")])
+        with patch.object(repository, "codex_json", side_effect=run_turn), patch.object(
+                repository, "project_suite", return_value=(["npm test"], [{"exit_code": 0}])) as checks:
+            result = repository.start(self.db, task, scope, None)
+        self.assertEqual(result.execution_state, "paused", result.blocker)
+        self.assertEqual(states, ["pending", "accepted", "accepted", "invalidated", "pending", "accepted"])
+        self.assertEqual(len(sent), 2)
+        self.assertIn("Keep the filename.", str(sent[0]))
+        self.assertTrue(any(item["kind"] == "semantic" for item in sent[0]["changed"]))
+        self.assertNotIn("only to main", str(sent))
+        self.assertNotIn("Keep the filename.", str(sent[1]))
+        self.assertIn("Keep the filename and public API.", str(sent[1]))
+        self.assertIn(str(first.id), sent[1]["removed"])
+        self.assertEqual(sent[1]["base"], sent[0]["revision"])
+        self.assertEqual(checks.call_count, 1)
+        latest, prior = inspect()
+        self.assertEqual((latest.status, prior.status), ("returned", "invalidated"))
+        self.assertEqual(latest.previous_id, prior.id)
+        with self.db.read(self.project) as repos:
+            self.assertEqual(repos.attempts.get(latest.attempt_id).context_manifest_id, latest.id)
+            events = [e for e in repos.events.after() if e.kind.startswith("context.")]
+            self.assertEqual(len([e for e in events if e.kind == "context.delivered"]), 2)
+            self.assertEqual(len([e for e in events if e.kind == "context.invalidated"]), 1)
+            self.assertNotIn("public API", str(events))
+            self.assertEqual(repos.contexts.recent(self.scope.id), ())
+
+    def test_recovered_response_uses_only_confirmed_delivery_and_new_requirements_block_stale_approval(self):
+        from app.knowledge.facts import FactService, Decision
+        task, = self.worker_plan(1)
+        _, scope = operator.ready(self.db, self.project, task.id)
+        def disconnect(*args, session):
+            session.thread_id, session.turn_id = str(uuid4()), str(uuid4())
+            session.persist(True)
+            raise repository.Disconnected("lost response after submission")
+        with patch.object(repository, "codex_json", side_effect=disconnect):
+            self.assertEqual(repository.start(self.db, task, scope, None).execution_state, "running")
+        with self.db.read(self.project) as repos:
+            accepted, = repos.contexts.recent(scope.snapshot_id)
+            self.assertEqual(accepted.status, "accepted")
+        fresh = Database(self.db.path)
+        pool = WorkerPool(fresh)
+        self.addCleanup(pool.close)
+        def saved(*args, session):
+            session.thread_id, session.turn_id = session.resume["thread"], session.resume["turn_id"]
+            session.replayed = True
+            return repository.WorkerTurn(question="", reads=[], edits=[
+                repository.Edit(path=PATH, before="a - b", after="a + b")])
+        with patch.object(repository, "codex_json", side_effect=saved), patch.object(
+                repository, "local_docker"), patch.object(repository, "_run_check", return_value={"exit_code": 0}):
+            pool.tick()
+            job, = pool.jobs.values()
+            job.result(timeout=30)
+        with fresh.read(self.project) as repos:
+            paused = repos.tasks.get(task.id)
+            self.assertEqual(paused.execution_state, "paused", paused.blocker)
+            returned, = repos.contexts.recent(scope.snapshot_id)
+            self.assertEqual(returned.id, accepted.id)
+            self.assertEqual(returned.status, "returned")
+        def command(action, **kwargs):
+            return execute(fresh, self.project, task.id, HarnessCommand(**scope.model_dump(), harness="codex",
+                action=action, expected_version=paused.version, **kwargs))
+        review = command("review")
+        FactService(fresh).decide(self.project, Decision(**scope.model_dump(), topic="Return type",
+                                       text="Return a decimal."))
+        with self.assertRaisesRegex(Blocked, "requirements changed"):
+            command("approve", attempt_id=review.attempt_id, preview_hash=review.preview_hash)
+        self.assertFalse(self.git("for-each-ref", "refs/heads/factory/edits/"))
+
     def test_native_grant_tracks_disclosure_and_revocation(self):
         from app.agents.access import AccessCommand, manage_access
 
@@ -475,6 +572,10 @@ class LocalReview(unittest.TestCase):
         with patch.object(repository, "codex_json", side_effect=disconnect):
             running = repository.start(self.db, task, scope, None)
         self.assertEqual(running.execution_state, "running", running.blocker)
+        with self.db.read(self.project) as repos:
+            pending, = repos.contexts.recent(scope.snapshot_id)
+            self.assertEqual(pending.status, "pending")
+            self.assertIsNone(pending.accepted_at)
         self.git("commit", "--allow-empty", "-m", "Independent change")
         self.git("update-ref", scope.ref, "HEAD", scope.commit_sha)
         pool = WorkerPool(self.db)
@@ -565,6 +666,13 @@ class LocalReview(unittest.TestCase):
                 self.assertIsNone(repos.workers.load(attempt.id))
                 pin = repos.snapshots.get(attempt.snapshot_id)
                 self.assertEqual(pin.ref, task.target_ref)
+                receipts = repos.contexts.recent(pin.id)
+                self.assertTrue(receipts)
+                self.assertEqual(receipts[0].id, attempt.context_manifest_id)
+                self.assertEqual({c.status for c in receipts}, {"returned"})
+                self.assertEqual(len(receipts), len({c.provider_turn for c in receipts}))
+                self.assertTrue(all(c.accepted_at and c.returned_at and c.attempt_id == attempt.id
+                                    and c.evidence for c in receipts))
                 review = execute(fresh, self.project, t.id, HarnessCommand(snapshot_id=pin.id, ref=pin.ref,
                     commit_sha=pin.commit_sha, expected_version=task.version, action="review", harness="codex"))
                 self.assertIn("math.js", review.patch)
@@ -574,6 +682,12 @@ class LocalReview(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "HEAD"), self.scope.commit_sha)
 
     def test_board_managed_integration_requires_exact_approval(self):
+        self.managed_integration()
+
+    def test_requirement_change_after_verification_prevents_publication(self):
+        self.managed_integration(stale=True)
+
+    def managed_integration(self, *, stale=False):
         db = Database(self.root.parent / "managed.sqlite3")
         db.migrate()
         service = ProjectService(db)
@@ -618,6 +732,14 @@ class LocalReview(unittest.TestCase):
             with self.assertRaises(Blocked):
                 send("merge", **{**approval, key: value})
         self.assertEqual(self.git("rev-parse", target), scope.commit_sha)
+        if stale:
+            from app.knowledge.facts import FactService, Decision
+            FactService(db).decide(project.id, Decision(**scope.model_dump(), topic="Return type",
+                                   text="Return a decimal."))
+            with self.assertRaisesRegex(Blocked, "requirements changed"):
+                send("merge", **approval)
+            self.assertEqual(self.git("rev-parse", target), scope.commit_sha)
+            return
         with patch("app.agents.release._transition", side_effect=RuntimeError("simulated crash")):
             with self.assertRaises(RuntimeError):
                 send("merge", **approval)

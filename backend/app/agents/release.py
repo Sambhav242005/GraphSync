@@ -17,6 +17,7 @@ from app.workspace.merge import MergeApproval, MergeQueue
 
 from .dispatch import _exclusive, _owned
 from .local import Blocked, check_suite
+from .manifests import review_current
 
 
 def _suite(root, sha, required_test):
@@ -240,12 +241,24 @@ def publish(db, project, candidate_id, owned_ref, confirm, *, expected=None):
             if not confirm(candidate.candidate_sha):
                 return candidate
             _current(repo.repo_root, source)
+            def guard(repos):
+                if repos.tasks.get(task.id) != task or repos.local_candidates.latest(link.attempt_id) != link:
+                    raise Blocked("The approved task or candidate changed.")
+                attempt = repos.attempts.get(link.attempt_id)
+                if attempt.context_manifest_id:
+                    receipt = repos.contexts.get(attempt.context_manifest_id)
+                    if not receipt or receipt.attempt_id != attempt.id:
+                        raise Blocked("Worker evidence is missing. Start a new task before integration.")
+                    review_current(repos, repos.snapshots.get(attempt.snapshot_id), task, receipt.intent_revision)
+
+            with db.read(project) as repos:
+                guard(repos)
             if candidate.state == "verified":
                 approval = MergeApproval(uuid4(), candidate.id, source.commit_sha, candidate.expected_target_sha,
                                          candidate.candidate_sha)
                 candidate = queue.approve(approval, candidate.version)
             if candidate.state == "approved":
-                candidate = queue.publish(candidate.id, candidate.version)
+                candidate = queue.publish(candidate.id, candidate.version, guard=guard)
         if candidate.state == "published":
             _transition(db, task, candidate, Integration.MERGED)
         elif candidate.state == "stale":

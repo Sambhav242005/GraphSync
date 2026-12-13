@@ -78,6 +78,11 @@ def _record(repos, evidence, predicate, topic, text, *, key, status, layer="inte
                                   attempt_id=str(attempt_id) if attempt_id else None,
                                   created_at=(created or datetime.now(timezone.utc)).isoformat()))
     repos.graph.add(record)
+    if layer == "intentional" and status in ("verified", "retracted"):
+        for receipt in repos.contexts.invalidate(record.snapshot_id, task_id):
+            repos.events.append("context.invalidated", dict(
+                manifest_id=str(receipt.id), attempt_id=str(receipt.attempt_id), reason="intent_changed"),
+                snapshot_id=receipt.snapshot_id)
     repos.events.append("knowledge.fact.changed", dict(
         fact_id=str(identity), evidence_id=str(evidence.id), layer=layer, status=status,
         visibility="project" if shared else "revision",
