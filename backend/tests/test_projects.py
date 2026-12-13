@@ -1,6 +1,7 @@
 """Exercise the authenticated ASGI API against real temporary Git repositories."""
 
 import asyncio
+import base64
 import json
 import os
 from pathlib import Path
@@ -147,6 +148,69 @@ class ProjectApiTest(unittest.IsolatedAsyncioTestCase):
         with Database(self.db_path).read(UUID(project["id"])) as repos:
             original = repos.notes.get(UUID(feature["id"]), UUID(created["original"]["id"]))
             self.assertEqual(original.text(), body["content"])
+
+    async def test_manual_checks_require_an_exact_local_revision_and_reject_commands(self):
+        _, project = await self.register()
+        base = f"{PROJECTS}/{project['id']}"
+        _, inventory = await self.request("GET", base + "/branches")
+        head, feature = inventory["snapshots"]
+        url = base + "/verification"
+        scope = dict(snapshot_id=head["id"], ref=head["ref"], commit_sha=head["commit_sha"])
+        self.assertEqual((await self.request("POST", url, body=scope, token=None))[0], 401)
+        self.assertEqual((await self.request("POST", url, body=dict(scope, argv=["pwd"])))[0], 422)
+        self.assertEqual((await self.request("POST", url, body=dict(scope, ref=feature["ref"])))[0], 409)
+        with patch.dict(os.environ, GRAPHSYNC_HOSTED="1"):
+            self.assertEqual((await self.request("POST", url, body=scope))[0], 403)
+        status, result = await self.request("POST", url, body=scope)
+        self.assertEqual(status, 202, result)
+        query = dict(snapshot=head["id"], ref=head["ref"], commit=head["commit_sha"])
+        status, history = await self.request("GET", url, query=query)
+        self.assertEqual(status, 200)
+        self.assertIsNone(history["activity"])
+        self.assertEqual(history["runs"][0]["state"], "blocked")
+        self.assertIn("No supported", history["runs"][0]["problem"])
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    @unittest.skipUnless(os.environ.get("GRAPHSYNC_PREVIEW_SMOKE") == "1", "Local Docker and Chromium opt-in")
+    async def test_real_preview_and_scoped_png(self):
+        (self.repo / "package.json").write_text(json.dumps({"name": "receipt", "version": "1.0.0",
+            "scripts": {"build": "node build.js", "test": "node --test"}}))
+        (self.repo / "index.html").write_text(
+            "<html><head><meta name=viewport content='width=device-width,initial-scale=1'></head>"
+            "<body style='background:#163e28;color:#fff'><h1>Source file</h1></body></html>")
+        (self.repo / "build.js").write_text(
+            "const fs=require('fs');fs.mkdirSync('dist');"
+            "fs.writeFileSync('dist/index.html',fs.readFileSync('index.html','utf8').replace('Source file','Ready'));")
+        (self.repo / "build.test.cjs").write_text("require('assert')(require('fs').existsSync('dist/index.html'));")
+        self.git("add", ".")
+        self.git("commit", "-m", "Static front end")
+        _, project = await self.register()
+        base = f"{PROJECTS}/{project['id']}"
+        _, inventory = await self.request("GET", base + "/branches")
+        head, feature = inventory["snapshots"]
+        url = base + "/verification"
+        scope = dict(snapshot_id=head["id"], ref=head["ref"], commit_sha=head["commit_sha"])
+        status, result = await self.request("POST", url, body=scope)
+        self.assertEqual(status, 202, result)
+        query = dict(snapshot=head["id"], ref=head["ref"], commit=head["commit_sha"])
+        _, history = await self.request("GET", url, query=query)
+        record, = history["runs"]
+        self.assertEqual(record["state"], "passed", record)
+        self.assertEqual([s["exit_code"] for s in record["steps"] if s["kind"] != "preview"], [0, 0])
+        self.assertEqual(record["commit_sha"], head["commit_sha"])
+        self.assertEqual([f["device"] for f in record["frames"]], ["desktop", "tablet", "mobile"], record)
+        for frame in record["frames"]:
+            path = base + "/artifacts/" + frame["id"]
+            status, data = await self.request("GET", path, query=dict(query, run=record["id"]))
+            self.assertEqual(status, 200, data.get("message"))
+            self.assertEqual(data["kind"], "png")
+            raw = base64.b64decode(data["content"])
+            self.assertTrue(raw.startswith(b"\x89PNG\r\n\x1a\n"))
+            self.assertEqual(int.from_bytes(raw[16:20]), frame["width"])
+            self.assertEqual(int.from_bytes(raw[20:24]), frame["height"])
+            wrong = dict(snapshot=feature["id"], ref=feature["ref"], commit=feature["commit_sha"], run=record["id"])
+            self.assertEqual((await self.request("GET", path, query=wrong))[0], 404)
+        self.assertEqual(self.git("status", "--porcelain"), "")
 
     async def test_verification_scope_denial_and_absent_artifact(self):
         _, project = await self.register()

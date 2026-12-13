@@ -213,6 +213,9 @@ export function Workspace({ fixtures, projectId, view = "board" }: {
             result.selected ? <Board key={result.selected.project.id} selected={result.selected} projects={result.projects}
               mode={mode} scope={scope} view={view === "plans" ? "board" : view}
               onScopeChange={next => {
+                const url = new URL(window.location.href);
+                for (const key of ["task", "attempt", "candidate", "branch"]) url.searchParams.delete(key);
+                window.history.replaceState(window.history.state, "", url);
                 setScope(next);
                 try { sessionStorage.setItem("graphsync-branch-" + result.selected!.project.id, next.ref); }
                 catch { /* Selection falls back to the current page. */ }
@@ -916,6 +919,8 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
         {current.commands.map((step, i) => <div key={i}>Passed · <code>{step}</code></div>)}
       </details>}
       {!current.commands.length && current.tests.length > 0 && <details><summary>Tests run</summary>{current.tests.join(", ")}</details>}
+      {automatic && current.attempt_id && <Link href={"/projects/" + task.project_id + "/verification?attempt=" +
+        current.attempt_id + "&branch=" + encodeURIComponent(snapshot.ref)}>Inspect checks and preview</Link>}
       <pre tabIndex={0} aria-label="Proposed changes">{current.patch}</pre>
       <div className="task-action-row">
         <button type="button" disabled={pending} onClick={() => void send("approve")}>Commit to new branch</button>
@@ -927,6 +932,8 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
       <strong>{task.stage === "done" ? "Merged locally" : "Review branch"}</strong>
       <p role="status">Committed {current.commit?.slice(0, 10)} to <code>{current.branch}</code>. {current.verification}
         {task.integration_state === "pending" && " Integration pending."}</p>
+      <Link href={"/projects/" + task.project_id + "/verification?branch=" + encodeURIComponent(current.branch)}>
+        Branch checks and preview</Link>
       {task.stage === "test" && task.execution_state === "ready" &&
         <button disabled={pending} type="button" onClick={() => void send("verify")}>Retry branch verification</button>}
       {task.stage === "optimize" && task.execution_state === "completed" && (current.managed_target ? <>

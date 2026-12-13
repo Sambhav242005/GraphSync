@@ -100,6 +100,9 @@ function MergeHistory({data}: {data: Overview}) {
       {row.reason && <p className="warning">{row.reason}</p>}
       {!row.current && row.state !== "published" && <p className="warning">
         This candidate is out of date. Review the current target and repeat verification.</p>}
+      {row.candidate_sha && row.current && row.state !== "published" && <p><Link
+        href={"/projects/" + project + "/verification?candidate=" + row.id + "&branch=" + encodeURIComponent(data.scope.ref)}>
+        Inspect candidate checks</Link></p>}
       {row.task_id && <p><Link href={"/projects/" + project + "/board?task=" + row.task_id +
         "&branch=" + encodeURIComponent(row.target_ref)}>Open task</Link></p>}
       {row.state === "blocked" && row.current && <Repair row={row} project={project} />}

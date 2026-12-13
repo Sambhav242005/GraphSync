@@ -115,7 +115,14 @@ def verification_history(project_id: UUID, request: Request, snapshot: UUID, ref
                          candidate: UUID | None = None) -> VerificationHistory:
     _local(request)
     scope = IndexGraphRequest(snapshot_id=snapshot, ref=ref, commit_sha=commit)
-    return VerificationService(request.app.state.database).history(project_id, scope, candidate)
+    return request.app.state.inspections.history(project_id, scope, candidate)
+
+
+@router.post("/{project_id}/verification", status_code=202)
+def verify_revision(project_id: UUID, command: IndexGraphRequest, request: Request,
+                    background: BackgroundTasks) -> VerificationHistory:
+    _local(request)
+    return request.app.state.inspections.start(project_id, command, background)
 
 
 @router.get("/{project_id}/artifacts/{artifact_id}")

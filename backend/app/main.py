@@ -39,7 +39,9 @@ async def lifespan(app: FastAPI):
     if os.getenv("GRAPHSYNC_HOSTED") != "1" and not os.getenv("GRAPHSYNC_PUBLIC_ORIGIN"):
         from .agents.recovery import reconcile
         reconcile(database)
+    from .agents.inspection import Inspections
     app.state.database = database
+    app.state.inspections = Inspections(database)
     app.state.project_service = ProjectService(database)
     app.state.event_replay = ReplayService(database, app.state.project_service)
     app.state.graph_service = GraphService(database, app.state.project_service)

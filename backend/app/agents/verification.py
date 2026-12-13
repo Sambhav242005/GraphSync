@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 from app.cognition.redaction import redact_excerpt
 from app.contracts.domain import ContentHash, Contract, Snapshot
-from app.db.verification import Step, VerificationRun
+from app.db.verification import PreviewFrame, Step, VerificationRun
 from app.knowledge.facts import clean
 from app.projects.service import ProjectError, ProjectService
 
@@ -21,6 +21,7 @@ class VerificationHistory(Contract):
     revision: Snapshot
     runs: tuple[VerificationRun, ...]
     truncated: bool
+    activity: str | None = None
 
 
 class VerificationArtifact(Contract):
@@ -48,7 +49,7 @@ class Trace:
         self.files = {}
         self.remaining = 1024 * 1024
         self.inputs = None
-        self.screenshot = None
+        self.frames: list[PreviewFrame] = []
 
     def add(self, label, kind, code, output="", *, duration_ms=None, image=None, output_sha256=None,
             truncated=False, redacted=False):
@@ -89,20 +90,21 @@ class VerificationService:
                     or (phase == "proposal" and (not attempt or attempt.snapshot_id != snapshot.id))):
                 raise Blocked("The check no longer belongs to this snapshot.")
             task = repos.tasks.get(attempt.task_id) if attempt else None
-            steps = tuple(trace.steps)
+            steps, frames = tuple(trace.steps), tuple(trace.frames)
             if reused_from:
                 original = repos.verification.get(reused_from)
                 if (not original or original.phase != "proposal" or original.state != "passed"
                         or original.attempt_id != attempt_id or original.inputs != inputs or steps or trace.files):
                     raise Blocked("No matching prior verification for these inputs.")
-                steps = original.steps
-            if any(step.exit_code not in (0, None) for step in steps):
+                steps, frames = original.steps, original.frames
+            checks = [step for step in steps if step.kind != "preview"]
+            if any(step.exit_code not in (0, None) for step in checks):
                 state = "failed"
-            elif problem or not steps or any(step.exit_code is None for step in steps):
+            elif problem or any(step.exit_code is None for step in checks):
                 state = "blocked"
-            elif phase == "preview" and trace.screenshot:
+            elif phase == "preview" and frames:
                 state = "captured"
-            elif any(step.kind == "test" for step in steps):
+            elif any(step.kind == "test" for step in checks):
                 state = "passed"
             else:
                 state = "blocked"
@@ -111,7 +113,7 @@ class VerificationService:
                 task_id=task.id if task else None, title=clean(task.title) if task else None, attempt_id=attempt_id,
                 turn=turn, phase=phase, state=state, created_at=datetime.now(timezone.utc), inputs=inputs,
                 reused_from=reused_from, steps=steps, problem=clean(problem)[:400] if problem else None,
-                screenshot=trace.screenshot,
+                frames=frames,
             )
             repos.verification.add(result, trace.files)
             return result

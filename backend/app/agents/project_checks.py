@@ -18,6 +18,7 @@ from app.cognition.redaction import redact_excerpt
 from app.ingestion.git_source import GitSource
 
 from .local import Blocked, local_docker
+from .preview import DEVICES, capture, web_root
 from .verification import safe_output
 
 MANIFESTS = {"package.json", "package-lock.json", "uv.lock", "pyproject.toml", "requirements.txt",
@@ -48,6 +49,7 @@ class Plan:
     installs: list = field(default_factory=list)
     commands: list = field(default_factory=list)
     browser: bool = False
+    preview: tuple[str, str] | None = None
 
     def add(self, directory, kind, *argv):
         self.commands.append((directory, kind, list(argv)))
@@ -172,7 +174,7 @@ def _python(plan, files, directory):
 
 
 def discover(files):
-    plan = Plan()
+    plan = Plan(preview=web_root(files))
     dirs = sorted({path.rpartition("/")[0] + ("/" if "/" in path else "") for path in files
                    if PurePosixPath(path).name in ("package.json", "pyproject.toml", "requirements.txt", "uv.lock")})
     if any(not re.fullmatch(r"[a-zA-Z0-9._/+@ -]*", name) or ".." in name.split("/") for name in dirs):
@@ -211,7 +213,13 @@ for (const [dir, args] of jobs) {
 
 def build_context(plan):
     base = Path(__file__).with_name("runner.Dockerfile").read_text()
-    dockerfile = base + "\nFROM " + ("browser" if plan.browser else "base") + """
+    dockerfile = base + "\nFROM " + ("browser" if plan.browser or plan.preview else "base")
+    if plan.preview:
+        dockerfile += """
+RUN npm install --prefix /opt/graphsync --offline --no-audit --no-fund --ignore-scripts playwright-core@1.65.1
+COPY preview.cjs /opt/graphsync/preview.cjs
+"""
+    dockerfile += """
 USER node
 ENV HOME=/tmp NPM_CONFIG_CACHE=/tmp/npm UV_CACHE_DIR=/tmp/uv
 COPY --chown=node:node deps/ /work/
@@ -220,6 +228,8 @@ RUN node /tmp/install.cjs
 """
     entries = {"Dockerfile": dockerfile, "install.cjs": _INSTALL, "jobs.json": json.dumps(plan.installs),
                "deps/.graphsync-install": ""}
+    if plan.preview:
+        entries["preview.cjs"] = Path(__file__).with_name("preview.cjs").read_text(encoding="utf-8")
     entries.update({"deps/" + name: value for name, value in plan.manifests.items()})
     stream = io.BytesIO()
     with tarfile.open(fileobj=stream, mode="w") as archive:
@@ -236,7 +246,7 @@ def provision(docker, plan):
     tag = "graphsync-project:" + sha256(context).hexdigest()
     env = {key: value for key, value in os.environ.items()
            if key.upper() in {"PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT",
-                              "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG"}}
+                              "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG", "PROGRAMFILES"}}
 
     def inspect():
         result = subprocess.run([*docker, "image", "inspect", "--format", "{{.Id}}", tag],
@@ -259,7 +269,7 @@ _RUN = r"""
 const fs = require('node:fs');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
-const {files, jobs} = JSON.parse(fs.readFileSync(0, 'utf8'));
+const {files, jobs, preview, devices} = JSON.parse(fs.readFileSync(0, 'utf8'));
 for (const [name, data] of files) {
   const dest = path.resolve('/work', name);
   if (!dest.startsWith('/work/')) process.exit(125);
@@ -286,15 +296,27 @@ for (const [dir, kind, args] of jobs) {
     hash:require('node:crypto').createHash('sha256').update(output).digest('hex')});
   if (code) break;
 }
-fs.writeFileSync(1,JSON.stringify(report));
+if (preview && report.every(step => step.code === 0)) {
+  const start = Date.now();
+  const result = spawnSync(process.execPath, ['/opt/graphsync/preview.cjs', JSON.stringify(preview),
+    JSON.stringify(devices)], {timeout:65000,killSignal:'SIGKILL',maxBuffer:9500000});
+  let frames = null;
+  try { if (result.status === 0) frames = JSON.parse(result.stdout); } catch {}
+  fs.writeFileSync(1,JSON.stringify({report,frames,ms:Date.now()-start}));
+} else {
+  fs.writeFileSync(1,JSON.stringify(report));
+}
 """
 
 
-def run_project(files, plan, image, docker, *, trace=None):
-    if not any(kind == "test" for _, kind, _ in plan.commands):
+def run_project(files, plan, image, docker, *, trace=None, preview_only=False):
+    if preview_only and (not plan.preview or trace is None):
+        raise SetupBlocked("This revision has no supported web preview.")
+    if not preview_only and not any(kind == "test" for _, kind, _ in plan.commands):
         raise SetupBlocked("No supported project tests found. Add an npm test script or a Python or Node test.")
     payload = json.dumps({"files": [(p, base64.b64encode(data).decode()) for p, data in sorted(files.items())],
-                          "jobs": plan.commands}).encode()
+                          "jobs": plan.commands, "preview": plan.preview if trace is not None else None,
+                          "devices": DEVICES}).encode()
     container = "graphsync-project-" + uuid4().hex
     try:
         result = subprocess.run([*docker, "run", "--rm", "--pull=never", "--name", container, "-i",
@@ -306,11 +328,12 @@ def run_project(files, plan, image, docker, *, trace=None):
     except subprocess.TimeoutExpired:
         subprocess.run([*docker, "rm", "-f", container], capture_output=True, timeout=12)
         raise SetupBlocked("The isolated build and tests exceeded ten minutes.") from None
-    if result.returncode or len(result.stdout) > 6_500_000:
+    if result.returncode or len(result.stdout) > 16_000_000:
         raise SetupBlocked("The isolated build container stopped. Check Docker resources.")
     try:
-        reports = json.loads(result.stdout)
-        if (not isinstance(reports, list) or not 0 < len(reports) <= len(plan.commands)
+        response = json.loads(result.stdout)
+        reports = response.get("report") if isinstance(response, dict) else response
+        if (not isinstance(reports, list) or (not reports and not preview_only) or len(reports) > len(plan.commands)
                 or any(not isinstance(r, dict) or type(r.get("code")) is not int or not 0 <= r["code"] <= 255
                        or type(r.get("ms")) is not int or not 0 <= r["ms"] <= 600_000
                        or not isinstance(r.get("output"), str) or type(r.get("truncated", False)) is not bool
@@ -336,6 +359,10 @@ def run_project(files, plan, image, docker, *, trace=None):
                              output_sha256=report["hash"], inputs=inputs))
     if len(reports) != len(plan.commands):
         raise SetupBlocked("The build did not return a complete check report.")
+    if trace is not None and plan.preview:
+        ms = response.get("ms") if isinstance(response, dict) else None
+        valid = type(ms) is int and 0 <= ms <= 90_000
+        capture(trace, response.get("frames") if valid else None, ms if valid else None)
     test_sources = []
     for directory, kind, argv in plan.commands:
         if kind == "test":

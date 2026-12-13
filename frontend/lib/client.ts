@@ -320,3 +320,34 @@ export async function branchOverview(snapshot: BoardScope, target: BoardScope | 
   }
   return data;
 }
+
+export async function verification(snapshot: BoardScope, signal: AbortSignal, options: {
+  start?: boolean; candidate?: string;
+} = {}) {
+  const query = scopeQuery(snapshot);
+  if (options.candidate) query.set("candidate", options.candidate);
+  const path = projectPath(snapshot.project_id) + "/verification";
+  const response = await request<EvidenceApi["VerificationHistory"]>(
+    options.start ? path : path + "?" + query, signal, options.start ? scopeInput(snapshot) : undefined);
+  if (!sameScope(response?.scope, snapshot) || response?.revision?.project_id !== snapshot.project_id ||
+      (!options.candidate && !sameScope(response.revision, snapshot)) || !Array.isArray(response.runs) ||
+      response.runs.some(run => run.project_id !== snapshot.project_id || run.commit_sha !== response.revision.commit_sha)) {
+    throw new WorkspaceError(409, "The checks do not match the selected revision.");
+  }
+  return response;
+}
+
+export async function verificationArtifact(view: EvidenceApi["VerificationHistory"], run: string, id: string,
+  kind: "log" | "png", signal: AbortSignal, candidate?: string) {
+  const query = scopeQuery(view.scope);
+  query.set("run", run);
+  if (candidate) query.set("candidate", candidate);
+  const url = projectPath(view.scope.project_id) + "/artifacts/" + encodeURIComponent(id) + "?" + query;
+  const data = await request<EvidenceApi["VerificationArtifact"]>(url, signal);
+  if (!sameScope(data?.scope, view.scope) || !sameScope(data?.revision, view.revision) ||
+      data.run_id !== run || data.id !== id || data.kind !== kind || typeof data.content !== "string" ||
+      (kind === "png" && (!data.content.startsWith("iVBORw0KGgo") || data.content.length > 2_700_000))) {
+    throw new WorkspaceError(409, "The artifact does not match this verification run.");
+  }
+  return data;
+}

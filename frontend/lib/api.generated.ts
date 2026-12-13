@@ -117,7 +117,8 @@ export interface paths {
         /** Verification History */
         get: operations["verification_history_api_v1_projects__project_id__verification_get"];
         put?: never;
-        post?: never;
+        /** Verify Revision */
+        post: operations["verify_revision_api_v1_projects__project_id__verification_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1827,6 +1828,27 @@ export interface components {
             created_at: string;
             limits: components["schemas"]["RepositoryLimits"];
         };
+        /** PreviewFrame */
+        PreviewFrame: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Device
+             * @enum {string}
+             */
+            device: "desktop" | "tablet" | "mobile";
+            /** Width */
+            width: number;
+            /** Height */
+            height: number;
+            /** Page Errors */
+            page_errors: number;
+            /** Request Errors */
+            request_errors: number;
+        };
         /** Project */
         Project: {
             /**
@@ -2732,6 +2754,8 @@ export interface components {
             runs: components["schemas"]["VerificationRun"][];
             /** Truncated */
             truncated: boolean;
+            /** Activity */
+            activity?: string | null;
         };
         /** VerificationRun */
         VerificationRun: {
@@ -2783,8 +2807,11 @@ export interface components {
             steps: components["schemas"]["Step"][];
             /** Problem */
             problem?: string | null;
-            /** Screenshot */
-            screenshot?: string | null;
+            /**
+             * Frames
+             * @default []
+             */
+            frames: components["schemas"]["PreviewFrame"][];
         };
         /** VersionRequest */
         VersionRequest: {
@@ -3603,6 +3630,86 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerificationHistory"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    verify_revision_api_v1_projects__project_id__verification_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IndexGraphRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };

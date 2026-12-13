@@ -15,11 +15,14 @@ function routeFor(path: string[], method: string): string | null {
   if (path.length === 1 && (method === "GET" || method === "POST")) return "projects";
   if (method === "POST" && path.length === 2 && projectId === "clone") return "projects/clone";
   if (!projectIdPattern.test(projectId)) return null;
-  if (method === "GET" && path.length === 3 && ["branches", "tasks", "events", "plans"].includes(resource)) {
+  if (method === "GET" && path.length === 3 && ["branches", "tasks", "events", "plans", "verification"].includes(resource)) {
     return `projects/${projectId}/${resource}`;
   }
-  if (method === "POST" && path.length === 3 && ["workers", "access", "workforce", "workspace"].includes(resource)) {
+  if (method === "POST" && path.length === 3 && ["workers", "access", "workforce", "workspace", "verification"].includes(resource)) {
     return `projects/${projectId}/${resource}`;
+  }
+  if (method === "GET" && resource === "artifacts" && path.length === 4 && projectIdPattern.test(recordId)) {
+    return "projects/" + projectId + "/artifacts/" + recordId;
   }
   if (resource === "knowledge" && recordId === "graph") {
     if (method === "GET" && path.length === 4) return `projects/${projectId}/knowledge/graph`;
@@ -84,7 +87,9 @@ async function forward(request: Request, context: Context) {
   const endpoint = routeFor((await context.params).path, request.method);
   if (!endpoint) return fail(404, "workspace_route_unavailable", "Workspace route unavailable.");
 
-  const localWorker = endpoint.endsWith("/harness") || endpoint.endsWith("/chat") || endpoint.endsWith("/workers") ||
+  const artifact = endpoint.includes("/artifacts/");
+  const verification = endpoint.endsWith("/verification");
+  const localWorker = artifact || verification || endpoint.endsWith("/harness") || endpoint.endsWith("/chat") || endpoint.endsWith("/workers") ||
     endpoint.endsWith("/access") || endpoint.endsWith("/workforce") || endpoint.endsWith("/workspace");
   if (localWorker && (process.env.GRAPHSYNC_PUBLIC_ORIGIN || process.env.GRAPHSYNC_HOSTED === "1")) {
     return fail(403, "local_only", "Harness runs require the local workspace.");
@@ -116,11 +121,21 @@ async function forward(request: Request, context: Context) {
   }
   const search = new URL(request.url).searchParams;
   if (isEvents || isGraph || isGraphSource || isOverlayRead ||
-      (request.method === "GET" && (isSkills || endpoint.endsWith("/tasks")))) {
+      (request.method === "GET" && (verification || artifact || isSkills || endpoint.endsWith("/tasks")))) {
     for (const key of ["snapshot", "ref", "commit"]) {
       const values = search.getAll(key);
       if (values.length !== 1 || values[0].length > 1024) {
         return fail(400, "workspace_scope_required", "Select a branch and its immutable revision.");
+      }
+      upstream.searchParams.set(key, values[0]);
+    }
+  }
+  if (!writes && (artifact || verification)) {
+    for (const key of ["run", "candidate"]) {
+      const values = search.getAll(key);
+      if (!values.length && !(artifact && key === "run")) continue;
+      if (values.length !== 1 || !projectIdPattern.test(values[0])) {
+        return fail(400, "workspace_artifact_required", "Select a valid verification record.");
       }
       upstream.searchParams.set(key, values[0]);
     }

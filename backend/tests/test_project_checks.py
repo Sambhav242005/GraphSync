@@ -3,6 +3,7 @@
 from hashlib import sha256
 import io
 import json
+import os
 import tarfile
 from types import SimpleNamespace
 import unittest
@@ -24,6 +25,16 @@ class ProjectChecks(unittest.TestCase):
             "api/requirements.txt": b"pytest==8.3.5",
             "api/tests/test_app.py": b"def test_one(): assert True",
         }
+
+    @patch("app.agents.project_checks.subprocess.run")
+    def test_docker_cli_can_discover_windows_buildx_without_api_or_proxy_credentials(self, process):
+        process.return_value = SimpleNamespace(returncode=0, stdout=b"sha256:" + b"4"*64)
+        with patch.dict(os.environ, PROGRAMFILES="WindowsPrograms", GRAPHSYNC_API_TOKEN="never-export",
+                        HTTPS_PROXY="not-forwarded", DOCKER_CONFIG="other-client"):
+            runner.provision(["docker"], runner.discover(self.files))
+        env = {k.upper(): v for k, v in process.call_args.kwargs["env"].items()}
+        self.assertEqual(env.get("PROGRAMFILES"), "WindowsPrograms")
+        self.assertTrue({"GRAPHSYNC_API_TOKEN", "HTTPS_PROXY", "DOCKER_CONFIG"}.isdisjoint(env))
 
     def test_setup_only_receives_metadata(self):
         plan = runner.discover(self.files)
