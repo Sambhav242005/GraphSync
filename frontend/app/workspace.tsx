@@ -16,6 +16,7 @@ import { PlanWorkbench } from "./plans";
 import { BoardChat, RoutingInfo } from "./board-chat";
 import { Graph } from "./graph";
 import { Skills } from "./skills";
+import { Permissions } from "./permissions";
 
 const stages: { id: Stage; label: string }[] = [
   { id: "identify", label: "Identify" },
@@ -53,7 +54,7 @@ type SnapshotSelection = Pick<Snapshot, "id" | "ref">;
 export function Workspace({ fixtures, projectId, view = "board" }: {
   fixtures?: FixtureProject[];
   projectId?: string;
-  view?: "board" | "plans" | "graph" | "skills";
+  view?: "board" | "plans" | "graph" | "skills" | "capabilities";
 }) {
   const router = useRouter();
   const mode: WorkspaceMode = fixtures ? "fixture" : "live";
@@ -156,6 +157,8 @@ export function Workspace({ fixtures, projectId, view = "board" }: {
               aria-current={view === "graph" ? "page" : undefined}>Knowledge graph</Link>}
             {projectId && mode === "live" && <Link href={skillsPath(projectId)}
               aria-current={view === "skills" ? "page" : undefined}>Project skills</Link>}
+            {projectId && mode === "live" && <Link href={"/projects/" + encodeURIComponent(projectId) + "/capabilities"}
+              aria-current={view === "capabilities" ? "page" : undefined}>Permissions</Link>}
           </nav>
           <div className="connection" role="status">
             <span className="status-dot" data-health={health} aria-hidden="true" />
@@ -178,8 +181,7 @@ export function Workspace({ fixtures, projectId, view = "board" }: {
             result.selected ? <Board key={result.selected.project.id} selected={result.selected} projects={result.projects}
               mode={mode} scope={scope} view={view === "plans" ? "board" : view}
               onScopeChange={setScope} onRefresh={refreshProjects}
-              onProjectChange={(id) => router.push(view === "skills" ? skillsPath(id) :
-                view === "graph" ? graphPath(id) : boardPath(id))} /> :
+              onProjectChange={(id) => router.push("/projects/" + encodeURIComponent(id) + "/" + view)} /> :
               <Projects projects={result.projects} mode={mode} onRegistered={(id) => router.push(boardPath(id))} />}
         </main>
       </div>
@@ -304,12 +306,13 @@ function Board({ selected, projects, mode, scope, view, onScopeChange, onRefresh
   selected: WorkspaceProject;
   projects: WorkspaceProject[];
   mode: WorkspaceMode;
-  view: "board" | "graph" | "skills";
+  view: "board" | "graph" | "skills" | "capabilities";
   scope?: SnapshotSelection;
   onScopeChange: (scope: SnapshotSelection) => void;
   onRefresh: () => void;
   onProjectChange: (id: string) => void;
 }) {
+  const permissions = view === "capabilities";
   const graph = view === "graph";
   const skills = view === "skills";
   const snapshot = selected.snapshots.find(({ id }) => id === scope?.id) ??
@@ -321,8 +324,8 @@ function Board({ selected, projects, mode, scope, view, onScopeChange, onRefresh
       <header className="page-heading board-heading">
         <div>
           <p className="breadcrumb"><Link href="/projects">Projects</Link><span aria-hidden="true">/</span>{selected.name}</p>
-          <h1>{graph ? "Knowledge graph" : skills ? "Project skills" : "Task board"}</h1>
-          <p>{graph ? "Explore files, definitions, and relationships at the selected Git revision." :
+          <h1>{permissions ? "Permissions" : graph ? "Knowledge graph" : skills ? "Project skills" : "Task board"}</h1>
+          <p>{permissions ? "Control Codex access across this project and inspect activity on the selected revision." : graph ? "Explore files, definitions, and relationships at the selected Git revision." :
             skills ? "Review committed skill instructions and select which ones are enabled at this revision." :
               "Track tasks for the selected branch and revision."}</p>
         </div>
@@ -358,7 +361,7 @@ function Board({ selected, projects, mode, scope, view, onScopeChange, onRefresh
       </div>
 
       {selected.checkoutDirty && <p className="checkout-note">The repository checkout has uncommitted changes.</p>}
-      {snapshot ? graph ? <Graph key={snapshot.id} snapshot={snapshot} /> :
+      {snapshot ? permissions ? <Permissions key={snapshot.id} snapshot={snapshot} /> : graph ? <Graph key={snapshot.id} snapshot={snapshot} /> :
         skills ? <Skills key={snapshot.id} snapshot={snapshot} /> :
           <SnapshotBoard key={snapshot.id} mode={mode} snapshot={snapshot} onReset={onRefresh} /> :
         <div className="empty-panel"><h2>No branch snapshots</h2>

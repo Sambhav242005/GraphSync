@@ -247,6 +247,10 @@ function boardTasks(board: FixtureBoard | LiveBoard, mode: WorkspaceMode, scope:
   return board.tasks.map((task) => ({ key: task.id.slice(0, 8), task }));
 }
 
+export function workerAccess(project: string, input: components["schemas"]["AccessCommand"], signal?: AbortSignal) {
+  return request<components["schemas"]["AccessView"]>(projectPath(project) + "/access", signal, input);
+}
+
 export function workerQueue(project: string, input: components["schemas"]["QueueCommand"], signal?: AbortSignal) {
   return request<components["schemas"]["QueueView"]>(`${projectPath(project)}/workers`, signal, input);
 }

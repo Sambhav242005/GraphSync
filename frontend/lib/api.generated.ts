@@ -90,6 +90,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Worker Access */
+        post: operations["worker_access_api_v1_projects__project_id__access_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/workers": {
         parameters: {
             query?: never;
@@ -470,6 +487,45 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AccessCommand */
+        AccessCommand: {
+            /**
+             * Snapshot Id
+             * Format: uuid
+             */
+            snapshot_id: string;
+            /** Ref */
+            ref: string;
+            /** Commit Sha */
+            commit_sha: string;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "inspect" | "revoke" | "update" | "probe";
+            /** Expected Version */
+            expected_version?: number | null;
+            limits?: components["schemas"]["RepositoryLimits"] | null;
+            /** Grant Id */
+            grant_id?: string | null;
+        };
+        /** AccessView */
+        AccessView: {
+            /** Version */
+            version: number;
+            limits: components["schemas"]["RepositoryLimits"];
+            /** Grants */
+            grants: components["schemas"]["GrantInfo"][];
+            /** History */
+            history: components["schemas"]["PolicyRevision"][];
+            /** Pending */
+            pending: number;
+            /**
+             * Tools
+             * @default []
+             */
+            tools: components["schemas"]["LocalTool"][];
+        };
         /** ApiError */
         ApiError: {
             /** Code */
@@ -674,6 +730,60 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** GrantInfo */
+        GrantInfo: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Task
+             * Format: uuid
+             */
+            task: string;
+            /**
+             * Attempt
+             * Format: uuid
+             */
+            attempt: string;
+            /** Title */
+            title: string;
+            /** Provider */
+            provider: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "closed" | "expired" | "revoked" | "invalidated";
+            /** Policy Version */
+            policy_version: number;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Selected */
+            selected: string[];
+            /** Granted */
+            granted: string[];
+            /** Exposed */
+            exposed: string[];
+            /** Used */
+            used: string[];
+            /** Skills */
+            skills: {
+                [key: string]: string;
+            };
+            /** Reads */
+            reads: number;
+            /** Read Limit */
+            read_limit: number;
+            /** Denials */
+            denials: string[];
+            /** Reason */
+            reason: string;
         };
         /** GraphEdge */
         GraphEdge: {
@@ -1092,6 +1202,17 @@ export interface components {
          */
         IntegrationState: "pending" | "proposed" | "checking" | "blocked" | "verified" | "merged";
         JsonValue: unknown;
+        /** LocalTool */
+        LocalTool: {
+            /** Name */
+            name: string;
+            /** Available */
+            available: boolean;
+            /** Detail */
+            detail: string;
+            /** Version */
+            version?: string | null;
+        };
         /** Message */
         Message: {
             /**
@@ -1230,6 +1351,17 @@ export interface components {
             expected_version: number;
             draft: components["schemas"]["PlanDraft"];
         };
+        /** PolicyRevision */
+        PolicyRevision: {
+            /** Version */
+            version: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            limits: components["schemas"]["RepositoryLimits"];
+        };
         /** Project */
         Project: {
             /**
@@ -1345,6 +1477,29 @@ export interface components {
             items: components["schemas"]["QueueItem"][];
             /** Revision */
             revision: string;
+        };
+        /** RepositoryLimits */
+        RepositoryLimits: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Skills
+             * @default true
+             */
+            skills: boolean;
+            /**
+             * Extra Reads
+             * @default 24
+             */
+            extra_reads: number;
+            /**
+             * Minutes
+             * @default 40
+             */
+            minutes: number;
         };
         /** RoutingTrace */
         RoutingTrace: {
@@ -2418,6 +2573,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Task"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    worker_access_api_v1_projects__project_id__access_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessCommand"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessView"];
                 };
             };
             /** @description Unauthorized */

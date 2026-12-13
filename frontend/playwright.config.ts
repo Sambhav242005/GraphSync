@@ -12,7 +12,8 @@ const plans = process.env.GRAPHSYNC_TEST_LIVE === "plans";
 const graph = process.env.GRAPHSYNC_TEST_LIVE === "graph";
 const github = process.env.GRAPHSYNC_TEST_LIVE === "github";
 const skills = process.env.GRAPHSYNC_TEST_LIVE === "skills";
-const live = process.env.GRAPHSYNC_TEST_LIVE === "1" || events || plans || graph || github || skills;
+const operators = process.env.GRAPHSYNC_TEST_LIVE === "operators";
+const live = operators || process.env.GRAPHSYNC_TEST_LIVE === "1" || events || plans || graph || github || skills;
 const token = process.env.GRAPHSYNC_TEST_TOKEN ??= randomUUID();
 const apiEnvironment = {
   GRAPHSYNC_API_TOKEN: token,
@@ -21,7 +22,7 @@ const apiEnvironment = {
 
 export default defineConfig({
   testDir: "./tests",
-  testMatch: github ? "**/github-import.spec.ts" : plans ? "**/plans.spec.ts" :
+  testMatch: operators ? "**/operators.spec.ts" : github ? "**/github-import.spec.ts" : plans ? "**/plans.spec.ts" :
     graph ? "**/graph.spec.ts" : skills ? "**/skills.spec.ts" : events ? "**/event-stream.spec.ts" :
     live ? "**/live-board.spec.ts" : "**/workspace.spec.ts",
   workers: 1,

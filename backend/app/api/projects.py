@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from app.agents.access import AccessCommand, AccessView, manage_access
 from app.agents.pool import QueueCommand, QueueView, manage
 from app.agents.board import HarnessCommand, HarnessResult, execute
 from app.agents.local import Blocked
@@ -94,6 +95,15 @@ def _local(request: Request):
     if (os.getenv("GRAPHSYNC_HOSTED") == "1" or os.getenv("GRAPHSYNC_PUBLIC_ORIGIN")
             or not request.client or request.client.host not in {"127.0.0.1", "::1"}):
         raise ProjectError("local_only", "Harness runs require the local workspace.", status=403)
+
+
+@router.post("/{project_id}/access")
+def worker_access(project_id: UUID, command: AccessCommand, request: Request) -> AccessView:
+    _local(request)
+    try:
+        return manage_access(request.app.state.database, project_id, command)
+    except Blocked as error:
+        raise ProjectError("permission_blocked", str(error)) from None
 
 
 @router.post("/{project_id}/workers")

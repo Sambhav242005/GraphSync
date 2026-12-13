@@ -48,7 +48,7 @@ def policy(repos):
 
 
 class AccessCommand(IndexGraphRequest):
-    action: Literal["inspect", "revoke", "update"]
+    action: Literal["inspect", "revoke", "update", "probe"]
     expected_version: Positive | None = None
     limits: RepositoryLimits | None = None
     grant_id: UUID | None = None
@@ -66,6 +66,7 @@ class GrantInfo(Contract):
     selected: tuple[str, ...]
     granted: tuple[str, ...]
     exposed: tuple[str, ...]
+    used: tuple[str, ...]
     skills: dict[str, ContentHash]
     reads: int
     read_limit: int
@@ -79,12 +80,56 @@ class PolicyRevision(Contract):
     limits: RepositoryLimits
 
 
+class LocalTool(Contract):
+    name: str
+    available: bool
+    detail: str
+    version: str | None = None
+
+
+def _probe():
+    """User-initiated local checks. Do not expose stdout, configuration or account identifiers."""
+    import os
+    import re
+    import subprocess
+    from tempfile import TemporaryDirectory
+    from .harnesses import _call, _ENV
+    from .local import local_docker
+
+    def version(data):
+        match = re.search(rb"\b(\d{1,4}\.\d{1,4}\.\d{1,4})\b", data[:200])
+        return match[1].decode("ascii") if match else None
+
+    results = []
+    client = None
+    try:
+        with TemporaryDirectory() as folder:
+            env = {k: v for k, v in os.environ.items() if k.upper() in _ENV}
+            client = version(_call("codex", ["--version"], folder, env).stdout)
+            login = _call("codex", ["login", "status"], folder, env)
+            signed_in = b"logged in using chatgpt" in (login.stdout + login.stderr).lower()
+            results.append(LocalTool(name="Codex", version=client, available=signed_in,
+                                     detail="ChatGPT signed in" if signed_in else "ChatGPT sign-in required"))
+    except (OSError, Blocked):
+        results.append(LocalTool(name="Codex", version=client, available=False, detail="Check client and sign-in"))
+    try:
+        with local_docker() as docker:
+            server = subprocess.run([*docker, "version", "--format", "{{.Server.Version}}"], timeout=8,
+                                    capture_output=True, check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            results.append(LocalTool(name="Docker", version=version(server.stdout),
+                                     available=True, detail="Local engine connected"))
+    except (OSError, Blocked, subprocess.SubprocessError):
+        results.append(LocalTool(name="Docker", available=False, detail="Local engine unavailable"))
+    return tuple(results)
+
+
 class AccessView(Contract):
     version: Positive
     limits: RepositoryLimits
     grants: tuple[GrantInfo, ...]
     history: tuple[PolicyRevision, ...]
     pending: int
+    tools: tuple[LocalTool, ...] = ()
 
 
 def _status(repos, grant):
@@ -112,6 +157,7 @@ def _info(repos, grant):
         title=repos.tasks.get(identity.task_id).title, provider=PROVIDER, status=_status(repos, grant),
         policy_version=grant.policy_version, expires_at=grant.expires_at, selected=details["selected"],
         granted=grant.capability_ids, exposed=grant.capability_ids if exposed else (),
+        used=tuple(dict.fromkeys(r.capability_id for r in records if r.outcome == "completed" and r.capability_id)),
         skills=details["skills"], reason=details["reason"], read_limit=details["extra_reads"],
         reads=sum(r.capability_id in READS and r.outcome == "completed" for r in records),
         denials=tuple(dict.fromkeys(r.reason_code for r in records if r.decision == "denied")))
@@ -140,7 +186,8 @@ def _update(repos, project, command, version, limits):
 
 def manage_access(db, project, command):
     ProjectService(db).board(project, command.snapshot_id, command.ref, command.commit_sha)
-    transaction = db.read if command.action == "inspect" else db.transaction
+    tools = _probe() if command.action == "probe" else ()
+    transaction = db.read if command.action in ("inspect", "probe") else db.transaction
     with transaction(project) as repos:
         version, limits = policy(repos)
         if command.action == "update":
@@ -161,7 +208,7 @@ def manage_access(db, project, command):
                         for p in reversed(repos.policies.list()[-20:]) if not p.rules and (
                             not p.limits or "repository" in p.limits))
         return AccessView(version=version, limits=limits, grants=grants, history=history,
-                          pending=len(repos.workers.queue()))
+                          pending=len(repos.workers.queue()), tools=tools)
 
 
 def pending_problem(repos, attempt_id, timestamp):
