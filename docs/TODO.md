@@ -96,7 +96,7 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 - [ ] **T51 (QA)** — Independent security/recovery/branch/screenshot tests, access isolation, grants, secrets, accessibility, model failures. Depends T50. Evidence: actual reports, limitations recorded.
 - [ ] **T52 (Lead)** — Operator instructions, third-party credit, pins, release evidence and explicit unsupported features. Depends T50,T51.
 
-- [ ] **T52.2 (Delivery/QA)** — Prepare and smoke-test a clean local Windows launch package, document supported operation, pins and release evidence from focused checks. Codex on codex/product at ce79957adff677fae5a5b347621bdddea319792d targeting main. Planned paths include Windows launch scripts, frontend standalone build configuration, packaging and runtime smoke checks, docs and ignored release output. Depends T52.1,T32.1,T50,T51.
+- [ ] **T52.2 (Delivery/QA)** — Prepare and smoke-test a clean local Windows launch package, document supported operation, pins and release evidence from focused checks. Codex on codex/product at ce79957adff677fae5a5b347621bdddea319792d targeting main. Planned paths include Windows launch scripts, frontend standalone build configuration, packaging and runtime smoke checks, docs and ignored release output. Depends T52.1,T32.1,T50,T51. Branch-local checks passed. Integration pending.
 - [ ] **T52.1 (Local delivery)** — Terminal-free launch and shutdown of the installed Windows workspace. Claimed by Codex on codex/product at b90077f13b3b666765d60778852c424dc1a6295b targeting main. Paths include Windows launcher scripts, local production startup checks and documentation. Branch-local checks passed. See the local delivery handoff. Integration pending.
 
 ## Future research / non-goals
@@ -595,4 +595,16 @@ Decisions and dependencies (scope + status): Board review can authorize one new 
 Capability grant/policy version / outstanding request: Local only. A current version, latest completed attempt, failed evidence, current target, enabled policy, active run, dependency and attempt capacity checks are required. The checkbox discloses the single follow-up and can be cleared. Approval of a previous branch never authorizes a new commit or merge.
 Actual commands and results / artifacts: repair-output1.log 3 focused recovery tests passed and repair-limit.log confirmed denial at the budget. Signed-in Playwright managed.spec.ts filtered to automatic repair passed in repair-ui.log. A real Git conflict resolved into both JSON properties after a fresh Codex attempt. Checked managed-repair-choice, managed-repaired and managed-repair-merged screenshots in both themes. TypeScript passed. host-reg13.log ran before the repair addition, with 232 passes and 20 optional skips.
 Known uncertainty / clarification / next step: No automatic merge authorization. Failed dependency setup needs its external cause addressed. Operator intervention is required if the repair allowance runs out.
+```
+
+### Windows distribution and release verification
+
+```text
+Task ID / state / attempt: T52.2 / verified on product branch, integration pending / 1
+Agent / worktree / branch / base SHA / head SHA / target: Codex / ~/.codex/worktrees/product/GraphSync / codex/product / ce79957adff677fae5a5b347621bdddea319792d / 9004e5a4a0e0c4dae19b754af61d7c72a6bba6b6 / main
+Changed paths / evidence spans / snapshot: scripts/package_windows.py:49-209, scripts/desktop.py:47-146, scripts/smoke_windows.py:30-104, scripts/portable_board.cjs:1-34, Windows launchers, frontend/next.config.ts, notices, README and docs/WINDOWS.md. See docs/RELEASE.md for evidence across T50, T51 and T52.
+Decisions and dependencies (scope + status): Ship a local Windows x64 ZIP with a standalone Next.js build and private Python and Node runtimes. Keep Git, the Linux Docker engine and the user's native Codex account external. Each installation owns its local state.
+Capability grant/policy version / outstanding request: Loopback and per-launch API credential. Archive excludes workspace data and credentials. No remote delivery, signing or merge authority requested.
+Actual commands and results / artifacts: scripts/package_windows.py and scripts/smoke_windows.py passed. portable-web.log, portable-zip.log and portable-launch.log record the production build, extraction, interactive registration, restart persistence, anonymous API denial and database checks. ZIP SHA-256 cf4f41fa2c328b27c296f676d5dbd135ede6033339e8a8f290d2576cbb740ba1. Source server refreshed on 3052 and 8052 at this revision.
+Known uncertainty / clarification / next step: Unsigned. Isolated profile on the same Windows machine. Separate signed-in workflow runs used the source services. Fresh OS validation, independent reviews and main integration remain outstanding.
 ```
