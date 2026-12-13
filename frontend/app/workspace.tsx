@@ -743,6 +743,7 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
 
   const automatic = task.harness === "codex";
   const running = automatic && task.execution_state === "running";
+  const [progress, setProgress] = useState("");
   useEffect(() => {
     if (!automatic || response?.branch || working || !(task.stage === "test" ||
         (task.stage === "optimize" && task.execution_state === "completed"))) return;
@@ -757,22 +758,32 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
     task.stage, task.execution_state]);
   useEffect(() => {
     if (!running) return;
-    const timer = window.setInterval(onConflict, 5000);
-    return () => window.clearInterval(timer);
-  }, [running, onConflict]);
+    let active = true;
+    const poll = () => {
+      harnessCommand(task.project_id, task.id, {
+        snapshot_id: snapshot.id, ref: snapshot.ref, commit_sha: snapshot.commit_sha,
+        action: "output", harness: task.harness, expected_version: task.version,
+      }).then(value => { if (active) setProgress(value.progress || ""); })
+        .catch(() => { if (active) onConflict(); });
+    };
+    poll();
+    const timer = window.setInterval(poll, 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [running, onConflict, task.project_id, task.id, task.version, task.harness, snapshot]);
 
   if (!ready && !running && !review && !working && !error && !response?.branch) return null;
   return <div className="harness-panel">
     {ready && automatic && <div className="run-options">
       <strong>Repository run</strong>
       <span>Codex chooses files and tests. Running shares eligible committed source, task details and enabled project
-        skills with your Codex account. Review the diff before creating a branch.</span>
+        skills with your Codex account. Docker downloads public dependencies, runs builds and tests offline,
+        and sends filtered failure details to Codex for up to four repairs. Review the diff before committing.</span>
       <button className="run-primary" disabled={pending} type="button" onClick={() => void send("repository")}>
         Run Codex on repository
       </button>
     </div>}
     {running && <div className="run-options">
-      <strong role="status">Codex is working on this task</strong>
+      <strong role="status">{progress || "Codex is working on this task"}</strong>
       <span>You can leave this card. If the local server restarted, recover the interrupted run here.</span>
       <button disabled={pending} type="button" onClick={() => void send("recover")}>Recover interrupted run</button>
     </div>}
@@ -799,7 +810,11 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
     {review && current?.patch && <>
       <strong>{current.test} · {current.model}</strong>
       {automatic && <span>Loaded skills · {current.skills.join(", ") || "None"}</span>}
-      {current.tests.length > 0 && <details><summary>Tests run</summary>{current.tests.join(", ")}</details>}
+      {automatic && <span>Automatic repairs · {current.repairs}</span>}
+      {current.commands.length > 0 && <details open><summary>Build and test results</summary>
+        {current.commands.map((step, i) => <div key={i}>Passed · <code>{step}</code></div>)}
+      </details>}
+      {!current.commands.length && current.tests.length > 0 && <details><summary>Tests run</summary>{current.tests.join(", ")}</details>}
       <pre tabIndex={0} aria-label="Proposed changes">{current.patch}</pre>
       <div className="task-action-row">
         <button type="button" disabled={pending} onClick={() => void send("approve")}>Commit to new branch</button>

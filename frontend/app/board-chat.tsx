@@ -118,7 +118,7 @@ export function BoardChat({ snapshot, selected, refresh }: {
           {reply.task_id && <code>{reply.task_id.slice(0, 8)}</code>}
           {reply.acceptance.map((text, i) => <p key={i}>{text}</p>)}
           {reply.action === "create" && <p>Creates a ready Codex task with up to three attempts.</p>}
-          {reply.action === "run" && <p>Share eligible committed files with Codex and run isolated checks. Review before commit.</p>}
+          {reply.action === "run" && <p>Share eligible files with Codex, install public dependencies and run isolated checks with up to four repairs. Review before commit.</p>}
           <button type="button" onClick={() => void confirm(reply)}>{labels[reply.action]}</button>
           <button type="button" onClick={() => setReply(undefined)}>Dismiss</button>
         </div>}

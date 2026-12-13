@@ -200,7 +200,8 @@ def apply_proposal(db, project, attempt_id, confirm, *, inspect=None, expected=N
         if attempt.provider == "codex-repository":
             from .repository import prepare
             preview, publish = prepare(db, task, scope, saved, report)
-            description = f"{len(preview.tests)} test files passed" if preview.tests else "Static checks only"
+            description = (f"{len(preview.commands)} project checks passed" if preview.commands else
+                           f"{len(preview.tests)} test files passed" if preview.tests else "Static checks only")
         else:
             graph = GraphService(db, ProjectService(db))
             request = GraphEditCommitRequest(snapshot_id=scope.id, ref=scope.ref, commit_sha=scope.commit_sha,

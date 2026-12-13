@@ -44,15 +44,19 @@ async function seedRun(request: APIRequestContext, projectId: string, token: str
 }
 
 test("loads a real project board and enforces revision, state, and action version", async ({ page, request }) => {
-  test.setTimeout(250_000);
+  test.setTimeout(850_000);
   // Keep the old task version visible until the conflict response refreshes it.
   await page.route("**/api/workspace/projects/*/events?*", (route) => route.abort("connectionreset"));
   const repo = await mkdtemp(join(tmpdir(), "graphsync-board-repo-"));
   const token = process.env.GRAPHSYNC_TEST_TOKEN!;
   try {
     git(repo, "init", "--initial-branch=main");
+    await writeFile(join(repo, "package.json"), JSON.stringify({
+      name: "math-board", version: "1.0.0", dependencies: { "is-number": "7.0.0" },
+      scripts: { build: "node --check math.js", test: "node --test" },
+    }));
     await writeFile(join(repo, "math.js"), "function add(a,b){return a-b;}\nmodule.exports = add;\n");
-    await writeFile(join(repo, "math.test.cjs"), "require('node:assert').equal(require('./math.js')(2,5),7);\n");
+    await writeFile(join(repo, "math.test.cjs"), "require('node:assert')(require('is-number')(7)); require('node:assert').equal(require('./math.js')(2,5),7);\n");
     await mkdir(join(repo, "skills", "arithmetic"), { recursive: true });
     await writeFile(join(repo, "skills", "arithmetic", "SKILL.md"),
       "---\nname: arithmetic\ndescription: Work with sums\n---\nFor addition work include the identifier CopperFinch in the explanation.");
@@ -251,13 +255,16 @@ test("loads a real project board and enforces revision, state, and action versio
       await added.click();
       await expect(inspector).not.toContainText("Planned paths");
       await inspector.getByText("Run Codex on repository").click();
-      await expect(inspector.getByText("Review checked changes").or(inspector.getByText("Retry task"))).toBeVisible({ timeout: 155000 });
+      await expect(inspector.getByText("Review checked changes").or(inspector.getByText("Retry task"))).toBeVisible({ timeout: 720000 });
       await expect(inspector.getByText("Review checked changes")).toBeEnabled();
       await page.reload();
       await page.getByRole("button", { name: /Fix addition.*paused/ }).click();
       await inspector.getByText("Review checked changes").click();
       await expect(inspector.getByLabel("Proposed changes")).toContainText("add", { timeout: 15000 });
       await expect(inspector).toContainText("skills/arithmetic/SKILL.md");
+      await expect(inspector).toContainText("npm run build");
+      await expect(inspector).toContainText("npm test");
+      await expect(inspector).toContainText("Automatic repairs");
       await page.screenshot({ path: resolve(evidence, "board-review.png"), fullPage: true });
       await inspector.getByText("Commit to new branch").click();
       await expect(inspector).toContainText("Integration pending.", { timeout: 20000 });

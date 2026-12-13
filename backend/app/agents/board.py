@@ -45,6 +45,9 @@ class HarnessResult(Contract):
     branch: str | None = None
     commit: str | None = None
     verification: str | None = None
+    progress: str | None = None
+    commands: tuple[str, ...] = ()
+    repairs: int = 0
 
 
 def _targets(db, project, scope, task):
@@ -86,6 +89,9 @@ def execute(db, project, task_id, command: HarnessCommand, background=None) -> H
         from .repository import start
         return HarnessResult(task=start(db, task, scope, background))
     if command.action == "output":
+        if task.execution_state == "running":
+            from .repository import progress_for
+            return HarnessResult(task=task, progress=progress_for(project, task.id))
         with db.read(project) as repos:
             attempts = [a for a in repos.attempts.for_task(task.id) if a.snapshot_id == scope.snapshot_id
                         and a.provider == "codex-repository" and a.state == "completed"]
@@ -135,7 +141,8 @@ def execute(db, project, task_id, command: HarnessCommand, background=None) -> H
         apply_proposal(db, project, attempt.id, lambda _: False, expected=task,
                        inspect=lambda preview, test: details.update(
                            patch=preview.patch, test=test, skills=getattr(preview, "skills", ()),
-                           tests=getattr(preview, "tests", ())))
+                           tests=getattr(preview, "tests", ()), commands=getattr(preview, "commands", ()),
+                           repairs=getattr(preview, "repairs", 0)))
         return HarnessResult(task=task, attempt_id=attempt.id, preview_hash=saved.preview_hash,
                              model=attempt.model, **details)
     if (attempt.id, saved.preview_hash) != (command.attempt_id, command.preview_hash):

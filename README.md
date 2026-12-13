@@ -45,7 +45,7 @@ Open **Project skills** to review committed `SKILL.md` files under `.agents/skil
 2. Open a ready coding task. Select **Codex** and click **Run Codex on repository**. The task runs in the background on its pinned commit. You can leave the card and come back. Only use this with repositories you are authorized to share with the provider.
 3. Select **Review checked changes**. Inspect every changed file, the tests and the skills included in the request. **Reject proposal** leaves Git unchanged. **Commit to new branch** creates a local review branch, then GraphSync checks the committed revision. Integration stays separate. **Recover interrupted run** is for a stopped worker after a local server restart.
 
-Codex uses the existing ChatGPT login of the desktop user running GraphSync. Install the native Codex client on PATH and sign in once. Docker and the local `node:22-bookworm` image are needed for isolated tests. No Ollama service is involved in Codex runs. Hosted deployments cannot access the local worker. Provider quotas and retention apply.
+Codex uses the existing ChatGPT login of the desktop user running GraphSync. Install the native Codex client on PATH and sign in once. Start Docker with Linux containers and BuildKit enabled. GraphSync prepares the project runner automatically. Standalone tests without a package manifest use the local `node:22-bookworm` image. No Ollama service is involved in Codex runs. Hosted deployments cannot access the local worker. Provider quotas and retention apply.
 
 ### Board chat and project skills
 
@@ -57,7 +57,16 @@ In **Project skills**, enable a committed `SKILL.md` on the selected branch. Cha
 
 Codex receives the task, an eligible path inventory and bounded text from committed files. Planned paths help prioritize context. A repository run explicitly allows selecting other eligible source files. The worker can request more files, add files and propose edits across up to 24 files. It cannot delete files, modify existing recognized tests or use a host shell. Protected files, hidden directories, binaries, detected secrets and files over 64 KiB are excluded. Uncommitted edits stay private.
 
-GraphSync checks supported source syntax and runs discovered Python unittest and Node test files in a network-disabled container. No dependency installation or arbitrary project scripts run. A project requiring external packages or another runner may need manual verification. With no supported tests, the review shows static checks only and verification remains pending. No automatic merge, push or deployment occurs. The separate focused-file workflow remains available for other harnesses.
+### Automatic project checks
+
+**Run Codex on repository** starts setup, builds and tests from the board. The first run downloads the toolchain and public dependencies. Docker caches a separate image keyed by the runner and dependency metadata. The board reports setup, execution and repair progress. Expand **Build and test results** in the review to see the commands that passed.
+
+- **Node** uses npm ci with a public registry lockfile (v2 or v3), or npm install for supported numeric dependency ranges without a lockfile. Installation scripts are disabled. GraphSync runs declared `npm run build` and `npm test` scripts. When a test script is absent, it looks for Node test files. Playwright test scripts select the Chromium runner.
+- **Python** uses Python 3.13 with uv. It supports frozen public PyPI locks or pinned wheel requirements. It builds a wheel when a supported build backend is specified, otherwise checks compilation. It runs pytest or unittest discovery.
+- **Isolation** keeps networked dependency setup separate from source. Project scripts run without external networking, host mounts or account credentials. The offline runner includes committed build inputs that may be excluded from model context. Hidden and protected paths, symlinks and uncommitted edits are excluded. Public registries receive dependency requests. Private registries, npm workspaces, external services and unsupported manifests require separate setup.
+- **Repair** gives Codex a filtered diagnostic excerpt and the previous candidate. A run allows up to four corrections within nine model turns. Repeated edits, unavailable infrastructure and exhausted budgets stop the run. Failures without a supported test command cannot produce a passing review. Review and integration remain separate. GraphSync checks the approved branch against the fingerprint of every tested file before accepting the result.
+
+The optional `GRAPHSYNC_REPAIR_SMOKE=1` test injects a wrong first edit and uses the signed-in Codex client to fix the real npm failure on a disposable repository.
 
 For optional live testing, set `GRAPHSYNC_CODEX_SMOKE=1` for the live board Playwright suite, or `GRAPHSYNC_HARNESS_SMOKE=1` for the backend dual-client test. Both use disposable Git data and consume provider usage.
 

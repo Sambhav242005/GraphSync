@@ -55,7 +55,23 @@ def _report(db, project, snapshot, attempt_id, root, test):
         changes = json.loads(proposal.replacement)
         if digest(changes) != proposal.content_hash or any(files.get(p) != v for p, v in changes.items()):
             raise Blocked("The reviewed files changed before verification.")
-        tests, checks = check_repository(files, changes)
+        # Bind the prior sandbox evidence to the actual Git revision by comparing every input byte.
+        from .project_checks import fingerprint, snapshot as build_snapshot
+        with db.read(project) as repos:
+            evidence = repos.evidence.get(proposal.evidence_id)
+            note = repos.notes.get(proposal.snapshot_id, evidence.source_id)
+        if not note or note.attempt_id != attempt_id or note.evidence_id != evidence.id:
+            raise Blocked("No matching project verification evidence.")
+        report = json.loads(note.content)
+        if digest(report) != proposal.preview_hash:
+            raise Blocked("The saved check report changed.")
+        if any("inputs" in c for c in report["checks"]):
+            actual = fingerprint(build_snapshot(root, snapshot.commit_sha))
+            if not all(c.get("inputs") == actual and c["exit_code"] == 0 for c in report["checks"]):
+                raise Blocked("Project inputs changed after testing. Fresh checks are required.")
+            tests, checks = report["tests"], report["checks"]
+        else:
+            tests, checks = check_repository(files, changes, root=root, sha=snapshot.commit_sha)
         if not checks:
             raise Blocked("No supported test suite found. Manual verification is required.")
         result = {"exit_code": 0, "checks": checks}

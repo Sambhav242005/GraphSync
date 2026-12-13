@@ -181,6 +181,60 @@ class LocalReview(unittest.TestCase):
         self.assertIn("sum", self.git("show", result.branch + ":docs/math.md"))
         self.assertEqual(self.git("rev-parse", "HEAD"), self.scope.commit_sha)
 
+    @unittest.skipUnless(os.getenv("GRAPHSYNC_REPAIR_SMOKE") == "1", "Codex account and Docker opt-in")
+    def test_live_repair_of_forced_failure(self):
+        manifest = {"name": "math-board", "version": "1.0.0", "dependencies": {"is-number": "7.0.0"},
+                    "scripts": {"build": "node --check math.js", "test": "node --test"}}
+        (self.root / "package.json").write_text(json.dumps(manifest))
+        (self.root / TEST).write_text("require('node:assert')(require('is-number')(7));\n" + CHECK)
+        self.git("add", ".")
+        self.git("commit", "-m", "Project scripts")
+        task_id = uuid4()
+        plan = self.service.create_plan(self.project, PlanDraft(requirements="Addition", tasks=(TaskDraft(
+            id=task_id, title="Fix the add function in math.js", acceptance=("Return the sum of a and b.",),
+            harness="codex"),)))
+        approved = self.service.approve_plan(self.project, plan.id, plan.version)
+        self.service.start_run(self.project, RunRequest(plan_id=plan.id, expected_version=approved.version), "repair")
+        task, scope = operator.ready(self.db, self.project, task_id)
+        live = repository.codex_json
+        first = repository.Turn(reads=[], edits=[repository.Edit(path=PATH, before="a - b", after="a * b")])
+
+        def inject(response, instructions, context):
+            return live(response, instructions, context) if context["feedback"] else first
+
+        with patch.object(repository, "codex_json", side_effect=inject) as client:
+            result = repository.start(self.db, task, scope, None)
+        self.assertEqual(result.execution_state, "paused", result.blocker)
+        self.assertIn("npm test failed", client.call_args_list[1].args[-1]["feedback"])
+        review = execute(self.db, self.project, task_id, HarnessCommand(**scope.model_dump(),
+                         expected_version=result.version, action="review", harness="codex"))
+        self.assertGreaterEqual(review.repairs, 1)
+        self.assertEqual(len(review.commands), 2)
+        self.assertEqual(self.git("rev-parse", "HEAD"), scope.commit_sha)
+
+    def test_repository_repair_uses_last_candidate_and_redacted_failure(self):
+        task = self.select_harness(Job(self.task, PATH, "add", TEST), "codex")
+        _, scope = operator.ready(self.db, self.project, self.task)
+        def turn(before, after):
+            return repository.Turn(reads=[], edits=[repository.Edit(path=PATH, before=before, after=after)])
+        fail = repository.CheckFailed("npm test", 1, "expected 8 got 15\npassword=do-not-share")
+        with patch.object(repository, "codex_json", side_effect=[
+                turn("a - b", "a * b"), turn("a * b", "a / b"), turn("a / b", "a + b")]) as model, \
+                patch.object(repository, "project_suite", side_effect=[
+                    fail, fail, (["npm test"], [{"exit_code": 0, "step": "npm test"}])]):
+            result = repository.start(self.db, task, scope, None)
+        self.assertEqual(result.execution_state, "paused", result.blocker)
+        self.assertEqual(model.call_count, 3)
+        retry = model.call_args_list[1].args[-1]
+        self.assertIn("a * b", retry["files"][PATH])
+        self.assertIn("expected 8", retry["feedback"])
+        self.assertNotIn("do-not-share", retry["feedback"])
+        review = execute(self.db, self.project, self.task, HarnessCommand(**scope.model_dump(),
+                         expected_version=result.version, action="review", harness="codex"))
+        self.assertEqual(review.repairs, 2)
+        self.assertIn("a + b", review.patch)
+        self.assertEqual(review.commands, ("npm test",))
+
     def test_repository_denies_hidden_and_escaping_paths(self):
         for path in ("../secret.js", ".git/config", ".env", "skills/internal/SKILL.md", "src/credentials.json",
                      "lib/config.py", "LIB", "out/link.js", "link.js/nested.js"):

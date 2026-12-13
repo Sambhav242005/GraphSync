@@ -928,6 +928,18 @@ export interface components {
             commit?: string | null;
             /** Verification */
             verification?: string | null;
+            /** Progress */
+            progress?: string | null;
+            /**
+             * Commands
+             * @default []
+             */
+            commands: string[];
+            /**
+             * Repairs
+             * @default 0
+             */
+            repairs: number;
         };
         /** Health */
         Health: {
