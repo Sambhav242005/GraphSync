@@ -248,6 +248,20 @@ class LocalReview(unittest.TestCase):
         return manage(self.db, self.project, QueueCommand(snapshot_id=self.scope.id, ref=REF,
             commit_sha=self.scope.commit_sha, action=action, expected=expected, all_branches=all_branches))
 
+    def test_approved_requirements_only_follow_their_pinned_branch(self):
+        from app.knowledge.facts import FactService
+        service = FactService(self.db)
+        for task in self.worker_plan():
+            _, scope = operator.ready(self.db, self.project, task.id)
+            requirement, = service.get(self.project, scope).facts
+            self.assertEqual(requirement.predicate, "intent.requirement")
+            self.assertEqual(requirement.task_id, task.id)
+            self.assertEqual(requirement.status, "verified")
+            self.assertEqual(requirement.topic, task.title)
+            self.assertIn(task.acceptance[0], requirement.text)
+            with self.db.read(self.project) as repos:
+                self.assertEqual(repos.evidence.get(requirement.evidence_id).snapshot_id, scope.snapshot_id)
+
     def test_pool_withdrawal_pauses_and_expiry(self):
         tasks = self.worker_plan()
         self.queue("schedule", self.queue().revision)
@@ -424,6 +438,11 @@ class LocalReview(unittest.TestCase):
         self.assertEqual(resume["turn"], 1)
         with self.db.read(self.project) as repos:
             self.assertIsNone(repos.workers.load(attempt))
+            from app.knowledge.facts import effective
+            self.assertFalse(any(f.predicate == "intent.clarification" for f in effective(repos, self.scope).facts))
+            branch = repos.snapshots.get(repos.attempts.get(attempt).snapshot_id)
+            answer, = (f for f in effective(repos, branch).facts if f.predicate == "intent.clarification")
+            self.assertEqual((answer.topic, answer.text, answer.attempt_id), ("Which operation?", "Add", attempt))
             self.assertEqual(repos.tasks.get(running.id).blocker, "Checked proposal awaiting local review")
 
     def test_unanswered_question_expires_without_holding_managed_branch(self):
@@ -657,6 +676,13 @@ class LocalReview(unittest.TestCase):
         review = execute(self.db, self.project, self.task, HarnessCommand(**scope.model_dump(),
                          expected_version=result.version, action="review", harness="codex"))
         self.assertEqual(review.repairs, 2)
+        from app.knowledge.facts import FactService
+        checks = [f for f in FactService(self.db).get(self.project, scope).facts if f.layer == "operational"]
+        self.assertEqual([f.predicate for f in checks],
+                         ["check.passed", "check.failed", "check.failed"])
+        self.assertEqual({f.status for f in checks}, {"observed"})
+        self.assertIn("npm test", checks[0].text)
+        self.assertNotIn("do-not-share", str(checks))
         self.assertEqual([d.phase for d in review.routing], ["work", "repair", "repair"])
         self.assertTrue(all(d.mode == "fallback" for d in review.routing))
         self.assertIn("a + b", review.patch)

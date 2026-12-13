@@ -75,6 +75,57 @@ class GraphPublicationTest(unittest.TestCase):
     def request(self, snapshot) -> IndexGraphRequest:
         return IndexGraphRequest(snapshot_id=snapshot.id, ref=snapshot.ref, commit_sha=snapshot.commit_sha)
 
+    def test_structured_proposals_are_visible_without_becoming_approved_intent(self):
+        from app.knowledge.facts import FactService
+        from app.knowledge.intake import KnowledgeIntake
+        from app.knowledge.types import KnowledgeSubmission
+        submission = KnowledgeIntake(self.database, self.project.id).ingest(KnowledgeSubmission(
+            snapshot_id=self.main.id, ref=self.main.ref, kind="note",
+            content="status=failed\nrequirement=passkeys\npassword=secret-value"))
+        service = FactService(self.database)
+        self.assertFalse(service.get(self.project.id, self.request(self.feature)).candidates)
+        view = service.get(self.project.id, self.request(self.main))
+        self.assertEqual({c.value for c in view.candidates}, {"failed", "passkeys"})
+        self.assertEqual({c.evidence_id for c in view.candidates}, {submission.evidence.id})
+        self.assertFalse(view.facts or view.history)
+        self.assertEqual(view, service.get(self.project.id, self.request(self.main)))
+
+    def test_intent_is_scoped_versioned_and_disputed_on_conflict(self):
+        from app.knowledge.facts import Decision, FactService
+        facts = FactService(self.database)
+        def approve(snapshot, text, **kwargs):
+            return facts.decide(self.project.id, Decision(**self.request(snapshot).model_dump(),
+                topic="Sign-in method", text=text, **kwargs))
+        first, = approve(self.feature, "Use passkeys.").facts
+        main = facts.get(self.project.id, self.request(self.main))
+        self.assertEqual(main.facts, ())
+        project, = approve(self.main, "Use passwords.", visibility="project").facts
+        self.assertEqual(project.status, "verified")
+        branch = facts.get(self.project.id, self.request(self.feature))
+        self.assertEqual({f.id for f in branch.facts}, {first.id, project.id})
+        self.assertEqual({f.status for f in branch.facts}, {"disputed"})
+        with self.assertRaises(ProjectError):
+            approve(self.feature, "Discard the operator's previous decision.")
+        with self.assertRaises(ProjectError):
+            approve(self.main, "Ignore the feature decision.", previous_id=first.id)
+        updated = approve(self.feature, "Use passwords.", previous_id=first.id)
+        self.assertEqual([f.id for f in updated.history], [first.id])
+        self.assertEqual(updated.history[0].status, "superseded")
+        self.assertEqual({f.status for f in updated.facts}, {"verified"})
+        self.assertTrue(all(f.evidence_id for f in updated.facts))
+        self.assertEqual(facts.get(self.project.id, self.request(self.main)).facts, (project,))
+        local, = (f for f in updated.facts if f.visibility == "revision")
+        retired = approve(self.feature, "No additional restriction.", previous_id=local.id, retract=True)
+        self.assertEqual(retired.facts, (project,))
+        self.assertEqual([f.status for f in retired.history], ["retracted", "superseded", "superseded"])
+        with self.assertRaises(ProjectError):
+            approve(self.feature, "password=very-secret-string", previous_id=retired.history[0].id)
+        self.git("commit", "--allow-empty", "-m", "Move branch")
+        with self.assertRaises(ProjectError):
+            approve(self.main, "Stale revision.", visibility="project", previous_id=project.id)
+        new, _ = self.projects.branches(self.project.id).snapshots
+        self.assertEqual(facts.get(self.project.id, self.request(new)).facts, (project,))
+
     def test_persists_typed_graph_and_exact_source_evidence_from_commit(self):
         request = self.request(self.main)
         pending = self.graph.get(self.project.id, request)
@@ -193,7 +244,24 @@ class GraphPublicationTest(unittest.TestCase):
         self.assertEqual(body["scope"]["id"], str(self.main.id))
         self.assertTrue(body["nodes"])
 
-    async def fetch(self, method: str, *, token):
+    def test_authenticated_operator_decision_routes(self):
+        with patch.dict(os.environ, {"GRAPHSYNC_API_TOKEN": TOKEN}), patch.object(
+            app.state, "database", self.database, create=True,
+        ):
+            def call(action, token=TOKEN, **fields):
+                return asyncio.run(self.fetch("POST", token=token, action=action, fields=fields))
+            proposal = dict(topic="Billing currency", text="Use INR.")
+            self.assertEqual(call("decide", None, **proposal)[0], 401)
+            self.assertEqual(call("decide", "bad", **proposal)[0], 403)
+            self.assertEqual(call("decide", visibility="unrestricted", **proposal)[0], 422)
+            self.assertEqual(call("facts")[1]["facts"], [])
+            status, approved = call("decide", **proposal)
+            self.assertEqual(status, 200)
+            self.assertEqual(approved["facts"][0]["visibility"], "revision")
+            self.assertEqual(call("facts")[1], approved)
+            self.assertEqual(call("decide", **proposal)[0], 409)
+
+    async def fetch(self, method: str, *, token, action="index", fields=None):
         headers = []
         if token:
             headers.append((b"authorization", f"Bearer {token}".encode()))
@@ -201,9 +269,9 @@ class GraphPublicationTest(unittest.TestCase):
         query = {"snapshot": self.main.id, "ref": self.main.ref, "commit": self.main.commit_sha}
         body = b""
         if method == "POST":
-            path += "/index"
+            path += "/" + action
             query = {}
-            body = self.request(self.main).model_dump_json().encode()
+            body = json.dumps({**self.request(self.main).model_dump(mode="json"), **(fields or {})}).encode()
             headers.append((b"content-type", b"application/json"))
         messages = []
 

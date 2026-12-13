@@ -278,6 +278,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/knowledge/graph/facts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Get Facts */
+        post: operations["get_facts_api_v1_projects__project_id__knowledge_graph_facts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/graph/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve Decision */
+        post: operations["approve_decision_api_v1_projects__project_id__knowledge_graph_decide_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/knowledge/graph/source": {
         parameters: {
             query?: never;
@@ -644,6 +678,35 @@ export interface components {
              */
             repository: boolean;
         };
+        /** Decision */
+        Decision: {
+            /**
+             * Snapshot Id
+             * Format: uuid
+             */
+            snapshot_id: string;
+            /** Ref */
+            ref: string;
+            /** Commit Sha */
+            commit_sha: string;
+            /** Topic */
+            topic: string;
+            /** Text */
+            text: string;
+            /**
+             * Visibility
+             * @default revision
+             * @enum {string}
+             */
+            visibility: "revision" | "project";
+            /** Previous Id */
+            previous_id?: string | null;
+            /**
+             * Retract
+             * @default false
+             */
+            retract: boolean;
+        };
         /** Evidence */
         Evidence: {
             /**
@@ -730,6 +793,87 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** Fact */
+        Fact: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Evidence Id
+             * Format: uuid
+             */
+            evidence_id: string;
+            /**
+             * Origin
+             * Format: uuid
+             */
+            origin: string;
+            /**
+             * Visibility
+             * @enum {string}
+             */
+            visibility: "revision" | "project";
+            /**
+             * Layer
+             * @enum {string}
+             */
+            layer: "intentional" | "operational";
+            /** Predicate */
+            predicate: string;
+            status: components["schemas"]["FactStatus"];
+            /** Topic */
+            topic: string;
+            /** Text */
+            text: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Task Id */
+            task_id?: string | null;
+            /** Attempt Id */
+            attempt_id?: string | null;
+            /** Previous Id */
+            previous_id?: string | null;
+        };
+        /** FactCandidate */
+        FactCandidate: {
+            /**
+             * Evidence Id
+             * Format: uuid
+             */
+            evidence_id: string;
+            /** Predicate */
+            predicate: string;
+            value: components["schemas"]["JsonValue"];
+            /** Excerpt Start */
+            excerpt_start: number;
+            /** Excerpt End */
+            excerpt_end: number;
+        };
+        /**
+         * FactStatus
+         * @enum {string}
+         */
+        FactStatus: "proposed" | "observed" | "verified" | "disputed" | "superseded" | "retracted";
+        /** Facts */
+        Facts: {
+            scope: components["schemas"]["Snapshot"];
+            /** Revision */
+            revision: string;
+            /** Facts */
+            facts: components["schemas"]["Fact"][];
+            /** History */
+            history: components["schemas"]["Fact"][];
+            /**
+             * Candidates
+             * @default []
+             */
+            candidates: components["schemas"]["FactCandidate"][];
         };
         /** GrantInfo */
         GrantInfo: {
@@ -2031,11 +2175,6 @@ export interface components {
              */
             timestamp: string;
         };
-        /**
-         * FactStatus
-         * @enum {string}
-         */
-        FactStatus: "proposed" | "observed" | "verified" | "disputed" | "superseded" | "retracted";
         /**
          * GraphLayer
          * @enum {string}
@@ -3536,6 +3675,166 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GraphView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    get_facts_api_v1_projects__project_id__knowledge_graph_facts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IndexGraphRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Facts"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    approve_decision_api_v1_projects__project_id__knowledge_graph_decide_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Decision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Facts"];
                 };
             };
             /** @description Unauthorized */

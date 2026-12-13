@@ -250,6 +250,7 @@ class ProjectService:
                 repos.snapshots.add(scope)
             repos.runs.add(run)
             # Pin existing feature inputs separately. A branch created later cannot silently become a run input.
+            inputs = {scope.ref: scope}
             extra_refs = {task.target_ref for task in tasks} - {project.integration_ref}
             if extra_refs:
                 for head in git.local_branches():
@@ -258,7 +259,12 @@ class ProjectService:
                         if repos.snapshots.get(branch.id) is None:
                             repos.snapshots.add(branch)
                         repos.planning.add_branch_input(run.id, branch.ref, branch.id)
+                        inputs[branch.ref] = branch
             created = register_tasks(repos, tasks)
+            from app.knowledge.facts import record_requirement
+            for task in created:
+                if task.target_ref in inputs:
+                    record_requirement(repos, inputs[task.target_ref], plan, task)
             repos.planning.add_run_start(plan, key, run.id, scope.id)
             return StartedRun(
                 plan_id=plan.id, plan_version=plan.version, run=run, integration_snapshot=scope, tasks=created,

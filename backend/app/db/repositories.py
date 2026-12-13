@@ -387,6 +387,15 @@ class Graph(_Rows[GraphRecord, UUID]):
                  for index, evidence_id in enumerate(record.evidence_ids)),
             )
 
+    def facts(self, snapshot_id: UUID) -> list[GraphRecord]:
+        if self.connection.execute(
+            "SELECT 1 FROM snapshots WHERE project_id = ? AND id = ?", (self.scope, str(snapshot_id))
+        ).fetchone() is None:
+            return []
+        return [self._decode(row) for row in self._rows(
+            "AND (snapshot_id = ? OR snapshot_id IS NULL) AND layer IN ('intentional','operational')",
+            (str(snapshot_id),))]
+
     def for_snapshot(self, snapshot_id: UUID, *, include_project_intent: bool = False) -> list[GraphRecord]:
         if include_project_intent and self.connection.execute(
             "SELECT 1 FROM snapshots WHERE project_id = ? AND id = ?",

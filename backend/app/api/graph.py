@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from app.api.projects import authenticate
 from app.contracts.domain import ApiError, BranchRef, CommitSha
+from app.knowledge.facts import Decision, Facts, FactService
 from app.knowledge.graph import GraphService
 from app.knowledge.graph_types import GraphView, IndexGraphRequest
 from app.knowledge.overlay import GraphOverlayService, GraphOverlayUpdate, GraphOverlayView
@@ -50,6 +51,16 @@ def get_graph(
 @router.post("/{project_id}/knowledge/graph/index")
 def index_graph(project_id: UUID, request: IndexGraphRequest, service: Service) -> GraphView:
     return service.index(project_id, request)
+
+
+@router.post("/{project_id}/knowledge/graph/facts")
+def get_facts(project_id: UUID, command: IndexGraphRequest, request: Request) -> Facts:
+    return FactService(request.app.state.database).get(project_id, command)
+
+
+@router.post("/{project_id}/knowledge/graph/decide")
+def approve_decision(project_id: UUID, command: Decision, request: Request) -> Facts:
+    return FactService(request.app.state.database).decide(project_id, command)
 
 
 @router.get("/{project_id}/knowledge/graph/source", responses={413: {"model": ApiError}})

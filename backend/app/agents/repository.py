@@ -17,9 +17,8 @@ from app.db.records import LocalProposal
 from app.ingestion.git_source import GitSource
 from app.ingestion.indexer import _LANGUAGES
 from app.knowledge.edit_branch import _EditGit, _GitUnavailable, GraphEditCommitResult
-from app.knowledge.intake import KnowledgeIntake
+from app.knowledge.facts import record_check
 from app.knowledge.source_edit import _syntax
-from app.knowledge.types import KnowledgeSubmission
 from app.projects.service import ProjectService
 from app.scheduler import Scheduler
 
@@ -390,9 +389,8 @@ def generate(db, task, scope, attempt, root, version, session):
             if isinstance(error, CheckFailed):
                 failure.update(output_sha256=error.log_hash, exit_code=error.code)
             failures.append(failure)
-            KnowledgeIntake(db, project).ingest(KnowledgeSubmission(
-                snapshot_id=scope.snapshot_id, ref=scope.ref, kind="log", task_id=task.id, attempt_id=attempt.id,
-                content=json.dumps(dict(kind="repository_failure", attempt=str(attempt.id), **failure), sort_keys=True)))
+            record_check(db, project, scope, task, attempt,
+                         dict(kind="repository_failure", attempt=str(attempt.id), **failure))
             if turn == MAX_TURNS - 1 or len(failures) > MAX_REPAIRS:
                 raise Blocked(f"Repair budget exhausted. {error}") from None
             diagnostic = error.diagnostic if isinstance(error, CheckFailed) else ""
@@ -414,9 +412,7 @@ def generate(db, task, scope, attempt, root, version, session):
                   files=sorted(changes), content=digest(changes), turns=turn+1, repairs=len(failures),
                   session=session.thread_id, source_reads=session.reads, routing=routing,
                   coding_tokens=session.total_tokens, coding_model=session.model, resumes=resumes)
-    record = KnowledgeIntake(db, project).ingest(KnowledgeSubmission(
-        snapshot_id=scope.snapshot_id, ref=scope.ref, kind="log", task_id=task.id, attempt_id=attempt.id,
-        content=json.dumps(report, sort_keys=True)))
+    record = record_check(db, project, scope, task, attempt, report)
     return LocalProposal(project_id=project, task_id=task.id, attempt_id=attempt.id, snapshot_id=scope.snapshot_id,
                          evidence_id=record.evidence.id, source_id=record.evidence.id,
                          content_hash=digest(changes), replacement=json.dumps(changes),
