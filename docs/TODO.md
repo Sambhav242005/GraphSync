@@ -61,7 +61,7 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 - [x] **T26.2 (UI)** — Interactive directory map, React render and local import edges, and bounded directional impact analysis. Evidence: [browser graph flow](../frontend/tests/graph.spec.ts) and [adjacency and traversal tests](../frontend/tests/graph-impact.test.cjs).
 - [x] **T26.3 (Knowledge/UI)** — Read exact source, preview a replacement with a grammar check, and create an explicitly approved isolated local branch. Evidence: [source tests](../backend/tests/test_graph_source.py) and [actual Git branch commit tests](../backend/tests/test_graph_edit_branch.py).
 - [x] **T26.4 (Knowledge/UI)** — Separate versioned speculative sessions for a single unsaved file, with generation fences and expiry. Evidence: [overlay integration tests](../backend/tests/test_graph_source.py).
-- [ ] **T26.5 (Knowledge/UI)** — Extend project views with living architecture, source drilldown, scoped comparison and Markdown export. Include decisions, Q&A and SELECT results. Codex on codex/product at 9bb8a19c3701644daf63bc034b8a45f2ce6e2f46 targeting main. Planned paths include backend knowledge comparison, existing frontend workspace and client, live browser tests, docs. Depends T22.2,T23.2,T24.1,T36.1,T26.4.
+- [ ] **T26.5 (Knowledge/UI)** — Extend project views with living architecture, source drilldown, scoped comparison and Markdown export. Include decisions, Q&A and SELECT results. Codex on codex/product at 9bb8a19c3701644daf63bc034b8a45f2ce6e2f46 targeting main. Planned paths include backend knowledge comparison, existing frontend workspace and client, live browser tests, docs. Depends T22.2,T23.2,T24.1,T36.1,T26.4. Branch-local checks passed. Integration pending.
 - [ ] **T27 (UI)** — Human Q&A panel/SQL, branch/revision context, uncertainty and sources. Depends T23,T26; SQL T24. Evidence: real answer, unknown case abstains.
 
 - [ ] **T27.1 (Knowledge/UI)** — Read-only source questions in board chat, scoped retrieval, exact evidence and abstention. Codex on codex/product, base 38e45a09783b99a51eeb7b616a3f234b57e7eabc targeting main. Planned paths include backend agents, graph services, board chat, generated contracts, tests and docs. Depends T23.1,T26.1,T13.6. Branch-local checks passed. Integration pending.
@@ -81,6 +81,7 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 - [ ] **T30 (Execution)** — Isolated build/test runner, raw evidence/exit status, revision tied artifacts. Depends T12,T13. Evidence: actual tests pass/fail.
 - [ ] **T31 (Execution/UI)** — Preview per branch/revision, separate origin, Playwright captures, verification studio. Depends T30,T02. Evidence: real screenshot and commit association.
 - [ ] **T32 (Kernel)** — Test/repair/optimization and merge gating; integrate only verified candidate/approved exception. Depends T14,T17,T30. Evidence: failed check repair, integration state distinct from branch completion.
+- [ ] **T33.1 (Execution/UI)** — Show worker activity, provider usage, routing, skill disclosure and evidence delivery. Add a branch-specific clarification inbox with reviewed answers. Codex on codex/product at ae118c17692ba678a7858f28820ec24e8ecd2730 targeting main. Planned paths include backend agents, API and db readers, frontend workspace, generated contract, interaction and regression tests, docs. Depends T14.3,T25.1,T38.1,T39.1. Branch-local checks passed. Integration pending.
 - [ ] **T33 (UI)** — Workforce/status, context/manifest timeline, branch/usage, integration health. Depends T02,T13,T25,T37. Evidence: real session and usage source labels.
 
 ## Gate 4 — Integration and delivery
@@ -490,4 +491,16 @@ Decisions and dependencies (scope + status): An isolated materialized read model
 Capability grant/policy version / outstanding request: Existing authenticated local operator routes only. Unapproved proposals never reach workers or SQL.
 Actual commands and results / artifacts: backend unittest log .graphsync/sql.log covers denials and scope including attachment, mutation, hidden tables, filesystem functions and runaway computation. ask-verified.log passed 16 tests. Self-hosted runner on 9b4c364 completed four steps including both builds and both suites in knowledge-self.log, input 94aec7ff7cc7fa4bbefe0366c3f47f3776a4d39941d3f228a775a5160b1d04ff.
 Known uncertainty / clarification / next step: Static summaries do not establish runtime behavior. SQL is intentionally limited to the four projections.
+```
+
+### Architecture, decisions and worker handoff
+
+```text
+Task ID / state / attempt: T26.5, T33.1 / verified on product branch, integration pending / 1
+Agent / worktree / branch / base SHA / head SHA / target: Codex / ~/.codex/worktrees/product/GraphSync / codex/product / 9bb8a19c3701644daf63bc034b8a45f2ce6e2f46 / 1b3147aeb53be25eed31dad8120ba0ee2652f34f / main
+Changed paths / evidence spans / snapshot: ae118c1 frontend/app/{architecture,evidence,evidence-source}.tsx, backend knowledge comparison and tests. 1b3147a backend/app/agents/workforce.py:43-110, frontend/app/workforce.tsx:18-178 and frontend/tests/workforce.spec.ts:14-100.
+Decisions and dependencies (scope + status): The selected Git ref persists within a tab. Worker receipts are limited to the exact snapshot. Questions resume the matching task version and attempt. Codex reported model and thread counts remain separate from System 1 routing usage.
+Capability grant/policy version / outstanding request: Local authenticated operator only for worker activity. Answering requires a live grant. Delivery is measured independently of instruction adherence.
+Actual commands and results / artifacts: TypeScript noEmit passed. .graphsync/cmp.log, workforce.log, knowledge-ui3.log and workforce-live.log passed. Playwright used temporary local Git repositories, signed-in Codex and isolated checks for the question and resume run. Inspected .graphsync/evidence/t15/{architecture,decisions,knowledge,inbox,workforce}-{light,dark}.png, architecture-comparison.png, knowledge-error.png and workforce-error.png. Tested invalid scope, denied origin, rejected sensitive reply, mobile overflow, keyboard focus, exact evidence, and return to review.
+Known uncertainty / clarification / next step: Recent sessions capped at 100 per revision. Historical evidence never grants permission to resume. Approval still required to create a reviewed branch.
 ```
