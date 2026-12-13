@@ -148,6 +148,54 @@ class ProjectApiTest(unittest.IsolatedAsyncioTestCase):
             original = repos.notes.get(UUID(feature["id"]), UUID(created["original"]["id"]))
             self.assertEqual(original.text(), body["content"])
 
+    async def test_branch_overview_compares_pinned_commits_and_withholds_sensitive_diff(self):
+        self.git("switch", "feature")
+        (self.repo / "tracked.txt").write_text("feature text\n")
+        (self.repo / "settings.txt").write_text("password=not-a-real-credential\n")
+        (self.repo / ".env").write_text("restricted=never")
+        self.git("add", ".")
+        self.git("commit", "-m", "Feature")
+        self.git("switch", "main")
+        (self.repo / "tracked.txt").write_text("main text\n")
+        self.git("commit", "-am", "Main")
+        (self.repo / "tracked.txt").write_text("uncommitted local text\n")
+        _, project = await self.register()
+        path = f"{PROJECTS}/{project['id']}"
+        _, inventory = await self.request("GET", path + "/branches")
+        main, feature = [dict(snapshot_id=s["id"], ref=s["ref"], commit_sha=s["commit_sha"])
+                         for s in inventory["snapshots"]]
+        url = path + "/workspace"
+        query = {**feature, "compare_to": main, "path": "tracked.txt"}
+        self.assertEqual((await self.request("POST", url, body=query, token=None))[0], 401)
+        status, info = await self.request("POST", url, body=query)
+        self.assertEqual(status, 200, info)
+        self.assertEqual(info["scope"]["ref"], "refs/heads/feature")
+        origin, tip = info["branches"]
+        self.assertEqual(origin["checkout"], "registered")
+        self.assertTrue(origin["dirty"])
+        self.assertEqual(tip["checkout"], "none")
+        self.assertEqual((tip["ahead"], tip["behind"]), (1, 1))
+        diff = info["comparison"]
+        self.assertEqual(diff["common_base"], self.main_sha)
+        self.assertEqual(diff["overlap"], ["tracked.txt"])
+        self.assertEqual(diff["commits"][0]["sha"], feature["commit_sha"])
+        self.assertEqual([f["path"] for f in diff["files"]], ["settings.txt", "tracked.txt"])
+        self.assertEqual(diff["withheld"], 1)
+        self.assertIn("-main text", diff["patch"])
+        self.assertIn("+feature text", diff["patch"])
+        self.assertNotIn("uncommitted", json.dumps(info))
+        self.assertNotIn(str(self.repo), json.dumps(info))
+        for name in ("settings.txt", ".env", "missing.py"):
+            denied, error = await self.request("POST", url, body=dict(query, path=name))
+            self.assertEqual(denied, 403, error)
+            self.assertNotIn("not-a-real", json.dumps(error))
+        self.assertEqual((await self.request("POST", url, body=dict(query, path="../config")))[0], 422)
+        self.assertEqual((await self.request("POST", url, body=dict(query, compare_to={**main,
+            "snapshot_id": feature["snapshot_id"]})))[0], 409)
+        self.git("commit", "-am", "Changed target")
+        self.assertEqual((await self.request("POST", url, body=query))[0], 409)
+        self.assertEqual((self.repo / "tracked.txt").read_text(), "uncommitted local text\n")
+
     async def test_registration_pins_explicit_branch_and_preserves_dirty_checkout(self):
         (self.repo / "tracked.txt").write_text("staged", encoding="utf-8")
         self.git("add", "tracked.txt")

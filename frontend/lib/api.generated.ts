@@ -107,6 +107,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Branch Overview */
+        post: operations["branch_overview_api_v1_projects__project_id__workspace_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/workforce": {
         parameters: {
             query?: never;
@@ -685,12 +702,67 @@ export interface components {
             /** Tasks */
             tasks: components["schemas"]["Task"][];
         };
+        /** BranchComparison */
+        BranchComparison: {
+            target: components["schemas"]["Snapshot"];
+            /** Ahead */
+            ahead: number;
+            /** Behind */
+            behind: number;
+            /** Common Base */
+            common_base: string | null;
+            /** Overlap */
+            overlap: string[] | null;
+            /** Overlap Truncated */
+            overlap_truncated: boolean;
+            /** Files */
+            files: components["schemas"]["FileChange"][];
+            /** Withheld */
+            withheld: number;
+            /** Truncated */
+            truncated: boolean;
+            /** Commits */
+            commits: components["schemas"]["OutgoingCommit"][];
+            /** Path */
+            path: string | null;
+            /** Patch */
+            patch: string | null;
+        };
         /** BranchHead */
         BranchHead: {
             /** Ref */
             ref: string;
             /** Commit Sha */
             commit_sha: string;
+        };
+        /** BranchLane */
+        BranchLane: {
+            snapshot: components["schemas"]["Snapshot"];
+            /**
+             * Checkout
+             * @enum {string}
+             */
+            checkout: "registered" | "managed" | "other" | "none";
+            /** Dirty */
+            dirty: boolean | null;
+            /** Ahead */
+            ahead: number | null;
+            /** Behind */
+            behind: number | null;
+            /** Base Sha */
+            base_sha: string | null;
+            /** Task Id */
+            task_id: string | null;
+            /** Title */
+            title: string | null;
+            /** Target Ref */
+            target_ref: string | null;
+            /** Integration */
+            integration: string | null;
+            /** Worker */
+            worker: string | null;
+            /** Overlay Generation */
+            overlay_generation: number | null;
         };
         /** BranchList */
         BranchList: {
@@ -1032,6 +1104,18 @@ export interface components {
              * @default []
              */
             candidates: components["schemas"]["FactCandidate"][];
+        };
+        /** FileChange */
+        FileChange: {
+            /** Path */
+            path: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "A" | "D" | "M" | "R" | "T";
+            /** Former Path */
+            former_path: string | null;
         };
         /** Finding */
         Finding: {
@@ -1626,6 +1710,28 @@ export interface components {
             /** Source Key */
             source_key?: string | null;
         };
+        /** OutgoingCommit */
+        OutgoingCommit: {
+            /** Sha */
+            sha: string;
+            /** Timestamp */
+            timestamp: number;
+        };
+        /** OverviewRequest */
+        OverviewRequest: {
+            /**
+             * Snapshot Id
+             * Format: uuid
+             */
+            snapshot_id: string;
+            /** Ref */
+            ref: string;
+            /** Commit Sha */
+            commit_sha: string;
+            compare_to?: components["schemas"]["IndexGraphRequest"] | null;
+            /** Path */
+            path?: string | null;
+        };
         /** Plan */
         Plan: {
             /**
@@ -1786,6 +1892,41 @@ export interface components {
             run_id?: string | null;
             /** Expected */
             expected?: string | null;
+        };
+        /** QueueEntry */
+        QueueEntry: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Source Ref */
+            source_ref: string;
+            /** Source Sha */
+            source_sha: string;
+            /** Target Ref */
+            target_ref: string;
+            /** Expected Target Sha */
+            expected_target_sha: string;
+            /** Candidate Sha */
+            candidate_sha: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "checking" | "blocked" | "verified" | "approved" | "publishing" | "published" | "stale";
+            /** Title */
+            title: string | null;
+            /** Task Id */
+            task_id: string | null;
+            /** Current */
+            current: boolean;
+            /** Approved */
+            approved: boolean;
+            /** Reason */
+            reason: string | null;
+            /** Exit Codes */
+            exit_codes: (number | null)[];
         };
         /** QueueItem */
         QueueItem: {
@@ -2553,6 +2694,23 @@ export interface components {
             /** Truncated */
             truncated: boolean;
         };
+        /** WorkspaceOverview */
+        WorkspaceOverview: {
+            scope: components["schemas"]["Snapshot"];
+            /** Integration Ref */
+            integration_ref: string;
+            /** Branches */
+            branches: components["schemas"]["BranchLane"][];
+            /** Branches Truncated */
+            branches_truncated: boolean;
+            /** Detached Count */
+            detached_count: number;
+            /** Queue */
+            queue: components["schemas"]["QueueEntry"][];
+            /** Queue Truncated */
+            queue_truncated: boolean;
+            comparison: components["schemas"]["BranchComparison"] | null;
+        };
         /** Event */
         Event: {
             /** Seq */
@@ -3219,6 +3377,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccessView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    branch_overview_api_v1_projects__project_id__workspace_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OverviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceOverview"];
                 };
             };
             /** @description Unauthorized */

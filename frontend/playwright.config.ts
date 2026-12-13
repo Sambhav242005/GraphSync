@@ -14,8 +14,9 @@ const github = process.env.GRAPHSYNC_TEST_LIVE === "github";
 const skills = process.env.GRAPHSYNC_TEST_LIVE === "skills";
 const operators = process.env.GRAPHSYNC_TEST_LIVE === "operators";
 const knowledge = process.env.GRAPHSYNC_TEST_LIVE === "knowledge";
+const branches = process.env.GRAPHSYNC_TEST_LIVE === "branches";
 const workforce = process.env.GRAPHSYNC_TEST_LIVE === "workforce";
-const live = workforce || knowledge || operators || process.env.GRAPHSYNC_TEST_LIVE === "1" || events || plans || graph || github || skills;
+const live = branches || workforce || knowledge || operators || process.env.GRAPHSYNC_TEST_LIVE === "1" || events || plans || graph || github || skills;
 const token = process.env.GRAPHSYNC_TEST_TOKEN ??= randomUUID();
 const apiEnvironment = {
   GRAPHSYNC_API_TOKEN: token,
@@ -24,7 +25,8 @@ const apiEnvironment = {
 
 export default defineConfig({
   testDir: "./tests",
-  testMatch: workforce ? "**/workforce.spec.ts" : knowledge ? "**/knowledge.spec.ts" : operators ? "**/operators.spec.ts" : github ? "**/github-import.spec.ts" : plans ? "**/plans.spec.ts" :
+  metadata: { testDatabase: apiEnvironment.GRAPHSYNC_DB_PATH },
+  testMatch: branches ? "**/branches.spec.ts" : workforce ? "**/workforce.spec.ts" : knowledge ? "**/knowledge.spec.ts" : operators ? "**/operators.spec.ts" : github ? "**/github-import.spec.ts" : plans ? "**/plans.spec.ts" :
     graph ? "**/graph.spec.ts" : skills ? "**/skills.spec.ts" : events ? "**/event-stream.spec.ts" :
     live ? "**/live-board.spec.ts" : "**/workspace.spec.ts",
   workers: 1,

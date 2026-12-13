@@ -66,6 +66,14 @@ class MergeCandidates:
         ).fetchone()
         return self._decode(row) if row else None
 
+    def recent(self, ref: str) -> tuple[MergeCandidate, ...]:
+        rows = self._connection.execute("""
+            SELECT m.* FROM merge_candidates m JOIN snapshots s
+              ON s.project_id=m.project_id AND s.id=m.source_snapshot_id
+            WHERE m.project_id=? AND (m.target_ref=? OR s.ref=?) ORDER BY m.rowid DESC LIMIT 101""",
+            (str(self._project), ref, ref))
+        return tuple(self._decode(row) for row in rows)
+
     def listing(self, state: CandidateState | None = None) -> tuple[MergeCandidate, ...]:
         rows = self._connection.execute(
             "SELECT * FROM merge_candidates WHERE project_id = ? AND (? IS NULL OR state = ?) ORDER BY id",

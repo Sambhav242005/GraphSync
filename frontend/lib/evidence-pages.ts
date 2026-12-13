@@ -1,4 +1,6 @@
 export const evidencePages = {
+  workspace: { label: "Branches", title: "Branches",
+    description: "Inspect checkouts, compare commits and track changes through local integration." },
   architecture: { label: "Architecture", title: "Living architecture",
     description: "Follow the connections from a system to a feature and its source code." },
   knowledge: { label: "Evidence & SQL", title: "Evidence & SQL",

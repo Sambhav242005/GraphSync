@@ -307,3 +307,16 @@ export async function workforce(snapshot: BoardScope, signal: AbortSignal) {
   }
   return data;
 }
+
+export async function branchOverview(snapshot: BoardScope, target: BoardScope | undefined, path: string,
+  signal: AbortSignal) {
+  const data = await request<EvidenceApi["WorkspaceOverview"]>(projectPath(snapshot.project_id) + "/workspace",
+    signal, {...scopeInput(snapshot), ...(target && {compare_to:scopeInput(target)}), ...(path && {path})});
+  if (!sameScope(data?.scope, snapshot) || !Array.isArray(data.branches) ||
+      data.branches.some(b => b.snapshot.project_id !== snapshot.project_id) ||
+      !Array.isArray(data.queue) || data.queue.some(row => ![row.target_ref,row.source_ref].includes(snapshot.ref)) ||
+      (target ? !sameScope(data.comparison?.target, target) || data.comparison?.path !== (path || null) : data.comparison)) {
+    throw new WorkspaceError(409, "The comparison does not match this branch. Refresh branches.");
+  }
+  return data;
+}

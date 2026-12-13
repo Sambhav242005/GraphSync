@@ -31,6 +31,7 @@ class TreeChange:
 class GitSource:
     def __init__(self, root: Path) -> None:
         self._root = root.resolve(strict=True)
+        self._verified: set[str] = set()
         top = self._read(("rev-parse", "--show-toplevel"), max_bytes=32_768).decode("utf-8").rstrip("\r\n")
         if Path(top).resolve(strict=True) != self._root:
             raise GitSourceError("The registered path must be the Git worktree root")
@@ -48,11 +49,14 @@ class GitSource:
         return tuple(result)
 
     def _verify_commit(self, commit: str) -> None:
+        if commit in self._verified:
+            return
         actual = self._read(
             ("rev-parse", "--verify", "--end-of-options", f"{commit}^{{commit}}"), max_bytes=256,
         ).decode("ascii").strip()
         if actual != commit:
             raise GitSourceError("The snapshot identity must be an exact Git commit")
+        self._verified.add(commit)
 
     def ref_head(self, ref: str) -> str:
         return self._read(
@@ -87,6 +91,53 @@ class GitSource:
             else:
                 raise GitSourceError("Git returned an unexpected tracked change")
         return tuple(result)
+
+    def divergence(self, target: str, heads: Iterable[str]) -> dict[str, tuple[int, int]]:
+        self._verify_commit(target)
+        result = {target: (0, 0)}
+        try:
+            raw = self._read(("for-each-ref", f"--format=%(objectname) %(ahead-behind:{target})", "refs/heads/"),
+                             max_bytes=2_000_000)
+        except GitSourceError:
+            # Older Git versions lack the bulk format. Bound the subprocess fallback.
+            for head in list(dict.fromkeys(heads))[:24]:
+                if head != target:
+                    result[head] = self.distance(head, target)
+        else:
+            for line in raw.decode("ascii").splitlines():
+                commit, ahead, behind = line.split()
+                result[commit] = int(ahead), int(behind)
+        return result
+
+    def distance(self, head: str, target: str) -> tuple[int, int]:
+        self._verify_commit(head)
+        self._verify_commit(target)
+        counts = self._read(("rev-list", "--left-right", "--count", head + "..." + target, "--"), max_bytes=256)
+        ahead, behind = counts.split()
+        return int(ahead), int(behind)
+
+    def common_base(self, head: str, target: str) -> str | None:
+        self._verify_commit(head)
+        self._verify_commit(target)
+        try:
+            bases = self._read(("merge-base", "--all", head, target), max_bytes=4096).decode("ascii").splitlines()
+        except GitSourceError:
+            return None
+        return bases[0] if len(bases) == 1 else None
+
+    def outgoing(self, head: str, target: str) -> tuple[tuple[str, int], ...]:
+        self._verify_commit(head)
+        self._verify_commit(target)
+        output = self._read(("log", "--max-count=12", "--no-show-signature", "--no-notes",
+                             "--format=%H %ct", target + ".." + head, "--"), max_bytes=4096)
+        return tuple((sha, int(stamp)) for sha, stamp in (line.split() for line in output.decode("ascii").splitlines()))
+
+    def patch(self, before: str, after: str, path: str) -> str:
+        self._verify_commit(before)
+        self._verify_commit(after)
+        return self._read(("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
+                           "--ignore-submodules=all", "--no-relative", before, after, "--", path),
+                          max_bytes=32_768).decode("utf-8")
 
     def history(self, commit: str, path: str, *, limit: int) -> tuple[tuple[str, ...], bool]:
         self._verify_commit(commit)

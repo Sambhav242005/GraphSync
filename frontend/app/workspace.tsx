@@ -85,9 +85,19 @@ export function Workspace({ fixtures, projectId, view = "board" }: {
         };
         if (selected) {
           try {
-            const ref = sessionStorage.getItem("graphsync-branch-" + selected.project.id);
+            const linked = new URLSearchParams(window.location.search).get("branch");
+            const key = "graphsync-branch-" + selected.project.id;
+            const ref = linked ?? sessionStorage.getItem(key);
             const match = selected.snapshots.find(item => item.ref === ref);
-            if (match) setScope({ id: match.id, ref: match.ref });
+            if (match) {
+              setScope({ id: match.id, ref: match.ref });
+              if (linked) {
+                sessionStorage.setItem(key, match.ref);
+                const url = new URL(window.location.href);
+                url.searchParams.delete("branch");
+                window.history.replaceState(window.history.state, "", url);
+              }
+            }
           } catch { /* Storage may be disabled. The live selector remains available. */ }
         }
         setProjectResult({ projects: projects.map(describeProject), selected });
@@ -389,7 +399,7 @@ function Board({ selected, projects, mode, scope, view, onScopeChange, onRefresh
 
       {selected.checkoutDirty && <p className="checkout-note">The repository checkout has uncommitted changes.</p>}
       {snapshot ? page ? <EvidenceWorkspace key={page + snapshot.id} page={page}
-        snapshot={snapshot} snapshots={selected.snapshots} /> : permissions ? <Permissions key={snapshot.id} snapshot={snapshot} /> : graph ? <Graph key={snapshot.id} snapshot={snapshot} /> :
+        snapshot={snapshot} snapshots={selected.snapshots} inspect={onScopeChange} /> : permissions ? <Permissions key={snapshot.id} snapshot={snapshot} /> : graph ? <Graph key={snapshot.id} snapshot={snapshot} /> :
         skills ? <Skills key={snapshot.id} snapshot={snapshot} /> :
           <SnapshotBoard key={snapshot.id} mode={mode} snapshot={snapshot} onReset={onRefresh} /> :
         <div className="empty-panel"><h2>No branch snapshots</h2>

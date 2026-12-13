@@ -19,6 +19,7 @@ from app.contracts.domain import ApiError, BranchRef, CommitSha, Project, Task
 from app.projects.models import (
     Board, BranchList, Plan, PlanDraft, PlanEdit, ProjectClone, ProjectRegistration, RunRequest, TaskAction, VersionRequest,
 )
+from app.projects.overview import OverviewRequest, WorkspaceOverview, overview
 from app.projects.runs import StartedRun
 from app.projects.service import ProjectError, ProjectService
 
@@ -106,6 +107,12 @@ def worker_access(project_id: UUID, command: AccessCommand, request: Request) ->
         return manage_access(request.app.state.database, project_id, command)
     except Blocked as error:
         raise ProjectError("permission_blocked", str(error)) from None
+
+
+@router.post("/{project_id}/workspace")
+def branch_overview(project_id: UUID, command: OverviewRequest, request: Request) -> WorkspaceOverview:
+    _local(request)
+    return overview(request.app.state.database, project_id, command)
 
 
 @router.post("/{project_id}/workforce")

@@ -1173,6 +1173,44 @@ class LocalReview(unittest.TestCase):
             publish(db, project, first.id, target, lambda _: self.fail("Obsolete candidate"))
         self.assertEqual(self.git("rev-parse", target), self.scope.commit_sha)
 
+    def test_merge_inventory_reports_real_conflicts_and_stale_approvals(self):
+        from app.projects.overview import OverviewRequest, overview
+        self.mock_checks()
+        db, project, task, attempt, target = self.managed()
+        verify(db, project, attempt)
+        candidate = candidate_for(db, project, attempt)
+
+        def read_view():
+            tip = ProjectService(db).branches(project).snapshots[0]
+            return overview(db, project, OverviewRequest(snapshot_id=tip.id, ref=tip.ref, commit_sha=tip.commit_sha))
+
+        view = read_view()
+        self.assertEqual(len(view.queue), 1)
+        entry = view.queue[0]
+        self.assertEqual(entry.task_id, task)
+        self.assertEqual(entry.title, "Fix addition")
+        self.assertEqual(entry.candidate_sha, candidate.candidate_sha)
+        self.assertEqual(entry.state, "verified")
+        self.assertEqual(entry.exit_codes, (0,))
+        self.assertTrue(entry.current)
+        self.assertFalse(entry.approved)
+        output = next(row for row in view.branches if row.snapshot.ref == entry.source_ref)
+        self.assertEqual(output.task_id, task)
+        self.assertEqual(output.base_sha, self.scope.commit_sha)
+        (self.root / PATH).write_text(SOURCE.replace("a - b", "a * b"))
+        self.git("commit", "-am", "Concurrent edit")
+        self.git("update-ref", target, "HEAD")
+        self.assertFalse(read_view().queue[0].current)
+        self.assertEqual(publish(db, project, candidate.id, target, lambda _: True).state, "stale")
+        conflict = candidate_for(db, project, attempt)
+        self.assertEqual(conflict.state, "blocked")
+        view = read_view()
+        self.assertEqual(view.queue[0].state, "blocked")
+        self.assertIn("conflict", view.queue[0].reason)
+        self.assertTrue(view.queue[0].current)
+        self.assertFalse(view.queue[-1].current)
+        self.assertEqual(self.git("rev-parse", target), self.git("rev-parse", "HEAD"))
+
     def test_verified_release(self):
         checks = self.mock_checks()
         db, project, task, attempt, target = self.managed()

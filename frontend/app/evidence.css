@@ -163,3 +163,29 @@
 @media (max-width: 930px) {
   .session-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
 }
+
+.lane-head, .branch-lane {
+  display: grid; grid-template-columns: minmax(0,1.35fr) minmax(0,1fr) minmax(95px,.65fr) minmax(0,.7fr) minmax(0,1.35fr);
+  column-gap: 16px; align-items: center; font-size: 13px; line-height: 1.5; padding-block: 12px;
+}
+.lane-head { color: var(--muted); font-weight: 600; font-size: 12px; }
+.branch-lane { border-top: 1px solid var(--border); }
+.branch-lane b { display: none; }
+.branch-lane small { display: block; margin-top: 4px; }
+.branch-lane button { text-align: left; }
+.branch-lane [aria-current], .branch-files [aria-pressed="true"] { background: var(--tint); border-color: var(--accent); }
+.merge-entry > strong, .merge-entry strong { font-size: 13px; text-transform: capitalize; }
+.branch-inspector label, .branch-commits { margin-block: 14px; }
+.branch-inspector .branch-files { max-height: 270px; overflow: auto; padding: 3px; margin: 0 -3px; }
+.branch-files button { width: 100%; display: flex; justify-content: space-between; gap: 10px; text-align: left; align-items: center; }
+.branch-files button + button { margin-top: 6px; }
+.branch-patch { padding: 14px; border-radius: 8px; background: var(--surface); max-height: 390px; font-size: 12px; }
+.branch-patch [data-kind="+"] { color: var(--success); }
+.branch-patch [data-kind="-"] { color: var(--danger); }
+.branch-patch [data-kind="@"] { color: var(--accent-text); }
+@media (max-width: 960px) {
+  .lane-head { display: none; }
+  .branch-lane { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; align-items: start; }
+  .branch-lane b { display: block; color: var(--muted); font-weight: 500; }
+  .branch-lane > :last-child { grid-column: span 2; }
+}
