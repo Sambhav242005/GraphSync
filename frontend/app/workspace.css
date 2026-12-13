@@ -297,6 +297,13 @@ p.inline-error { color: var(--danger); }
 .chat-panel textarea { background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
   padding: 10px; resize: none; width: 100%; min-width: 0; }
 .chat-panel form button { justify-self: end; }
+.chat-panel label.source-mode { display: flex; gap: 8px; align-items: center; font-weight: 600; font-size: 13px; }
+.source-answer { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.source-answer h3, .source-answer p, .source-answer .chat-entry { margin-block: 0; white-space: pre-wrap; }
+.source-answer details { border: 1px solid var(--border); border-radius: 8px; padding: 9px; }
+.source-answer summary { color: var(--accent-text); cursor: pointer; font-weight: 600; font-size: 13px; }
+.source-answer pre { max-height: 180px; overflow: auto; background: var(--surface); margin-bottom: 0;
+  font: 12px/1.6 var(--font-mono); white-space: pre-wrap; padding: 8px; }
 @media (max-width: 520px) {
   .chat-panel { inset: 6px; width: auto; height: calc(100dvh - 12px); }
 }

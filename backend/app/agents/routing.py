@@ -17,10 +17,12 @@ from .session import CodexSession
 LIMITS = ModelLimits(max_input_bytes=24576, max_output_tokens=256, max_requests=1)
 ROUTES = {
     "chat": ("answer", "create_task", "board_action", "check_status"),
+    "source": ("explain_source",),
     "work": ("implement", "debug", "refactor", "add_tests"),
     "repair": ("fix_behavior", "fix_build", "fix_syntax", "add_coverage", "refresh_edits"),
 }
 GUIDANCE = {
+    "explain_source": "Prioritize code definitions that directly answer the question.",
     "answer": "Answer the question using available branch facts.",
     "create_task": "Capture a clear coding task with testable acceptance criteria.",
     "board_action": "Match the requested operation to an existing task on this branch.",
@@ -49,7 +51,7 @@ class Choice(Contract):
 
 
 class RoutingTrace(Contract):
-    phase: Literal["chat", "work", "repair"]
+    phase: Literal["chat", "work", "repair", "source"]
     mode: Literal["model", "fallback"]
     model: str | None
     reason: str
@@ -95,6 +97,8 @@ def _words(text):
 
 def _local_route(phase, purpose):
     text = purpose.casefold()
+    if phase == "source":
+        return "explain_source"
     if phase == "chat":
         if re.search(r"\b(create|add|make)\b.*\btask\b", text):
             return "create_task"

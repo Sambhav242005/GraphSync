@@ -543,6 +543,29 @@ export interface components {
             /** Skills */
             skills: string[];
             routing: components["schemas"]["RoutingTrace"];
+            /**
+             * Sources
+             * @default []
+             */
+            sources: components["schemas"]["Citation"][];
+        };
+        /** Citation */
+        Citation: {
+            /**
+             * Evidence Id
+             * Format: uuid
+             */
+            evidence_id: string;
+            /** Commit */
+            commit: string;
+            /** Path */
+            path: string;
+            /** Start */
+            start: number;
+            /** End */
+            end: number;
+            /** Excerpt */
+            excerpt: string;
         };
         /** Conversation */
         Conversation: {
@@ -559,6 +582,11 @@ export interface components {
             messages: components["schemas"]["Message"][];
             /** Selected */
             selected?: string | null;
+            /**
+             * Repository
+             * @default false
+             */
+            repository: boolean;
         };
         /** Evidence */
         Evidence: {
@@ -1318,7 +1346,7 @@ export interface components {
              * Phase
              * @enum {string}
              */
-            phase: "chat" | "work" | "repair";
+            phase: "chat" | "work" | "repair" | "source";
             /**
              * Mode
              * @enum {string}

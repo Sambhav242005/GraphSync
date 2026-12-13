@@ -16,6 +16,7 @@ from uuid import UUID, uuid4
 from app.agents.pool import WorkerPool, QueueCommand, manage
 from app.agents import repository
 from app.agents.recovery import reconcile
+from app.agents.questions import Answer, UNKNOWN
 from app.agents.chat import Conversation, Reply, chat
 from app.agents.board import execute, HarnessCommand
 from app.agents import workflow as operator
@@ -561,6 +562,29 @@ class LocalReview(unittest.TestCase):
             with self.assertRaises(Blocked, msg=path):
                 repository.apply_edits({}, {"lib/config.py", "out/link.js", "link.js"}, {},
                                        [repository.Edit(path=path, before="", after="text")])
+
+    def test_repository_question_uses_exact_branch_sources_or_abstains(self):
+        _, scope = operator.ready(self.db, self.project, self.task)
+        def ask(query):
+            return chat(self.db, self.project, Conversation(**scope.model_dump(), repository=True,
+                        messages=({"role": "user", "text": query},)))
+        (self.root / PATH).write_text("private uncommitted information")
+        with patch("app.agents.questions.codex_json", return_value=Answer(answer="It subtracts.", references=[1])) as client:
+            result = ask("How does add in math.js work?")
+            self.assertEqual(result.action, "none")
+            self.assertEqual(result.message, "It subtracts.")
+            self.assertEqual(result.sources[0].path, PATH)
+            self.assertEqual(result.sources[0].commit, scope.commit_sha)
+            self.assertIn("a - b", result.sources[0].excerpt)
+            self.assertNotIn("uncommitted", str(client.call_args))
+            client.return_value = Answer(answer="Unsupported claim", references=[99])
+            self.assertEqual(ask("How does add work?").message, UNKNOWN)
+            client.reset_mock()
+            self.assertEqual(ask("NonexistentQuasarField").message, UNKNOWN)
+            client.assert_not_called()
+        self.git("commit", "-am", "Moved")
+        with self.assertRaises(ProjectError):
+            ask("How does add work?")
 
     def test_chat_is_advisory_and_branch_bound(self):
         task, scope = operator.ready(self.db, self.project, self.task)

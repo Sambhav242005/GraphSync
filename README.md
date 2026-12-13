@@ -72,6 +72,8 @@ The scheduler never commits, merges or pushes automatically. Pause, cancel, reas
 
 Chat sends up to 12 recent messages, branch card metadata, selected acceptance criteria, selected run status or check summaries and eligible project skills. Select a running or reviewed card to ask about progress, commands or repairs. The browser tab keeps the 12 most recent accepted messages for each project revision in session storage. Reloading restores text only. Pending actions and failed prompts are excluded. **New chat** clears the current revision's history. Codex can propose creation, pause, resume, retry, cancel, switching to Codex and starting repository work. Confirm each proposal in chat. The scheduler checks the task version and state again.
 
+Select **Ask about code** in chat for read-only questions. Mention a function or file to find closer matches. GraphSync searches the committed branch snapshot and sends up to four eligible excerpts to Codex. Expand each citation for the path, line numbers and actual source. This mode excludes working directory edits, chat history, skill instructions and task actions. Only the latest answer stays in the open board. Check the cited code before relying on a model interpretation.
+
 In **Project skills**, enable a committed `SKILL.md` on the selected branch. System 1 ranks enabled skills for each request. GraphSync loads up to three relevant skills within 16 KiB. A question about enabled skills can include up to six. Oversized, sensitive and stale instructions are skipped. Look for **Loaded skills** after a reply or in the review. This confirms inclusion in context. A model can still ignore an instruction. These settings are separate from personal skills installed outside the project.
 
 ### System 1 routing

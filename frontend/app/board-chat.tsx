@@ -20,7 +20,7 @@ const fallbackReasons: Record<string, string> = {
 
 export function RoutingInfo({ trace }: { trace: components["schemas"]["RoutingTrace"] }) {
   const label = trace.mode === "model" ? trace.model : "local fallback";
-  const phase = trace.phase === "chat" ? "Chat" : trace.phase === "repair" ? "Repair" : "Implementation";
+  const phase = trace.phase === "source" ? "Source lookup" : trace.phase === "chat" ? "Chat" : trace.phase === "repair" ? "Repair" : "Implementation";
   return <details className="routing-info">
     <summary>System 1 · {label} · {trace.route.replaceAll("_", " ")}</summary>
     <div>{phase} · {(trace.duration_ms / 1000).toFixed(2)} s</div>
@@ -52,6 +52,9 @@ export function BoardChat({ snapshot, selected, refresh }: {
   refresh: (id: string) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [repository, setRepository] = useState(false);
+  const [question, setQuestion] = useState("");
+  const [answer, setAnswer] = useState<Reply>();
   const storageKey = "graphsync.chat.v1." + snapshot.project_id + "." + snapshot.id;
   const [messages, setMessages] = useState<Message[]>(() => previousMessages(storageKey));
   function remember(entries: Message[]) {
@@ -80,6 +83,23 @@ export function BoardChat({ snapshot, selected, refresh }: {
 
   async function send() {
     if (!draft.trim() || busy) return;
+    if (repository) {
+      setQuestion(draft.trim());
+      setAnswer(undefined);
+      setBusy(true);
+      setError("");
+      try {
+        const result = await boardChat(project, { ...scope, repository: true,
+          messages: [{ role: "user", text: draft.trim() }] });
+        setAnswer(result);
+        setDraft("");
+      } catch (reason) {
+        setError((reason as Error).message);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     const next: Message[] = [...messages, { role: "user", text: draft.trim() }];
     setBusy(true);
     setError("");
@@ -87,7 +107,7 @@ export function BoardChat({ snapshot, selected, refresh }: {
     setMessages(next);
     setDraft("");
     try {
-      const result = await boardChat(project, { ...scope, selected: selected?.id, messages: next.slice(-12) });
+      const result = await boardChat(project, { ...scope, repository: false, selected: selected?.id, messages: next.slice(-12) });
       remember([...next, { role: "assistant", text: result.message }]);
       setReply(result);
       setDecisions(prev => ({ ...prev, [next.length]: result.routing }));
@@ -155,11 +175,29 @@ export function BoardChat({ snapshot, selected, refresh }: {
     }}>
       <header><strong>Codex</strong><span>{shortRef(snapshot.ref)}</span>
         <button type="button" disabled={busy} onClick={() => {
+          if (repository) {
+            setQuestion(""); setAnswer(undefined); setDraft(""); setError("");
+            return;
+          }
           setError(""); remember([]); setDecisions({}); setReply(undefined); setDraft("");
         }}>New chat</button>
         <button type="button" aria-label="Close board chat" onClick={() => setOpen(false)}>×</button>
       </header>
       <div className="chat-log" role="log" ref={log}>
+        {repository ? <div className="source-answer">
+          <h3>Ask about code</h3>
+          <small>Read only · {shortRef(snapshot.ref)} at {snapshot.commit_sha.slice(0, 10)}</small>
+          {question ? <div className="chat-entry" data-role="user"><p>{question}</p></div> :
+            <p>Ask how a function works or where a feature is implemented. Include a file or symbol for a closer match.</p>}
+          {answer && <>
+            <p>{answer.message}</p>
+            {answer.sources.map(source => <details key={source.evidence_id}>
+              <summary>{source.path} · lines {source.start}–{source.end}</summary>
+              <pre tabIndex={0}>{source.excerpt}</pre>
+            </details>)}
+            <RoutingInfo trace={answer.routing} />
+          </>}
+        </div> : <>
         {!messages.length && <div className="chat-intro">
           <h3>What should we work on?</h3>
           <p>Ask a question or propose a board change. You confirm each action.</p>
@@ -172,7 +210,6 @@ export function BoardChat({ snapshot, selected, refresh }: {
           <strong>{m.role === "user" ? "You" : "Codex"}</strong><p>{m.text}</p>
           {decisions[i] && <RoutingInfo trace={decisions[i]} />}
         </div>)}
-        {busy && <p role="status">Working…</p>}
         {reply && <small>Loaded skills · {reply.skills.join(", ") || "None"}</small>}
         {reply && reply.action !== "none" && <div className="chat-proposal">
           <strong>{reply.title}</strong>
@@ -185,13 +222,20 @@ export function BoardChat({ snapshot, selected, refresh }: {
           <button type="button" onClick={() => void confirm(reply)}>{labels[reply.action]}</button>
           <button type="button" onClick={() => setReply(undefined)}>Dismiss</button>
         </div>}
+        </>}
+        {busy && <p role="status">{repository ? "Checking committed source…" : "Working…"}</p>}
         {error && <p role="alert" className="inline-error">{error}</p>}
       </div>
       <form onSubmit={e => { e.preventDefault(); void send(); }}>
+        <label className="source-mode"><input type="checkbox" checked={repository} disabled={busy}
+          onChange={e => { setRepository(e.target.checked); setError(""); }} />
+          Ask about code</label>
+        {repository ? <small>Each question indexes this revision as needed and shares up to four source excerpts with Codex. Board actions are disabled.</small> : <>
         <small>This tab remembers 12 messages per revision. New chat clears them.</small>
         <small>System 1 and chat use your Codex account for messages, task details and relevant enabled skills.</small>
         {selected && <small>Selected · {selected.title} · {selected.execution_state}</small>}
-        <textarea aria-label="Message Codex" placeholder="Message Codex…" rows={2} ref={input} value={draft}
+        </>}
+        <textarea aria-label="Message Codex" placeholder={repository ? "Ask a source question…" : "Message Codex…"} rows={2} ref={input} value={draft}
           maxLength={4000} disabled={busy} onChange={e => setDraft(e.target.value)}
           onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault(); void send();

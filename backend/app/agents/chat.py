@@ -12,6 +12,7 @@ from app.projects.service import ProjectService
 from .board import HarnessCommand, execute
 from .context import instructions, safe_text, skill_catalog
 from .routing import RoutingTrace, route
+from .questions import Citation, answer_question
 from .harnesses import codex_json
 from .local import Blocked
 
@@ -24,6 +25,7 @@ class Message(Contract):
 class Conversation(IndexGraphRequest):
     messages: tuple[Message, ...] = Field(min_length=1, max_length=12)
     selected: UUID | None = None
+    repository: bool = False
 
 
 Action = Literal["none", "create", "pause", "resume", "cancel", "retry", "codex", "run"]
@@ -47,6 +49,7 @@ class ChatResult(Contract):
     acceptance: tuple[str, ...]
     skills: tuple[str, ...]
     routing: RoutingTrace
+    sources: tuple[Citation, ...] = ()
 
 
 PROMPT = """You are a conversational assistant in the GraphSync task board. Answer normally, in the user's language.
@@ -81,8 +84,12 @@ def _selected_run(db, project, request, task):
 
 def chat(db, project, request):
     board = ProjectService(db).board(project, request.snapshot_id, request.ref, request.commit_sha)
-    if request.messages[-1].role != "user" or any(not safe_text(m.text) for m in request.messages):
+    if request.messages[-1].role != "user" or any(not m.text.strip() or not safe_text(m.text) for m in request.messages):
         raise Blocked("Enter a message without sensitive values.")
+    if request.repository:
+        message, sources, trace = answer_question(db, project, request, request.messages[-1].text)
+        return ChatResult(message=message, action="none", task_id=None, version=None, title="",
+                          acceptance=(), skills=(), routing=trace, sources=sources)
     tasks = {str(task.id): task for task in board.tasks}
     if request.selected and str(request.selected) not in tasks:
         raise Blocked("The selected task is outside this branch.")

@@ -58,6 +58,8 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 - [x] **T26.4 (Knowledge/UI)** — Separate versioned speculative sessions for a single unsaved file, with generation fences and expiry. Evidence: [overlay integration tests](../backend/tests/test_graph_source.py).
 - [ ] **T27 (UI)** — Human Q&A panel/SQL, branch/revision context, uncertainty and sources. Depends T23,T26; SQL T24. Evidence: real answer, unknown case abstains.
 
+- [ ] **T27.1 (Knowledge/UI)** — Read-only source questions in board chat, scoped retrieval, exact evidence and abstention. Codex on codex/product, base 38e45a09783b99a51eeb7b616a3f234b57e7eabc targeting main. Planned paths include backend agents, graph services, board chat, generated contracts, tests and docs. Depends T23.1,T26.1,T13.6.
+
 ## Gate 3 — Selective capabilities, human decisions, verification
 - [ ] **T34 (Integration/Capabilities)** — Discover MCP/skills/native catalog, compact metadata/hash/version, permission scopes, scoped adapters. Depends T03,T18. Evidence: actual discover and scoped invocation, unavailable adapter visible.
 - [x] **T34.1 (Integration)** — Snapshot-bound local stdio MCP for symbol lookup, references, directional paths, exact excerpts, edit previews, and shadow graph reads. Evidence: [real SDK protocol tests](../backend/tests/test_graph_mcp.py).
