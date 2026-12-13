@@ -22,7 +22,7 @@ DATA = ROOT / ".graphsync"
 STOP = DATA / "desktop.stop"
 HOST = "127.0.0.1"
 WEB, API = 3052, 8052
-URL = f"http://{HOST}:{WEB}/projects"
+PORTABLE = (ROOT / "release.json").is_file()
 
 
 class LaunchError(Exception):
@@ -65,17 +65,25 @@ def discover_codex():
 def show_board():
     # Open the user's browser from a process without the workspace API token.
     clean = {k: v for k, v in os.environ.items() if not k.upper().startswith("GRAPHSYNC_")}
-    subprocess.run([sys.executable, "-I", "-c", "import os,sys; os.startfile(sys.argv[1])", URL],
+    url = f"http://{HOST}:{WEB}/projects"
+    subprocess.run([sys.executable, "-I", "-c", "import os,sys; os.startfile(sys.argv[1])", url],
                    env=clean, creationflags=subprocess.CREATE_NO_WINDOW, check=True, timeout=15)
 
 
 def launch(open_browser):
     import uvicorn
 
-    node = shutil.which("node.exe")
-    cli = FRONTEND / "node_modules/next/dist/bin/next"
-    if not node or not cli.is_file():
-        raise LaunchError("GraphSync needs Node.js and the installed frontend dependencies. See README.md.")
+    if PORTABLE:
+        node = ROOT / "runtime/node.exe"
+        cli = FRONTEND / "server.js"
+        if not node.is_file() or not cli.is_file():
+            raise LaunchError("GraphSync is incomplete. Extract the entire ZIP to a writable folder.")
+        os.environ["GRAPHSYNC_DB_PATH"] = str(DATA / "factory.sqlite3")
+    else:
+        node = shutil.which("node.exe")
+        cli = FRONTEND / "node_modules/next/dist/bin/next"
+        if not node or not cli.is_file():
+            raise LaunchError("GraphSync needs Node.js and the installed frontend dependencies. See README.md.")
     if os.getenv("GRAPHSYNC_PUBLIC_ORIGIN") or os.getenv("GRAPHSYNC_HOSTED") == "1":
         raise LaunchError("This launcher is for local workspaces only.")
     for port in (WEB, API):
@@ -86,12 +94,14 @@ def launch(open_browser):
                 raise LaunchError(f"Local port {port} is already in use. Close the other server first.") from None
 
     STOP.unlink(missing_ok=True)
-    env = dict(os.environ, NEXT_TELEMETRY_DISABLED="1", GRAPHSYNC_FIXTURES="0",
-               NODE_ENV="production", GRAPHSYNC_API_PORT=str(API))
-    env.pop("GRAPHSYNC_API_TOKEN", None)
+    allowed = {"SYSTEMROOT", "WINDIR", "USERPROFILE", "TEMP", "TMP", "PATH", "APPDATA", "LOCALAPPDATA",
+               "PROGRAMFILES", "PATHEXT", "COMSPEC", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE"}
+    env = {k: v for k, v in os.environ.items() if k.upper() in allowed}
+    env.update(NEXT_TELEMETRY_DISABLED="1", GRAPHSYNC_FIXTURES="0", NODE_ENV="production",
+               GRAPHSYNC_API_PORT=str(API), PORT=str(WEB), HOSTNAME=HOST)
     options = dict(cwd=FRONTEND, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
-    if subprocess.run([node, cli, "build"], timeout=300, **options).returncode:
+    if not PORTABLE and subprocess.run([node, cli, "build"], timeout=300, **options).returncode:
         raise LaunchError("The production build failed. Check the frontend installation and available memory.")
     if STOP.exists():
         return
@@ -110,7 +120,8 @@ def launch(open_browser):
             time.sleep(0.2)
         if not server.started:
             raise LaunchError("The GraphSync API could not start. Check the local workspace database.")
-        web = subprocess.Popen([node, cli, "start", "--hostname", HOST, "--port", str(WEB)], **options)
+        command = [node, cli] if PORTABLE else [node, cli, "start", "--hostname", HOST, "--port", str(WEB)]
+        web = subprocess.Popen(command, **options)
         deadline = time.monotonic() + 45
         while web.poll() is None and api.is_alive() and time.monotonic() < deadline:
             if ready():
@@ -136,10 +147,16 @@ def launch(open_browser):
 def main():
     import msvcrt
 
+    global WEB, API
     parser = argparse.ArgumentParser()
     parser.add_argument("--stop", action="store_true")
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--web-port", type=int, default=WEB)
+    parser.add_argument("--api-port", type=int, default=API)
     args = parser.parse_args()
+    WEB, API = args.web_port, args.api_port
+    if not (0 < WEB <= 65535 and 0 < API <= 65535 and WEB != API):
+        raise LaunchError("Choose two different local ports between 1 and 65535.")
     DATA.mkdir(exist_ok=True)
     with (DATA / "desktop.lock").open("a+b") as lock:
         lock.seek(0)

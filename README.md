@@ -10,6 +10,10 @@ GraphSync is a branch-aware software factory under development. Its Python backe
 - [Task backlog](docs/TODO.md)
 - [Agent instructions](AGENTS.md)
 
+## Windows ZIP
+
+Extract the complete Windows x64 package and double-click **Start GraphSync.cmd**. See [the Windows guide](docs/WINDOWS.md) for setup, local data and updates. The packaged web build needs no npm or Python installation. Git, the local Docker engine and Codex account are external tools.
+
 ## Open an installed Windows workspace
 
 Double-click **Start GraphSync.cmd**. It builds the production frontend and opens [Projects](http://127.0.0.1:3052/projects) when both services respond. Allow a minute for startup. Run it again to reopen the board. **Stop GraphSync.cmd** closes the local services. Stop active tasks in the board first. Closing the browser tab leaves the services running.
