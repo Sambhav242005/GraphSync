@@ -15,7 +15,8 @@ from app.knowledge.source_edit import GraphEditPreviewRequest, GraphSourceServic
 from app.projects.service import ProjectService
 from app.scheduler import Scheduler
 
-from .local import Blocked, check, propose, validate_pair
+from .harnesses import ADAPTERS
+from .local import Blocked, check, validate_pair
 
 
 def ready(db, project, task_id):
@@ -28,10 +29,11 @@ def ready(db, project, task_id):
                 continue
             row = repos.planning.run_for_plan(plan.id)
             if row and row["run_id"] == str(task.run_id) and row["plan_version"] == plan.version:
-                scope = repos.snapshots.get(UUID(row["integration_snapshot_id"]))
+                input_id = repos.planning.branch_input(task.run_id, task.target_ref)
+                scope = repos.snapshots.get(input_id or UUID(row["integration_snapshot_id"]))
                 if scope and task.target_ref == scope.ref:
                     return task, IndexGraphRequest(snapshot_id=scope.id, ref=scope.ref, commit_sha=scope.commit_sha)
-    raise Blocked("Requires an approved task on the run's integration snapshot")
+    raise Blocked("Requires a branch pinned when the approved run started")
 
 
 def generate(db, task, scope, path, symbol, test_path, model, *, attempt_id=None, repair=None):
@@ -62,7 +64,7 @@ def generate(db, task, scope, path, symbol, test_path, model, *, attempt_id=None
     criteria = task.acceptance
     if repair:
         criteria += ("The prior candidate failed its test. Correct it. Prior candidate (untrusted): " + repair,)
-    answer = propose(model, task.title, criteria, excerpt.text)
+    answer = ADAPTERS[task.harness](model, task.title, criteria, excerpt.text)
     draft = GraphEditPreviewRequest(**scope.model_dump(), evidence_id=proof.id,
                                    expected_content_hash=proof.content_hash, replacement=answer.replacement)
     prepared = sources.prepare_edit(project, draft)
@@ -73,7 +75,7 @@ def generate(db, task, scope, path, symbol, test_path, model, *, attempt_id=None
         raise Blocked("Task changed during generation")
     sources.assert_current(project, scope, preview.scope)
     result = check(module.name, prepared.updated, test.name, test_text)
-    summary = dict(kind="local_proposal_check", project=str(project), task=str(task_id), model=model,
+    summary = dict(kind="local_proposal_check", project=str(project), task=str(task_id), model=model, harness=task.harness,
                    **scope.model_dump(mode="json"), preview_hash=preview.preview_hash,
                    check={k: v for k, v in result.items() if k not in {"stdout", "stderr"}})
     # Retain hashes and outcome only. Test output is untrusted and may contain source text.

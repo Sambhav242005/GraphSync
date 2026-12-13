@@ -80,3 +80,7 @@ Dark canvas #09090B, panel #18181B, border #27272A, text #F4F4F5; light canvas #
 
 ## Acceptance and verification
 Canonical backend snapshot then SSE replay; refetch on gaps, handle stale/disconnected, scoped events and permission errors. On branch switch cancel obsolete requests; query keys include project, snapshot and policy/identity where relevant. Sanitize notes/logs/diagrams, separate preview origin. Loading, empty, denied, unavailable and conflict states in every screen; no fake success or inert controls. Playwright actual 1440×900 and 390×844, light/dark, keyboard/focus/contrast, inspect screenshots. Test board actions, two branch views and cross-branch proposal, source drilldown, question/abstention, grant deny/revoke, clarification response, merge conflict, real preview and SSE reconnect. Record screenshot/build SHA. Mobile board horizontally scrollable; primary actions accessible. Fixture data only in labeled dev mode.
+
+### Task harness
+
+Live cards show the saved harness beside execution state. The details panel offers a keyboard-accessible Harness selector for idle coding tasks. It saves immediately and reports conflicts in the existing status area. Selection does not start a job. Fixture boards remain read-only.

@@ -7,7 +7,7 @@ from uuid import UUID, uuid4, uuid5
 
 from pydantic import JsonValue
 
-from app.contracts.domain import ExecutionState as Execution, IntegrationState as Integration, Stage, Task
+from app.contracts.domain import ExecutionState as Execution, Harness, IntegrationState as Integration, Stage, Task
 from app.contracts.ports import VerificationResult
 from app.db import Attempt, Database, Run, UnitOfWork, WriteConflict
 from app.db.records import LocalCandidate, LocalOutput
@@ -275,13 +275,18 @@ class Scheduler:
             return _change(repos, task, "retry_ready", stage=Stage.BUILD, execution_state=Execution.READY,
                            blocker=None)
 
-    def control(self, project_id: UUID, task_id: UUID, action: Literal["pause", "resume", "cancel", "reassign"], *,
-                expected_version: int, owner_id: UUID | None = None) -> Task:
+    def control(self, project_id: UUID, task_id: UUID, action: Literal["pause", "resume", "cancel", "reassign", "set_harness"], *,
+                expected_version: int, owner_id: UUID | None = None, harness: Harness | None = None) -> Task:
         """Change a task with no live worker. Live controls require observed adapter state."""
         with self._database.transaction(project_id) as repos:
             task = _require_task(repos, task_id, expected_version)
             if _has_active_attempt(repos.attempts.for_task(task.id)):
                 raise SchedulerError("attempt_active", "Wait for the worker to confirm its state")
+            if action == "set_harness":
+                if (harness is None or task.stage not in ATTEMPT_STAGES or task.execution_state not in
+                        {Execution.READY, Execution.QUEUED, Execution.PAUSED, Execution.FAILED}):
+                    raise SchedulerError("invalid_transition", "Harness changes require an idle coding task")
+                return _change(repos, task, action, harness=harness, details={"harness": harness})
             allowed = {
                 "pause": {Execution.QUEUED, Execution.READY},
                 "resume": {Execution.PAUSED},

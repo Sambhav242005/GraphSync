@@ -237,3 +237,10 @@ p.inline-error { color: var(--danger); }
   .reassign-form { flex: 1 0 100%; }
   .reassign-form label { width: 100%; }
 }
+
+.card-execution { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+.card-harness { color: var(--muted); font: 12px/1.4 var(--font-mono); }
+.harness-row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 14px; }
+.harness-row label { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.harness-row select { min-width: 144px; min-height: 36px; }
+.harness-row > span { color: var(--muted); font-size: 12px; line-height: 1.5; }

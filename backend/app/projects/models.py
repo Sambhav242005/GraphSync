@@ -3,9 +3,9 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field, StringConstraints
+from pydantic import Field, StringConstraints, model_validator
 
-from app.contracts.domain import BranchRef, CommitSha, Contract, Positive, Project, RepoPath, Snapshot, Task, UtcTimestamp
+from app.contracts.domain import BranchRef, CommitSha, Contract, Harness, Positive, Project, RepoPath, Snapshot, Task, UtcTimestamp
 
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4_000)]
@@ -80,8 +80,17 @@ class RunRequest(VersionRequest):
 
 
 class TaskAction(VersionRequest):
-    action: Literal["pause", "resume", "cancel", "reassign", "retry"]
+    action: Literal["pause", "resume", "cancel", "reassign", "retry", "set_harness"]
+    harness: Harness | None = None
     snapshot_id: UUID
     ref: BranchRef
     commit_sha: CommitSha
     owner_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def check_harness(self):
+        if (self.action == "set_harness") != (self.harness is not None):
+            raise ValueError("Supply a harness only for set_harness")
+        if self.action == "set_harness" and self.owner_id is not None:
+            raise ValueError("Owner and harness changes are separate actions")
+        return self

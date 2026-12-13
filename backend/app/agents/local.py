@@ -1,5 +1,6 @@
 """Tool-free local inference and isolated Node and Python checks."""
 
+from contextlib import contextmanager
 from hashlib import sha256
 from http.client import HTTPConnection
 import json
@@ -25,12 +26,17 @@ class Replacement(BaseModel):
     replacement: str = Field(min_length=1, max_length=8192)
 
 
-def propose(model: str, title: str, acceptance: tuple[str, ...], source: str) -> Replacement:
+def prompt_for(model: str, title: str, acceptance: tuple[str, ...], source: str) -> str:
     if model not in MODELS:
         raise Blocked("Select a supported local model")
     prompt = json.dumps(dict(task=title, acceptance=acceptance, definition=source), ensure_ascii=False)
     if len(prompt.encode()) > 6000 or any(redact_excerpt(part)[1] for part in (title, *acceptance, source)):
         raise Blocked("Sensitive or oversized input")
+    return prompt
+
+
+def propose(model: str, title: str, acceptance: tuple[str, ...], source: str) -> Replacement:
+    prompt = prompt_for(model, title, acceptance, source)
     payload = json.dumps({
         "model": model, "stream": False, "format": Replacement.model_json_schema(),
         "options": {"temperature": 0, "num_predict": 1024, "num_ctx": 8192},
@@ -111,13 +117,19 @@ def check_suite(files: dict[str, str], tests: list[str]) -> dict:
     if any(redact_excerpt(text)[1] for text in files.values()):
         raise Blocked("Sensitive suite input")
     payload = json.dumps(dict(files=files, tests=tests, python=python), sort_keys=True).encode()
+    with local_docker() as docker:
+        return _run_check(docker, payload, python)
+
+
+@contextmanager
+def local_docker():
     endpoint = run(["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
                    capture_output=True, timeout=10, check=True).stdout.decode().strip()
     if not endpoint.startswith(("npipe:////./pipe/", "unix:///")):
         raise Blocked("Local Docker required")
     # An empty CLI configuration prevents automatic injection of user proxy credentials.
     with TemporaryDirectory(prefix="graphsync-docker-") as config:
-        return _run_check(["docker", "--config", config, "--host", endpoint], payload, python)
+        yield ["docker", "--config", config, "--host", endpoint]
 
 
 def _run_check(docker: list[str], payload: bytes, python: bool) -> dict:

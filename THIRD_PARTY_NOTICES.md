@@ -18,3 +18,5 @@ The bootstrap uses FastAPI, Pydantic, Uvicorn, Next.js and React. The pinned pac
 | [Google Gen AI SDK](https://pypi.org/project/google-genai/3.6.1/) (optional) | Apache-2.0 |
 | [MCP Python SDK](https://pypi.org/project/mcp/2.3.0/) (optional) | MIT |
 | [RTK v1.2.0](https://github.com/rtk-ai/rtk/blob/v1.2.0/DISCLAIMER.md) (external, optional) | Apache-2.0 CLI source. Upstream prebuilt binaries also contain the BUSL-1.1 engine. |
+| [Codex CLI 0.177.1](https://www.npmjs.com/package/@openai/codex/v/0.177.1) (optional local installation) | Apache-2.0 |
+| [OpenCode CLI 1.19.6](https://www.npmjs.com/package/opencode-ai/v/1.19.6) (optional local installation) | MIT |

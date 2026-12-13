@@ -95,7 +95,11 @@ class Project(Contract):
     policy_version: Positive
 
 
+Harness = Literal["ollama", "codex", "opencode"]
+
+
 class Task(Contract):
+    harness: Harness = "ollama"
     id: UUID
     project_id: UUID
     run_id: UUID | None = None

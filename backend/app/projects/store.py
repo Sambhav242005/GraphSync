@@ -89,3 +89,16 @@ class ProjectStore:
                VALUES (?, ?, ?, ?, ?, ?)""",
             (self._scope, str(plan.id), plan.version, key, str(run_id), str(snapshot_id)),
         )
+
+    def add_branch_input(self, run_id: UUID, ref: str, snapshot_id: UUID) -> None:
+        self._connection.execute(
+            "INSERT INTO run_branch_inputs(project_id, run_id, ref, snapshot_id) VALUES (?, ?, ?, ?)",
+            (self._scope, str(run_id), ref, str(snapshot_id)),
+        )
+
+    def branch_input(self, run_id: UUID, ref: str) -> UUID | None:
+        row = self._connection.execute(
+            "SELECT snapshot_id FROM run_branch_inputs WHERE project_id = ? AND run_id = ? AND ref = ?",
+            (self._scope, str(run_id), ref),
+        ).fetchone()
+        return UUID(row["snapshot_id"]) if row else None

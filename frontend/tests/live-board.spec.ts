@@ -144,6 +144,31 @@ test("loads a real project board and enforces revision, state, and action versio
     await inspector.getByRole("button", { name: "Resume task" }).click();
     await expect(featureCard).toContainText("ready");
     await expect(inspector).toContainText("Integration");
+    const harness = inspector.getByRole("combobox", { name: "Harness" });
+    await expect(harness).toHaveValue("ollama");
+    const invalid = await request.post(url, {
+      headers: { Origin: origin }, data: { ...scope, action: "set_harness", harness: "shell" },
+    });
+    expect(invalid.status()).toBe(422);
+    const denied = await request.post(url, {
+      headers: { Origin: "https://example.invalid" }, data: { ...scope, action: "set_harness", harness: "codex" },
+    });
+    expect(denied.status()).toBe(403);
+    await harness.selectOption("opencode");
+    await expect(featureCard).toContainText("OpenCode");
+    await selection.selectOption({ index: 0 });
+    await integrationCard.click();
+    await expect(harness).toHaveValue("ollama");
+    await harness.selectOption("codex");
+    await expect(integrationCard).toContainText("Codex");
+    await page.reload();
+    await expect(integrationCard).toContainText("Codex");
+    await selection.selectOption({ index: 1 });
+    await expect(featureCard).toContainText("OpenCode");
+    await featureCard.click();
+    await expect(harness).toHaveValue("opencode");
+    await harness.focus();
+    await expect(harness).toBeFocused();
     await page.screenshot({ path: resolve(evidence, "board-light.png"), fullPage: true });
     await page.getByRole("button", { name: "Switch to dark theme" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");

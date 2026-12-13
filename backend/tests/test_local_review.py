@@ -10,11 +10,11 @@ from pathlib import Path
 from subprocess import run
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
 from app.agents import workflow as operator
-from app.agents.dispatch import Job, PROVIDER, apply_proposal, dispatch, history, recover, _exclusive
+from app.agents.dispatch import Job, apply_proposal, dispatch, history, recover, _exclusive
 from app.scheduler import Scheduler, SchedulerError
 from app.contracts.ports import CommandResult, VerificationResult
 from app.agents.release import candidate_for, publish, verify
@@ -71,8 +71,8 @@ class LocalReview(unittest.TestCase):
         return operator.review(self.db, self.project, self.task, path, "add", TEST, "ministral-3:3b", confirm)
 
     def offline(self, code=0):
-        self.generate = self.enterContext(patch.object(operator, "propose", return_value=Replacement(
-            replacement="function add(a,b){return a+b;}")))
+        self.generate = Mock(return_value=Replacement(replacement="function add(a,b){return a+b;}"))
+        self.enterContext(patch.dict(operator.ADAPTERS, ollama=self.generate))
         self.enterContext(patch.object(operator, "check", return_value={"exit_code": code}))
 
     def jobs(self):
@@ -92,6 +92,71 @@ class LocalReview(unittest.TestCase):
                     for item in results]
         self.assertNotEqual(branches[0].branch_ref, branches[1].branch_ref)
         self.assertEqual(self.git("rev-parse", "HEAD"), self.scope.commit_sha)
+
+    def select_harness(self, job, harness):
+        task, scope = operator.ready(self.db, self.project, job.task)
+        return self.service.task_action(self.project, task.id, TaskAction(
+            **scope.model_dump(), expected_version=task.version, action="set_harness", harness=harness))
+
+    @unittest.skipUnless(os.getenv("GRAPHSYNC_HARNESS_SMOKE") == "1", "Pinned CLI images and Ollama opt-in")
+    def test_live_harness_selection(self):
+        jobs = self.jobs()
+        self.select_harness(jobs[0], "codex")
+        self.select_harness(jobs[1], "opencode")
+        results = dispatch(self.db, self.project, jobs, "ministral-3:3b")
+        self.assertEqual([item.get("harness") for item in results], ["codex", "opencode"], results)
+        for result in results:
+            reviewed = apply_proposal(self.db, self.project, UUID(result["attempt"]), lambda _: True)
+            self.assertTrue(reviewed.created)
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.scope.commit_sha)
+
+    def test_feature_dispatch_uses_run_branch_pin(self):
+        self.git("switch", "-c", "feature")
+        (self.root / PATH).write_text(SOURCE.replace("a - b", "a * b"))
+        self.git("commit", "-am", "Different definition")
+        self.git("switch", "main")
+        job = Job(uuid4(), PATH, "add", TEST)
+        plan = self.service.create_plan(self.project, PlanDraft(requirements="Math", tasks=(TaskDraft(
+            id=job.task, title="Fix addition", acceptance=("Sum a and b",),
+            target_ref="refs/heads/feature", planned_paths=(PATH, TEST)),)))
+        approved = self.service.approve_plan(self.project, plan.id, plan.version)
+        self.service.start_run(self.project, RunRequest(plan_id=plan.id, expected_version=approved.version), "feature")
+        self.select_harness(job, "codex")
+        self.offline()
+        adapter = Mock(return_value=Replacement(replacement="function add(a,b){return a+b;}"))
+        with patch.dict(operator.ADAPTERS, codex=adapter):
+            result = dispatch(self.db, self.project, [job], "ministral-3:3b")[0]
+        self.assertEqual(result.get("harness"), "codex", result)
+        self.assertIn("a * b", adapter.call_args.args[-1])
+        self.generate.assert_not_called()
+
+    def test_selected_adapter_and_active_lock(self):
+        job = Job(self.task, PATH, "add", TEST)
+        task = self.select_harness(job, "opencode")
+        self.assertEqual(task.harness, "opencode")
+        self.assertEqual(Scheduler(Database(self.db.path)).ready(self.project)[0].harness, "opencode")
+        self.offline()
+        adapter = Mock(return_value=Replacement(replacement="function add(a,b){return a+b;}"))
+        with patch.dict(operator.ADAPTERS, opencode=adapter):
+            result = dispatch(self.db, self.project, [job], "ministral-3:3b")[0]
+        adapter.assert_called_once()
+        self.generate.assert_not_called()
+        self.assertEqual(result.get("harness"), "opencode", result)
+        with self.db.read(self.project) as repos:
+            current = repos.tasks.get(self.task)
+        with self.assertRaises(SchedulerError):
+            Scheduler(self.db).control(self.project, self.task, "set_harness", harness="codex",
+                                       expected_version=current.version)
+
+    def test_unavailable_harness_does_not_fall_back(self):
+        job = Job(self.task, PATH, "add", TEST)
+        self.select_harness(job, "codex")
+        self.offline()
+        with patch.dict(operator.ADAPTERS, codex=Mock(side_effect=Blocked("Harness unavailable"))):
+            result = dispatch(self.db, self.project, [job], "ministral-3:3b", repair=True)[0]
+        self.assertIn("error", result)
+        self.generate.assert_not_called()
+        self.assertEqual([entry["state"] for entry in history(self.db, self.project)], ["failed"])
 
     def test_durable_concurrent_dispatch_and_review(self):
         self.offline()
@@ -129,7 +194,7 @@ class LocalReview(unittest.TestCase):
         scheduler = Scheduler(self.db)
         task = scheduler.ready(self.project)[0]
         _, attempt = scheduler.reserve_attempt(self.project, self.task, self.scope.id,
-                                               expected_version=task.version, provider=PROVIDER)
+                                               expected_version=task.version, provider="ollama-local-review")
         with _exclusive(self.db, self.task), self.assertRaises(Blocked):
             recover(self.db, self.project, attempt.id)
         failed = recover(self.db, self.project, attempt.id)

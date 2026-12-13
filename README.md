@@ -39,6 +39,23 @@ From **Source evidence**, show the exact excerpt and draft a bounded replacement
 
 Open **Project skills** to review committed `SKILL.md` files under `.agents/skills`, `.claude/skills`, `.codex/skills`, `.opencode/skills`, or `skills`. Each enabled selection is pinned to the reviewed content hash on that branch. A changed file needs a new review. Enabled skills are eligible for advisory ranking under the existing tool policy.
 
+## Choose a coding harness on the board
+
+Open a **live** task card and choose **Harness** in the task details. The card displays the saved choice. Existing tasks use **Ollama** directly. **Codex** and **OpenCode** start the selected CLI in an isolated Linux container on the next local review or dispatch. Selection is per task and persists across reloads. The selection does not start a job, change the owner or authorize a merge. A reserved attempt locks the choice until it ends.
+
+All three options use your local Ollama model. The CLI adapters run one proposal turn with no repository mount, host credentials, external network or tool grants. They do not use your hosted Codex subscription or OpenCode account. GraphSync validates the replacement and runs tests independently. Unavailable harnesses fail explicitly. There is no automatic switch to another provider.
+
+For the CLI options, install npm, a local Linux x86-64 Docker engine, and Ollama with `ministral-3:3b`. From `backend`, install the pinned harness image once. Installation needs access to the npm and Docker registries. Run this again when the pinned versions change.
+
+```powershell
+uv run --locked python -m app.agents.install_harnesses
+uv run --locked python -m app.agents list
+```
+
+Start or restart the local API to apply migration 010. Choose a harness and use the review or dispatch commands below. Use `app.agents history PROJECT_UUID` to see the harness and model used for each dispatched attempt. For a feature branch, start a fresh approved run with an existing local branch as the task target. The run pins that branch independently. Its output requires separate integration review. Feature runs started before migration 010 lack that pin.
+
+The optional `GRAPHSYNC_HARNESS_SMOKE=1` test runs both real CLIs and their sibling checks against disposable Git data with `uv run --locked python -B -m unittest tests.test_local_review.LocalReview.test_live_harness_selection -v`.
+
 ## Review a local coding proposal
 
 Start a plan in the local board. Choose a ready task on the integration branch with **both** the source and its sibling test listed as exact planned paths. Use a standalone Python module with a standard-library `test_*.py` unittest, or a JavaScript module with a `*.test.js`, `*.test.cjs` or `*.test.mjs` Node test. The test should import the module and assert the required behavior. Commit both files before starting the run.
@@ -56,7 +73,7 @@ The check runs only the two named files, with no package configuration or other 
 
 ## Dispatch, verify and integrate local tasks
 
-Start the local API from this revision first so it applies SQLite migration 009. Use a private workspace and a trusted local Docker engine. These commands run on the operator's machine. Hosted visitors cannot launch the dispatcher through the web API.
+Start the local API from this revision first so it applies the SQLite migrations. Use a private workspace and a trusted local Docker engine. These commands run on the operator's machine. Hosted visitors cannot launch the dispatcher through the web API.
 
 For the complete workflow, register a repository with an existing **dedicated** integration ref under `refs/heads/factory/integration/` that is not checked out. For example, create a separate local ref in the project with `git branch factory/integration/product HEAD` before registration. GraphSync cannot publish to `main` or a human checkout. The simpler review workflow above also works with a regular integration branch.
 

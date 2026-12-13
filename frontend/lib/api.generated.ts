@@ -1360,6 +1360,12 @@ export interface components {
         /** Task */
         Task: {
             /**
+             * Harness
+             * @default ollama
+             * @enum {string}
+             */
+            harness: "ollama" | "codex" | "opencode";
+            /**
              * Id
              * Format: uuid
              */
@@ -1420,7 +1426,9 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "pause" | "resume" | "cancel" | "reassign" | "retry";
+            action: "pause" | "resume" | "cancel" | "reassign" | "retry" | "set_harness";
+            /** Harness */
+            harness?: ("ollama" | "codex" | "opencode") | null;
             /**
              * Snapshot Id
              * Format: uuid

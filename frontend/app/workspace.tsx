@@ -547,6 +547,10 @@ function StreamNotice({ state, readStale, hasSnapshot, onReconnect }: {
   </div>;
 }
 
+const harnessLabels: Record<Task["harness"], string> = {
+  ollama: "Ollama", codex: "Codex", opencode: "OpenCode",
+};
+
 function TaskCard({ item, selected, mode, onSelect }: {
   item: BoardTask;
   selected: boolean;
@@ -558,7 +562,10 @@ function TaskCard({ item, selected, mode, onSelect }: {
     <button type="button" className="task-card" aria-pressed={selected} onClick={onSelect}>
       <span className="task-key">{key}<span aria-hidden="true">↗</span></span>
       <strong>{task.title}</strong>
-      <span className="task-state" data-state={task.execution_state}><span aria-hidden="true" />{task.execution_state}</span>
+      <span className="card-execution">
+        <span className="task-state" data-state={task.execution_state}><span aria-hidden="true" />{task.execution_state}</span>
+        {mode === "live" && <span className="card-harness">{harnessLabels[task.harness]}</span>}
+      </span>
       {mode === "live" && (task.owner_id || task.integration_state !== "pending") && <span className="task-meta">
         {task.owner_id && <span title={task.owner_id}>Owner {task.owner_id.slice(0, 8)}</span>}
         {task.integration_state !== "pending" && <span>Integration {task.integration_state}</span>}
@@ -614,7 +621,11 @@ function TaskActions({ task, snapshot, onUpdated, onConflict }: {
   const [message, setMessage] = useState<{ text: string; error: boolean }>();
   const actions = actionsByState[task.execution_state];
 
-  async function perform(action: TaskAction, ownerId?: string | null) {
+  const editableHarness = ["identify", "build", "optimize"].includes(task.stage)
+    && ["ready", "queued", "paused", "failed"].includes(task.execution_state)
+    && !(task.execution_state === "paused" && task.blocker);
+
+  async function perform(action: TaskAction, ownerId?: string | null, harness?: Task["harness"]) {
     setPending(true);
     setMessage(undefined);
     try {
@@ -625,12 +636,13 @@ function TaskActions({ task, snapshot, onUpdated, onConflict }: {
         ref: snapshot.ref,
         commit_sha: snapshot.commit_sha,
         ...(action === "reassign" && { owner_id: ownerId }),
+        ...(action === "set_harness" && { harness }),
       });
       if (updated.id !== task.id || updated.project_id !== task.project_id || updated.target_ref !== task.target_ref) {
         throw new WorkspaceError(409, "The action response did not match the selected task.");
       }
       onUpdated(updated);
-      setMessage({ text: "Task updated.", error: false });
+      setMessage({ text: harness ? `${harnessLabels[harness]} saved for this task.` : "Task updated.", error: false });
     } catch (reason) {
       if (reason instanceof WorkspaceError && reason.status === 409) onConflict();
       setMessage({ text: (reason as Error).message, error: true });
@@ -640,6 +652,18 @@ function TaskActions({ task, snapshot, onUpdated, onConflict }: {
   }
 
   return <div className="task-controls">
+    <div className="harness-row">
+      <label>Harness
+        <select value={task.harness} disabled={pending || !editableHarness}
+          aria-describedby="harness-detail"
+          onChange={(event) => void perform("set_harness", undefined, event.target.value as Task["harness"])}>
+          {Object.entries(harnessLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </select>
+      </label>
+      <span id="harness-detail">{editableHarness
+        ? "Saved per task for the next local dispatch. All harnesses use the local Ollama model."
+        : "Harness selection is locked at this stage."}</span>
+    </div>
     <div className="task-action-row">
       {actions.filter((action) => action !== "reassign").map((action) => (
         <button key={action} type="button" disabled={pending}

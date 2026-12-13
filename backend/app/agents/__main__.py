@@ -101,7 +101,7 @@ def main():
             for task in Scheduler(db).ready(project.id):
                 if task.run_id:
                     print(json.dumps(dict(project=str(project.id), task=str(task.id), ref=task.target_ref,
-                                          title=redact_excerpt(task.title)[0], paths=task.planned_paths)))
+                                          harness=task.harness, title=redact_excerpt(task.title)[0], paths=task.planned_paths)))
         return
     result = review(db, args.project, args.task, args.path, args.symbol, args.test, args.model, confirm)
     print(result.model_dump_json() if result else "No branch created.")

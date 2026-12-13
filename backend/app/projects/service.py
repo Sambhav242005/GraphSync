@@ -240,6 +240,15 @@ class ProjectService:
             if repos.snapshots.get(scope.id) is None:
                 repos.snapshots.add(scope)
             repos.runs.add(run)
+            # Pin existing feature inputs separately. A branch created later cannot silently become a run input.
+            extra_refs = {task.target_ref for task in tasks} - {project.integration_ref}
+            if extra_refs:
+                for head in git.local_branches():
+                    if head.ref in extra_refs:
+                        branch = _snapshot(repos, project_id, head.ref, head.commit_sha)
+                        if repos.snapshots.get(branch.id) is None:
+                            repos.snapshots.add(branch)
+                        repos.planning.add_branch_input(run.id, branch.ref, branch.id)
             created = register_tasks(repos, tasks)
             repos.planning.add_run_start(plan, key, run.id, scope.id)
             return StartedRun(
@@ -260,4 +269,5 @@ class ProjectService:
             return scheduler.retry(project_id, task_id, expected_version=request.expected_version)
         return scheduler.control(
             project_id, task_id, request.action, expected_version=request.expected_version, owner_id=request.owner_id,
+            harness=request.harness,
         )

@@ -57,7 +57,7 @@ function card(
     task: {
       id: `d1000000-0000-4000-8000-${String(number).padStart(12, "0")}`,
       project_id: source.project_id, target_ref: source.ref, run_id: null,
-      title, acceptance: [acceptance], planned_paths: [], dependency_ids: [], owner_id: null,
+      harness: "ollama", title, acceptance: [acceptance], planned_paths: [], dependency_ids: [], owner_id: null,
       stage, execution_state: state, integration_state: "pending", version: 1, blocker: null,
       ...overrides,
     },

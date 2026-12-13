@@ -19,10 +19,11 @@ from app.knowledge.source_edit import GraphSourceService
 from app.projects.service import ProjectService, _committed_snapshot
 from app.scheduler import Scheduler
 
+from .harnesses import ADAPTERS
 from .local import MODELS, Blocked, validate_pair
 from .workflow import generate, ready, show_patch
 
-PROVIDER = "ollama-local-review"
+PROVIDERS = {f"{name}-local-review": name for name in ADAPTERS}
 
 
 @dataclass(frozen=True)
@@ -62,7 +63,8 @@ def _run(db, project, job, model, repair):
                 raise Blocked("Unplanned input")
             ProjectService(db).board(project, scope.snapshot_id, scope.ref, scope.commit_sha)
             reserved, attempt = scheduler.reserve_attempt(
-                project, task.id, scope.snapshot_id, expected_version=task.version, provider=PROVIDER, model=model)
+                project, task.id, scope.snapshot_id, expected_version=task.version,
+                provider=f"{task.harness}-local-review", model=model)
             running = scheduler.record_attempt(project, task.id, attempt.id, State.RUNNING,
                                                expected_version=reserved.version)
             try:
@@ -85,7 +87,7 @@ def _run(db, project, job, model, repair):
             if result["exit_code"] == 0:
                 scheduler.record_attempt(project, task.id, attempt.id, State.PAUSED, expected_version=running.version,
                                          reason="Checked proposal awaiting local review")
-                return {"task": str(task.id), "attempt": str(attempt.id), "state": "paused",
+                return {"task": str(task.id), "harness": task.harness, "attempt": str(attempt.id), "state": "paused",
                         "preview_hash": preview.preview_hash, "evidence": summary["evidence_id"]}
             failed = scheduler.record_attempt(project, task.id, attempt.id, State.FAILED,
                                               expected_version=running.version, reason="Isolated proposal check failed")
@@ -128,12 +130,12 @@ def history(db, project):
             candidate = repos.merge_candidates.get(link.candidate_id)
             candidates.setdefault(link.attempt_id, []).append({"id": str(candidate.id), "state": candidate.state})
         for attempt in repos.attempts.list():
-            if attempt.provider == PROVIDER:
+            if attempt.provider in PROVIDERS:
                 entry = repos.local_proposals.get(attempt.id)
                 output = repos.local_outputs.get(attempt.id)
                 source = repos.snapshots.get(output.snapshot_id) if output else None
                 yield {"attempt": str(attempt.id), "task": str(attempt.task_id), "state": attempt.state,
-                       "model": attempt.model, "snapshot": str(attempt.snapshot_id),
+                       "harness": PROVIDERS[attempt.provider], "model": attempt.model, "snapshot": str(attempt.snapshot_id),
                        "preview_hash": entry.preview_hash if entry else None, "branch": source.ref if source else None,
                        "commit": source.commit_sha if source else None,
                        "candidates": candidates.get(attempt.id, [])}
@@ -141,7 +143,7 @@ def history(db, project):
 
 def _owned(repos, attempt_id):
     attempt = repos.attempts.get(attempt_id)
-    if not attempt or attempt.provider != PROVIDER:
+    if not attempt or attempt.provider not in PROVIDERS:
         raise Blocked("Unknown local attempt")
     return attempt
 

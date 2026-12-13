@@ -122,6 +122,8 @@ def candidate_for(db, project, attempt_id):
         repo, task, source, proposal = _load(db, project, attempt_id)
         if (task.stage, task.execution_state) != (Stage.OPTIMIZE, ExecutionState.COMPLETED):
             raise Blocked("Verify the branch first")
+        if task.target_ref != repo.integration_ref:
+            raise Blocked("Feature-branch inputs require separate integration review")
         if not repo.integration_ref.startswith("refs/heads/factory/integration/"):
             raise Blocked("Local publication requires a dedicated factory integration ref")
         _current(repo.repo_root, source)
