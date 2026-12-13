@@ -45,6 +45,7 @@ class LocalReview(unittest.TestCase):
                    cwd=self.root, env=env, check=True, capture_output=True, text=True, timeout=15).stdout.strip()
 
     def setUp(self):
+        self.enterContext(patch.dict(os.environ, GRAPHSYNC_SYSTEM1="local"))
         folder = Path(self.enterContext(TemporaryDirectory()))
         self.root = folder / "repo"
         self.root.mkdir()
@@ -183,6 +184,7 @@ class LocalReview(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("GRAPHSYNC_REPAIR_SMOKE") == "1", "Codex account and Docker opt-in")
     def test_live_repair_of_forced_failure(self):
+        os.environ["GRAPHSYNC_SYSTEM1"] = "codex"
         manifest = {"name": "math-board", "version": "1.0.0", "dependencies": {"is-number": "7.0.0"},
                     "scripts": {"build": "node --check math.js", "test": "node --test"}}
         (self.root / "package.json").write_text(json.dumps(manifest))
@@ -212,6 +214,11 @@ class LocalReview(unittest.TestCase):
                          expected_version=result.version, action="review", harness="codex"))
         self.assertGreaterEqual(review.repairs, 1)
         self.assertGreaterEqual(review.session_turns, 2)
+        self.assertIn("inventory", client.call_args_list[0].args[-1])
+        self.assertNotIn("inventory", client.call_args_list[1].args[-1])
+        self.assertEqual(review.routing[0].phase, "work")
+        self.assertEqual(review.routing[1].phase, "repair")
+        self.assertTrue(all(t.mode == "model" and t.model for t in review.routing), review.routing)
         session = client.call_args_list[0].kwargs["session"]
         self.assertTrue(all(call.kwargs["session"] is session for call in client.call_args_list))
         with self.db.read(self.project) as repos:
@@ -239,6 +246,8 @@ class LocalReview(unittest.TestCase):
         review = execute(self.db, self.project, self.task, HarnessCommand(**scope.model_dump(),
                          expected_version=result.version, action="review", harness="codex"))
         self.assertEqual(review.repairs, 2)
+        self.assertEqual([d.phase for d in review.routing], ["work", "repair", "repair"])
+        self.assertTrue(all(d.mode == "fallback" for d in review.routing))
         self.assertIn("a + b", review.patch)
         self.assertEqual(review.commands, ("npm test",))
         request = Conversation(**scope.model_dump(), selected=self.task,

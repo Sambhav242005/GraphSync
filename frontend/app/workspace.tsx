@@ -12,7 +12,7 @@ import {
   type Task, type TaskAction, type WorkspaceEvent, type WorkspaceMode, type WorkspaceProject,
 } from "@/lib/workspace";
 import { PlanWorkbench } from "./plans";
-import { BoardChat } from "./board-chat";
+import { BoardChat, RoutingInfo } from "./board-chat";
 import { Graph } from "./graph";
 import { Skills } from "./skills";
 
@@ -811,6 +811,7 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
       <strong>{current.test} · {current.model}</strong>
       {automatic && <span>Loaded skills · {current.skills.join(", ") || "None"}</span>}
       {current.session_turns > 0 && <span>Codex session · {current.session_turns} {current.session_turns === 1 ? "turn" : "turns"} · {current.source_reads} extra file reads</span>}
+      {current.routing?.map((trace, i) => <RoutingInfo key={i} trace={trace} />)}
       {automatic && <span>Automatic repairs · {current.repairs}</span>}
       {current.commands.length > 0 && <details open><summary>Build and test results</summary>
         {current.commands.map((step, i) => <div key={i}>Passed · <code>{step}</code></div>)}

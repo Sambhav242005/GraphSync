@@ -201,11 +201,15 @@ test("loads a real project board and enforces revision, state, and action versio
     expect(unsafe.status()).toBe(409);
     await page.route("**/api/workspace/projects/*/chat", route => route.fulfill({
       json: { message: "Confirm pause.", action: "pause", task_id: task.id, version: task.version,
-        title: task.title, acceptance: [], skills: [] },
+        title: task.title, acceptance: [], skills: [],
+        routing: { phase: "chat", mode: "fallback", model: null, reason: "provider_error", route: "board_action",
+          duration_ms: 30, context_count: 1, tools: [], skill_source: 'none', provider_tokens: null } },
     }));
     await panel.getByLabel("Message Codex").fill("Pause this task");
     await panel.getByText("Send", { exact: true }).click();
     await expect(panel.getByText("Confirm pause.")).toBeVisible();
+    await panel.getByText(/System 1 · local fallback/).click();
+    await expect(panel).toContainText("Used local rules · model unavailable");
     await expect(featureCard).toContainText("ready");
     await panel.getByText("Pause task", { exact: true }).click();
     await expect(panel.getByRole("alert")).toContainText(/version changed/i);
@@ -253,6 +257,7 @@ test("loads a real project board and enforces revision, state, and action versio
       await chat.getByText("Send", { exact: true }).click();
       await expect(chat.getByText("Approve and create task")).toBeVisible({ timeout: 70000 });
       await expect(chat).toContainText("skills/arithmetic/SKILL.md");
+      await expect(chat).toContainText(/System 1 · gpt-/);
       // Assert delivery separately in test_project_skills. Natural-language compliance varies.
       await page.screenshot({ path: resolve(evidence, "chat-dark.png") });
       await page.setViewportSize({ width: 390, height: 844 });
@@ -276,6 +281,8 @@ test("loads a real project board and enforces revision, state, and action versio
       await expect(inspector).toContainText("npm run build");
       await expect(inspector).toContainText("npm test");
       await expect(inspector).toContainText("Automatic repairs");
+      await inspector.getByText(/System 1 · gpt-/).first().click({ timeout: 10000 });
+      await expect(inspector.getByText(/Files prioritized/).first()).toBeVisible();
       await expect(inspector).toContainText(/Codex session · [1-9] turn/);
       await page.screenshot({ path: resolve(evidence, "board-review.png"), fullPage: true });
       await inspector.getByText("Commit to new branch").click();

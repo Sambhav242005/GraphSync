@@ -39,6 +39,7 @@ Beta body is never sent to a model.
 
 class SkillIntegrationTest(TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(os.environ, GRAPHSYNC_SYSTEM1="local"))
         folder = Path(self.enterContext(TemporaryDirectory()))
         self.repo = folder / "repo"
         self.repo.mkdir()

@@ -51,7 +51,15 @@ Codex uses the existing ChatGPT login of the desktop user running GraphSync. Use
 
 Chat sends up to 12 recent messages, branch card metadata, selected acceptance criteria, selected run status or check summaries and eligible project skills. Select a running or reviewed card to ask about progress, commands or repairs. Conversation history stays in the open board view and resets on reload or branch change. Codex can propose creation, pause, resume, retry, cancel, switching to Codex and starting repository work. Confirm each proposal in chat. The scheduler checks the task version and state again.
 
-In **Project skills**, enable a committed `SKILL.md` on the selected branch. Chat and repository runs include up to six unchanged enabled instructions in path order within 16 KiB. Oversized, sensitive and stale instructions are skipped. Look for **Loaded skills** after a reply or in the review. This confirms inclusion in context. A model can still ignore an instruction. These settings are separate from personal skills installed outside the project.
+In **Project skills**, enable a committed `SKILL.md` on the selected branch. System 1 ranks enabled skills for each request. GraphSync loads up to three relevant skills within 16 KiB. A question about enabled skills can include up to six. Oversized, sensitive and stale instructions are skipped. Look for **Loaded skills** after a reply or in the review. This confirms inclusion in context. A model can still ignore an instruction. These settings are separate from personal skills installed outside the project.
+
+### System 1 routing
+
+Open **System 1** below a chat reply or in **Review checked changes** to see the route, model, selection method and elapsed time. The review keeps decisions for the initial implementation and each repair. Token totals appear only when Codex reports them.
+
+The local board uses your existing Codex account for an additional low-effort classification request per chat message, repository attempt and repair. This consumes account quota and adds latency. The router picks a separate available model ending in `-mini` or `-luna` with low effort support. The default coding model handles answers and implementation. The router receives a bounded request, relevant skill names and descriptions, and task labels or eligible paths. Repair routing includes a short filtered diagnostic. Skill instructions and repository file bodies go only to the coding session.
+
+The router can prioritize files, suggest a strategy and narrow the tools offered to Codex. It cannot switch your harness, approve an action or change test results. If the router fails, abstains or has no compatible model, GraphSync identifies the local fallback. Set `GRAPHSYNC_SYSTEM1=local` on the backend to use local rules for every decision. Cloudflare ranking in Project skills remains a separate opt-in action.
 
 ### Repository execution limits
 

@@ -14,6 +14,7 @@ from app.projects.service import ProjectService
 from .dispatch import Job, _run, apply_proposal, recover
 from .harnesses import ACCOUNT_MODELS
 from .local import Blocked, validate_pair
+from .routing import RoutingTrace
 from .workflow import ready
 
 
@@ -50,6 +51,7 @@ class HarnessResult(Contract):
     repairs: int = 0
     session_turns: int = 0
     source_reads: int = 0
+    routing: tuple[RoutingTrace, ...] = ()
 
 
 def _targets(db, project, scope, task):
@@ -146,7 +148,8 @@ def execute(db, project, task_id, command: HarnessCommand, background=None) -> H
                            tests=getattr(preview, "tests", ()), commands=getattr(preview, "commands", ()),
                            repairs=getattr(preview, "repairs", 0),
                            session_turns=getattr(preview, "session_turns", 0),
-                           source_reads=getattr(preview, "source_reads", 0)))
+                           source_reads=getattr(preview, "source_reads", 0),
+                           routing=getattr(preview, "routing", ())))
         return HarnessResult(task=task, attempt_id=attempt.id, preview_hash=saved.preview_hash,
                              model=attempt.model, **details)
     if (attempt.id, saved.preview_hash) != (command.attempt_id, command.preview_hash):

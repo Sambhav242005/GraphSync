@@ -12,6 +12,26 @@ const labels = {
   cancel: "Cancel task", retry: "Retry task", codex: "Select Codex", run: "Run Codex on repository",
 };
 
+const fallbackReasons: Record<string, string> = {
+  provider_unconfigured: "local mode", provider_error: "model unavailable",
+  provider_invalid: "invalid model response", invalid_selection: "invalid selection",
+  codex_abstained: "model abstained", input_limit: "context limit",
+};
+
+export function RoutingInfo({ trace }: { trace: components["schemas"]["RoutingTrace"] }) {
+  const label = trace.mode === "model" ? trace.model : "local fallback";
+  const phase = trace.phase === "chat" ? "Chat" : trace.phase === "repair" ? "Repair" : "Implementation";
+  return <details className="routing-info">
+    <summary>System 1 · {label} · {trace.route.replaceAll("_", " ")}</summary>
+    <div>{phase} · {(trace.duration_ms / 1000).toFixed(2)} s</div>
+    {trace.provider_tokens != null && <div>Routing tokens reported by Codex · {trace.provider_tokens}</div>}
+    {trace.mode === "fallback" && <div>Used local rules · {fallbackReasons[trace.reason] || "no valid selection"}</div>}
+    <div>{trace.phase === "chat" ? "Tasks prioritized" : "Files prioritized"} · {trace.context_count}</div>
+    {trace.skill_source && trace.phase !== "repair" && <div>Skill selection · {trace.skill_source === "local" ? "local rules" : trace.skill_source}</div>}
+    {trace.phase === "work" && <div>Codex tools · {trace.tools.includes("read_source") ? "Read source" : "None"}</div>}
+  </details>;
+}
+
 export function BoardChat({ snapshot, selected, refresh }: {
   snapshot: Snapshot;
   selected?: Task;
@@ -20,6 +40,7 @@ export function BoardChat({ snapshot, selected, refresh }: {
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [reply, setReply] = useState<Reply>();
+  const [decisions, setDecisions] = useState<Record<number, Reply["routing"]>>({});
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -45,6 +66,7 @@ export function BoardChat({ snapshot, selected, refresh }: {
       const result = await boardChat(project, { ...scope, selected: selected?.id, messages: next.slice(-12) });
       setMessages([...next, { role: "assistant", text: result.message }]);
       setReply(result);
+      setDecisions(prev => ({ ...prev, [next.length]: result.routing }));
     } catch (reason) {
       setMessages(messages);
       setDraft(draft);
@@ -106,7 +128,7 @@ export function BoardChat({ snapshot, selected, refresh }: {
     }}>
       <header><strong>Codex</strong><span>{shortRef(snapshot.ref)}</span>
         <button type="button" disabled={busy} onClick={() => {
-          setMessages([]); setReply(undefined); setError(""); setDraft("");
+          setMessages([]); setDecisions({}); setReply(undefined); setError(""); setDraft("");
         }}>New chat</button>
         <button type="button" aria-label="Close board chat" onClick={() => setOpen(false)}>×</button>
       </header>
@@ -121,6 +143,7 @@ export function BoardChat({ snapshot, selected, refresh }: {
         </div>}
         {messages.map((m, i) => <div className="chat-entry" key={i} data-role={m.role}>
           <strong>{m.role === "user" ? "You" : "Codex"}</strong><p>{m.text}</p>
+          {decisions[i] && <RoutingInfo trace={decisions[i]} />}
         </div>)}
         {busy && <p role="status">Working…</p>}
         {reply && <small>Loaded skills · {reply.skills.join(", ") || "None"}</small>}
@@ -138,7 +161,7 @@ export function BoardChat({ snapshot, selected, refresh }: {
         {error && <p role="alert" className="inline-error">{error}</p>}
       </div>
       <form onSubmit={e => { e.preventDefault(); void send(); }}>
-        <small>Shares recent messages, branch tasks, selected run details and enabled skills with your Codex account.</small>
+        <small>System 1 and chat use your Codex account for messages, task details and relevant enabled skills.</small>
         {selected && <small>Selected · {selected.title} · {selected.execution_state}</small>}
         <textarea aria-label="Message Codex" placeholder="Message Codex…" rows={2} ref={input} value={draft}
           maxLength={4000} disabled={busy} onChange={e => setDraft(e.target.value)}

@@ -24,8 +24,8 @@ READ_TOOL = dict(type="function", name="read_source", description="Read a listed
 
 
 class _Server:
-    def __init__(self, executable, cwd, env, servers=()):
-        flags = [item for feature in DISABLED for item in ("--disable", feature)]
+    def __init__(self, executable, cwd, env, servers=(), *, disabled=DISABLED):
+        flags = [item for feature in disabled for item in ("--disable", feature)]
         for name in servers:
             if not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
                 raise Blocked("Cannot isolate configured Codex tools")
@@ -123,11 +123,14 @@ class _Server:
 class CodexSession(ExitStack):
     """Open lazily after checking the prompt. Never share a thread across attempts."""
 
-    def __init__(self):
+    def __init__(self, *, routing=False):
         super().__init__()
+        self.routing = routing
+        self.model = None
         self.thread_id = None
         self.read_source = None
         self.reads = 0
+        self.total_tokens = None
 
     def start(self, env, instructions):
         executable = shutil.which("codex.exe" if os.name == "nt" else "codex")
@@ -135,8 +138,9 @@ class CodexSession(ExitStack):
             raise Blocked("Install the native Codex client and sign in with ChatGPT.")
         cwd = self.enter_context(TemporaryDirectory())
         servers = ()
+        disabled = (*DISABLED, "code_mode_host") if self.routing else DISABLED
         for _ in range(2):
-            server = self.enter_context(_Server(executable, cwd, env, servers))
+            server = self.enter_context(_Server(executable, cwd, env, servers, disabled=disabled))
             config = server.request("config/read", {})["config"]
             servers = [name for name, spec in (config.get("mcp_servers") or {}).items()
                        if spec.get("enabled") is not False]
@@ -144,12 +148,22 @@ class CodexSession(ExitStack):
                 break
             server.close()
         if servers or config["web_search"] != "disabled" or any(
-                config["features"].get(key) is not False for key in DISABLED):
+                config["features"].get(key) is not False for key in disabled):
             raise Blocked("Codex could not isolate the session. Check the installed client version.")
         account = server.request("account/read", {}).get("account")
         if not account or account.get("type") != "chatgpt":
             raise Blocked("Sign in to Codex with ChatGPT on this computer")
+        options = {}
+        if self.routing:
+            models = server.request("model/list", {})["data"]
+            # A separate, low-effort model is required. Never silently bill the coding model.
+            options["model"] = next((m["model"] for m in models if not m["isDefault"]
+                                     and m["model"].endswith(("-mini", "-luna"))
+                                     and any(e["reasoningEffort"] == "low" for e in m["supportedReasoningEfforts"])), None)
+            if not options["model"] or self.read_source:
+                raise Blocked("No compatible restricted decision model")
         result = server.request("thread/start", dict(
+            **options,
             cwd=cwd, ephemeral=True, sandbox="read-only", approvalPolicy="never", modelProvider="openai",
             environments=[], baseInstructions=instructions, dynamicTools=[READ_TOOL] if self.read_source else [],
         ))
@@ -157,6 +171,9 @@ class CodexSession(ExitStack):
                 or result["approvalPolicy"] != "never" or result["modelProvider"] != "openai"
                 or result.get("instructionSources")):
             raise Blocked("Codex did not confirm restricted session settings.")
+        self.model = result["model"]
+        if self.routing and self.model != options["model"]:
+            raise Blocked("Codex changed the requested decision model")
         self.thread_id = str(UUID(result["thread"]["id"]))
         self.server = server
 
@@ -164,10 +181,11 @@ class CodexSession(ExitStack):
         if self.thread_id is None:
             self.start(env, instructions)
         result = self.server.request("turn/start", dict(
+            **({"effort": "low"} if self.routing else {}),
             threadId=self.thread_id, input=[dict(type="text", text=body)], outputSchema=schema,
         ))
         turn_id = result["turn"]["id"]
-        deadline = monotonic() + 180
+        deadline = monotonic() + (30 if self.routing else 180)
         answer = None
         while True:
             event = self.server.receive(deadline)
@@ -183,6 +201,12 @@ class CodexSession(ExitStack):
                 text = self.read_source(params["arguments"])
                 self.server.send({"id": event["id"], "result": {
                     "success": True, "contentItems": [{"type": "inputText", "text": text}]}})
+            elif current and method == "thread/tokenUsage/updated" and params.get("turnId") == turn_id:
+                usage = params.get("tokenUsage")
+                totals = usage.get("total") if isinstance(usage, dict) else None
+                count = totals.get("totalTokens") if isinstance(totals, dict) else None
+                if type(count) is int and 0 <= count < 2**53:
+                    self.total_tokens = count
             elif current and method == "item/completed" and params.get("turnId") == turn_id:
                 item = params["item"]
                 if item["type"] == "agentMessage" and item.get("phase") != "commentary":
@@ -192,6 +216,7 @@ class CodexSession(ExitStack):
             elif current and method == "turn/completed" and params["turn"]["id"] == turn_id:
                 if params["turn"]["status"] != "completed":
                     raise Blocked("Codex turn failed. Check sign-in, account limits and connectivity.")
-                if not isinstance(answer, str) or len(answer.encode()) > 65536:
+                limit = 1024 if self.routing else 65536
+                if not isinstance(answer, str) or len(answer.encode()) > limit:
                     raise Blocked("Codex returned no usable proposal")
                 return answer

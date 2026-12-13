@@ -45,6 +45,32 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.server.send.call_args.args[0], {"id": 7, "result": {
             "success": True, "contentItems": [{"type": "inputText", "text": "bounded file"}]}})
 
+    @patch("app.agents.session.shutil.which", return_value="codex")
+    @patch("app.agents.session._Server")
+    def test_routing_rejects_default_or_substituted_models(self, server, _):
+        client = server.return_value.__enter__.return_value
+        config = dict(features=dict.fromkeys((*DISABLED, "code_mode_host"), False), web_search="disabled")
+        for default in (True, False):
+            client.request.side_effect = [
+                {"config": config}, {"account": {"type": "chatgpt"}},
+                {"data": [dict(model="example-mini", isDefault=default,
+                               supportedReasoningEfforts=[dict(reasoningEffort="low")])]},
+                dict(sandbox=dict(type="readOnly", networkAccess=False), approvalPolicy="never",
+                     modelProvider="openai", model="different"),
+            ]
+            with CodexSession(routing=True) as session, self.assertRaises(Blocked):
+                session.start({}, "route")
+            self.assertEqual(client.request.call_args.args[0], "model/list" if default else "thread/start")
+        self.assertEqual(client.request.call_args.args[1]["dynamicTools"], [])
+
+    def test_usage_only_from_the_current_turn(self):
+        self.assertIsNone(self.session.total_tokens)
+        self.turn(self.event("thread/tokenUsage/updated", turnId="one", tokenUsage={"total": {"totalTokens": 127}}),
+                  self.event("thread/tokenUsage/updated", turnId="other", tokenUsage={"total": {"totalTokens": 1}}),
+                  self.event("item/completed", turnId="one", item=dict(type="agentMessage", text="answer")),
+                  self.event("turn/completed", turn=dict(id="one", status="completed")))
+        self.assertEqual(self.session.total_tokens, 127)
+
     def test_capabilities_are_not_granted_by_requests(self):
         for event in (self.tool(tool="shell"), self.tool(turnId="other"), self.tool(namespace="host"),
                       dict(self.tool(), method="item/commandExecution/requestApproval"),

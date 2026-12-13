@@ -520,6 +520,7 @@ export interface components {
             acceptance: string[];
             /** Skills */
             skills: string[];
+            routing: components["schemas"]["RoutingTrace"];
         };
         /** Conversation */
         Conversation: {
@@ -950,6 +951,11 @@ export interface components {
              * @default 0
              */
             source_reads: number;
+            /**
+             * Routing
+             * @default []
+             */
+            routing: components["schemas"]["RoutingTrace"][];
         };
         /** Health */
         Health: {
@@ -1203,6 +1209,38 @@ export interface components {
              * @default 0
              */
             request_count: number;
+        };
+        /** RoutingTrace */
+        RoutingTrace: {
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "chat" | "work" | "repair";
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "model" | "fallback";
+            /** Model */
+            model: string | null;
+            /** Reason */
+            reason: string;
+            /** Route */
+            route: string;
+            /** Duration Ms */
+            duration_ms: number;
+            /** Context Count */
+            context_count: number;
+            /** Tools */
+            tools: string[];
+            /**
+             * Skill Source
+             * @enum {string}
+             */
+            skill_source: "model" | "local" | "none";
+            /** Provider Tokens */
+            provider_tokens: number | null;
         };
         /** Run */
         Run: {
