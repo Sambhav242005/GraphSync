@@ -34,7 +34,12 @@ class ProjectStore:
         )
 
     def _decode(self, row: sqlite3.Row) -> Plan:
-        return Plan.model_validate({**dict(row), "draft": json.loads(row["draft"])})
+        draft = json.loads(row["draft"])
+        # Plans written before per-task harnesses were local-only. Do not reinterpret
+        # that historical approval as permission to send a task to a hosted account.
+        for task in draft["tasks"]:
+            task.setdefault("harness", "ollama")
+        return Plan.model_validate({**dict(row), "draft": draft})
 
     def _fields(self, plan: Plan) -> dict:
         fields = plan.model_dump(mode="json")

@@ -5,7 +5,6 @@ from dataclasses import dataclass, field
 from hashlib import sha256
 import io
 import json
-import os
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
@@ -17,7 +16,7 @@ from app.capabilities.read_source import ReadSourceArgs
 from app.cognition.redaction import redact_excerpt
 from app.ingestion.git_source import GitSource
 
-from .local import Blocked, local_docker
+from .local import Blocked, SetupBlocked, docker_environment, local_docker
 from .preview import DEVICES, capture, web_root
 from .verification import safe_output
 
@@ -28,10 +27,6 @@ _PUBLIC = re.compile(r"(?:@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]*", re.I)
 _VERSION = re.compile(r"[~^]?\d+(?:\.\d+){1,2}(?:-[a-z0-9.-]+)?", re.I)
 _PIN = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*(?:\[[a-zA-Z0-9_.,-]+\])?==[a-zA-Z0-9_.+-]+")
 _LOCK_URL = re.compile(r"https://registry\.npmjs\.org/(?:@[a-z0-9_.-]+/)?[a-z0-9_.-]+/-/[a-z0-9_.+-]+\.tgz", re.I)
-
-
-class SetupBlocked(Blocked):
-    """A source edit cannot correct an unavailable runner or unsupported manifest."""
 
 
 class CheckFailed(Blocked):
@@ -244,9 +239,7 @@ RUN node /tmp/install.cjs
 def provision(docker, plan):
     context = build_context(plan)
     tag = "graphsync-project:" + sha256(context).hexdigest()
-    env = {key: value for key, value in os.environ.items()
-           if key.upper() in {"PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT",
-                              "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG", "PROGRAMFILES"}}
+    env = docker_environment()
 
     def inspect():
         result = subprocess.run([*docker, "image", "inspect", "--format", "{{.Id}}", tag],
@@ -324,9 +317,9 @@ def run_project(files, plan, image, docker, *, trace=None, preview_only=False):
                                  "--security-opt=no-new-privileges", "--memory=4g", "--cpus=3", "--pids-limit=512",
                                  "--shm-size=512m", "--log-driver=none", "-e", "UV_OFFLINE=1",
                                  "-e", "npm_config_offline=true", "-e", "HOME=/tmp", "--entrypoint=node",
-                                 image, "-e", _RUN], input=payload, capture_output=True, timeout=600)
+                                 image, "-e", _RUN], input=payload, capture_output=True, timeout=600, env=docker_environment())
     except subprocess.TimeoutExpired:
-        subprocess.run([*docker, "rm", "-f", container], capture_output=True, timeout=12)
+        subprocess.run([*docker, "rm", "-f", container], capture_output=True, timeout=12, env=docker_environment())
         raise SetupBlocked("The isolated build and tests exceeded ten minutes.") from None
     if result.returncode or len(result.stdout) > 16_000_000:
         raise SetupBlocked("The isolated build container stopped. Check Docker resources.")

@@ -259,7 +259,7 @@ def execute(db, project, task_id, command: HarnessCommand, background=None) -> H
             _run(db, project, Job(task_id, target.path, target.symbol, target.test), model, False,
                  expected=(task, scope))
         except (OSError, SubprocessError):
-            raise Blocked("Check local Git, Docker and the node:22-bookworm test image.") from None
+            raise Blocked("Check local Git, Docker and access to the pinned test runner.") from None
         with db.read(project) as repos:
             return HarnessResult(task=repos.tasks.get(task_id))
 

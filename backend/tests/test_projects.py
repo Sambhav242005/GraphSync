@@ -300,6 +300,18 @@ class ProjectApiTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.git("symbolic-ref", "HEAD"), MAIN)
         self.assertEqual(self.git("rev-parse", "HEAD"), self.main_sha)
 
+    async def test_missing_harness_uses_codex_and_explicit_task_choice_survives(self):
+        status, project = await self.register()
+        self.assertEqual(status, 201)
+        path = f"{PROJECTS}/{project['id']}"
+        defaults, chosen = self.task(), self.task(harness="ollama")
+        run = await self.approved_run(path, self.draft(defaults, chosen), "codex-default")
+        expected = {defaults["id"]: "codex", chosen["id"]: "ollama"}
+        self.assertEqual({t["id"]: t["harness"] for t in run["tasks"]}, expected)
+        status, board = await self.board(path, run["integration_snapshot"])
+        self.assertEqual(status, 200)
+        self.assertEqual({t["id"]: t["harness"] for t in board["tasks"]}, expected)
+
     async def test_run_requires_approval_and_replays_concurrent_same_key(self):
         status, project = await self.register()
         self.assertEqual(status, 201, project)

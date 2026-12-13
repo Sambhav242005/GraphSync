@@ -36,6 +36,45 @@ class ProjectChecks(unittest.TestCase):
         self.assertEqual(env.get("PROGRAMFILES"), "WindowsPrograms")
         self.assertTrue({"GRAPHSYNC_API_TOKEN", "HTTPS_PROXY", "DOCKER_CONFIG"}.isdisjoint(env))
 
+    @patch("app.agents.local.run")
+    def test_fresh_standalone_runner_downloads_only_pinned_image_before_receiving_files(self, process):
+        from app.agents.local import check_suite
+        endpoint = SimpleNamespace(stdout=b"unix:///var/run/docker.sock")
+        identifier = "sha256:" + "f" * 64
+        present = SimpleNamespace(returncode=0, stdout=identifier.encode())
+        executed = SimpleNamespace(returncode=0, stdout=b"# pass 1\n", stderr=b"")
+        process.side_effect = [endpoint, SimpleNamespace(returncode=1, stdout=b""),
+                               SimpleNamespace(returncode=0), present, executed, endpoint, present, executed]
+        with patch.dict(os.environ, GRAPHSYNC_API_TOKEN="never-pass", HTTPS_PROXY="example.invalid"):
+            for _ in range(2):
+                result = check_suite({"math.test.js": "fixtureCode"}, ["math.test.js"])
+                self.assertEqual(result["image"], identifier)
+        pulls = [c for c in process.call_args_list if "pull" in c.args[0]]
+        self.assertEqual(len(pulls), 1)
+        self.assertRegex(pulls[0].args[0][-1], r"^node:22-bookworm@sha256:[0-9a-f]{64}$")
+        for call in process.call_args_list:
+            args = call.args[0]
+            self.assertNotIn("fixtureCode", str(args))
+            self.assertNotIn("GRAPHSYNC_API_TOKEN", call.kwargs["env"])
+            self.assertNotIn("HTTPS_PROXY", call.kwargs["env"])
+            if "run" in args:
+                self.assertIn("--network=none", args)
+                self.assertIn("--pull=never", args)
+                self.assertIn(identifier, args)
+                self.assertIn(b"fixtureCode", call.kwargs["input"])
+            else:
+                self.assertNotIn("input", call.kwargs)
+
+    @patch("app.agents.local.run")
+    def test_failed_standalone_pull_does_not_run_or_retry_unpinned_image(self, process):
+        from app.agents.local import check_suite
+        process.side_effect = [SimpleNamespace(stdout=b"unix:///var/run/docker.sock"),
+                               SimpleNamespace(returncode=1, stdout=b""), SimpleNamespace(returncode=1)]
+        with self.assertRaisesRegex(runner.SetupBlocked, "pinned"):
+            check_suite({"math.test.js": "fixtureCode"}, ["math.test.js"])
+        self.assertEqual(process.call_count, 3)
+        self.assertIn("pull", process.call_args.args[0])
+
     def test_setup_only_receives_metadata(self):
         plan = runner.discover(self.files)
         self.assertEqual([kind for _, kind, _ in plan.commands], ["build", "build", "test", "test"])

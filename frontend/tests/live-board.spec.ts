@@ -158,7 +158,8 @@ test("loads a real project board and enforces revision, state, and action versio
     await expect(featureCard).toContainText("ready");
     await expect(inspector).toContainText("Integration");
     const harness = inspector.getByRole("combobox", { name: "Harness" });
-    await expect(harness).toHaveValue("ollama");
+    await expect(harness).toHaveValue("codex");
+    await expect(harness.locator("option[value=opencode]")).toHaveCount(0);
     const invalid = await request.post(url, {
       headers: { Origin: origin }, data: { ...scope, action: "set_harness", harness: "shell" },
     });
@@ -167,19 +168,19 @@ test("loads a real project board and enforces revision, state, and action versio
       headers: { Origin: "https://example.invalid" }, data: { ...scope, action: "set_harness", harness: "codex" },
     });
     expect(denied.status()).toBe(403);
-    await harness.selectOption("opencode");
-    await expect(featureCard).toContainText("OpenCode");
+    await harness.selectOption("ollama");
+    await expect(featureCard).toContainText("Ollama");
     await selection.selectOption({ index: 0 });
     await integrationCard.click();
-    await expect(harness).toHaveValue("ollama");
-    await harness.selectOption("codex");
+    await expect(harness).toHaveValue("codex");
+    await expect(inspector).toContainText("signed-in Codex account");
     await expect(integrationCard).toContainText("Codex");
     await page.reload();
     await expect(integrationCard).toContainText("Codex");
     await selection.selectOption({ index: 1 });
-    await expect(featureCard).toContainText("OpenCode");
+    await expect(featureCard).toContainText("Ollama");
     await featureCard.click();
-    await expect(harness).toHaveValue("opencode");
+    await expect(harness).toHaveValue("ollama");
     const queue = page.getByRole("region", { name: "Codex worker queue" });
     const workerEndpoint = '/api/workspace/projects/' + project.id + '/workers';
     expect((await request.post(workerEndpoint, { headers: { Origin: "https://example.invalid" },
@@ -220,9 +221,10 @@ test("loads a real project board and enforces revision, state, and action versio
       data: { ...scope, action: "run", harness: "opencode" } })).status()).toBe(403);
     expect((await request.post(endpoint, { headers: { Origin: origin },
       data: { ...scope, action: "run", harness: "opencode" } })).status()).toBe(409);
-    await inspector.getByRole("button", { name: "Prepare OpenCode run" }).click();
-    await expect(inspector.getByText("Run OpenCode", { exact: true })).toBeVisible({ timeout: 20000 });
-    await expect(inspector).toContainText("math.test.cjs");
+    await expect(inspector).toContainText("Single-file review");
+    await harness.selectOption("codex");
+    await expect(featureCard).toContainText("Codex");
+    await expect(inspector.getByRole("button", { name:"Run Codex on repository" })).toBeVisible();
     await harness.focus();
     await expect(harness).toBeFocused();
     await page.screenshot({ path: resolve(evidence, "board-light.png"), fullPage: true });

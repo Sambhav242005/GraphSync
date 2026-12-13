@@ -44,7 +44,7 @@ class Board(Contract):
 
 
 class TaskDraft(Contract):
-    harness: Harness = "ollama"
+    harness: Harness = "codex"
     id: UUID
     title: Title
     acceptance: Annotated[tuple[Text, ...], Field(min_length=1, max_length=100)]

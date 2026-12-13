@@ -2565,7 +2565,7 @@ export interface components {
         Task: {
             /**
              * Harness
-             * @default ollama
+             * @default codex
              * @enum {string}
              */
             harness: "ollama" | "codex" | "opencode";
@@ -2649,7 +2649,7 @@ export interface components {
         TaskDraft: {
             /**
              * Harness
-             * @default ollama
+             * @default codex
              * @enum {string}
              */
             harness: "ollama" | "codex" | "opencode";

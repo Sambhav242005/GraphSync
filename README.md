@@ -50,7 +50,7 @@ Open **Project skills** to review committed `SKILL.md` files under `.agents/skil
 ## Run Codex from the local Kanban board
 
 1. Open the project board and select the branch. Use **Chat with Codex** to ask a question or create a task. For example, ask “Create a task to fix rounding in the invoice total and add a regression test.” Check the proposed title and acceptance criteria and choose **Create and run** to start immediately or **Approve and create task** to queue it for later. You can also use **Plans** and leave planned paths empty.
-2. To start an existing task, open a ready coding task. Select **Codex** and click **Run Codex on repository**. The task runs in the background on its pinned commit. You can leave the card and come back. Only use this with repositories you are authorized to share with the provider.
+2. New tasks default to your signed-in Codex account, including tasks created via the API without a harness. To start an existing task, open a ready coding task. Select **Codex** and click **Run Codex on repository**. The task runs in the background on its pinned commit. You can leave the card and come back. Only use this with repositories you are authorized to share with the provider.
 3. Select **Review checked changes**. Inspect every changed file, the tests and the skills included in the request. **Reject proposal** leaves Git unchanged. **Commit to new branch** creates a local review branch, then GraphSync checks the committed revision. If branch verification was interrupted, use **Retry branch verification**.
 4. For a dedicated integration branch choose **Review local merge**. Check the destination, revision and diff, then choose **Approve local merge**. GraphSync verifies the candidate, updates only the dedicated local target and refreshes the board. A target advanced through approved GraphSync merges gets a fresh candidate and a new approval. Changes made outside that history require a new task on the new revision. No remote is updated.
 
@@ -58,7 +58,7 @@ On restart the local server checks for interrupted runs. A saved proposal return
 
 When a dependency merges, start the newly ready task on the updated dedicated branch. GraphSync accepts a changed input only through a chain of approved local merges and records the exact revision used by the new attempt. Existing attempts keep their original inputs.
 
-Codex uses the existing ChatGPT login of the desktop user running GraphSync. Use a native Codex client on PATH with App Server stdio and dynamic tool support (tested with 0.177.4). Sign in once. Start Docker with Linux containers and BuildKit enabled. GraphSync prepares the project runner automatically. Standalone tests without a package manifest use the local `node:22-bookworm` image. No Ollama service is involved in Codex runs. Hosted deployments cannot access the local worker. Provider quotas and retention apply.
+Codex uses the existing ChatGPT login of the desktop user running GraphSync. Use a native Codex client on PATH with App Server stdio and dynamic tool support (tested with 0.177.4). Sign in once. Start Docker with Linux containers and BuildKit enabled. GraphSync prepares the project runner automatically. Standalone tests without a package manifest use the same pinned Node 22 image as the project runner. GraphSync downloads it from the public registry when missing, before receiving any repository files. No Ollama service is involved in Codex runs. Hosted deployments cannot access the local worker. Provider quotas and retention apply.
 
 ### Schedule parallel Codex work
 
@@ -125,7 +125,7 @@ For optional live testing, set `GRAPHSYNC_CODEX_SMOKE=1` for the live board Play
 
 Start a plan in the local board. Choose a ready task on the integration branch with **both** the source and its sibling test listed as exact planned paths. Use a standalone Python module with a standard-library `test_*.py` unittest, or a JavaScript module with a `*.test.js`, `*.test.cjs` or `*.test.mjs` Node test. The test should import the module and assert the required behavior. Commit both files before starting the run.
 
-For the Ollama option only, use a trusted service on loopback port 11434 with `ministral-3:3b` installed. All choices need a local Linux Docker engine with the official `node:22-bookworm` image already present. The checker uses the image's Node or system Python 3.11. It installs no dependencies and has no network access. From `backend`, list ready tasks and substitute the printed IDs and your actual paths and symbol in the example.
+For the Ollama option only, use a trusted service on loopback port 11434 with `ministral-3:3b` installed. All choices need a local Linux Docker engine. The pinned Node 22 image is prepared on first use. The checker uses the image's Node or system Python 3.11. It installs no dependencies and has no network access. From `backend`, list ready tasks and substitute the printed IDs and your actual paths and symbol in the example.
 
 ```powershell
 uv run --locked python -m app.agents list

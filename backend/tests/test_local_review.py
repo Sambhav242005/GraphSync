@@ -67,7 +67,7 @@ class LocalReview(unittest.TestCase):
         self.task = uuid4()
         plan = self.service.create_plan(self.project, PlanDraft(requirements="Math", tasks=(TaskDraft(
             id=self.task, title="Fix addition", acceptance=("Return the sum of a and b",),
-            planned_paths=(PATH, TEST)),)))
+            harness="ollama", planned_paths=(PATH, TEST)),)))
         approved = self.service.approve_plan(self.project, plan.id, plan.version)
         started, _ = self.service.start_run(self.project, RunRequest(
             plan_id=plan.id, expected_version=approved.version), "review")
@@ -87,7 +87,7 @@ class LocalReview(unittest.TestCase):
         task = uuid4()
         plan = self.service.create_plan(self.project, PlanDraft(requirements="More math", tasks=(TaskDraft(
             id=task, title="Rename add parameters", acceptance=("Rename parameters a and b to left and right. Return their sum.",),
-            planned_paths=("extra.js", "extra.test.cjs")),)))
+            harness="ollama", planned_paths=("extra.js", "extra.test.cjs")),)))
         approved = self.service.approve_plan(self.project, plan.id, plan.version)
         self.service.start_run(self.project, RunRequest(plan_id=plan.id, expected_version=approved.version), "second")
         return [Job(self.task, PATH, "add", TEST), Job(task, "extra.js", "add", "extra.test.cjs")]
@@ -1335,7 +1335,7 @@ class LocalReview(unittest.TestCase):
         task = uuid4()
         plan = service.create_plan(project, PlanDraft(requirements="Math", tasks=(TaskDraft(
             id=task, title="Fix addition", acceptance=("Return the sum of a and b",),
-            planned_paths=(PATH, TEST)),)))
+            harness="ollama", planned_paths=(PATH, TEST)),)))
         approved = service.approve_plan(project, plan.id, plan.version)
         service.start_run(project, RunRequest(plan_id=plan.id, expected_version=approved.version), "managed")
         result = dispatch(db, project, [Job(task, PATH, "add", TEST)], "ministral-3:3b")[0]

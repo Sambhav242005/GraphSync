@@ -4,8 +4,11 @@ from contextlib import contextmanager
 from hashlib import sha256
 from http.client import HTTPConnection
 import json
+import os
+from pathlib import Path
 import re
-from subprocess import run, TimeoutExpired
+from subprocess import run, SubprocessError, TimeoutExpired
+from threading import Lock
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
@@ -19,6 +22,10 @@ MODELS = frozenset({"ministral-3:3b", "granite4.1:3b", "qwen3.5:2b"})
 
 class Blocked(ValueError):
     pass
+
+
+class SetupBlocked(Blocked):
+    """A source edit cannot correct an unavailable runner or unsupported manifest."""
 
 
 class Replacement(BaseModel):
@@ -128,22 +135,66 @@ def check_suite(files: dict[str, str], tests: list[str]) -> dict:
         return _run_check(docker, payload, python)
 
 
+def docker_environment():
+    return {key: value for key, value in os.environ.items()
+            if key.upper() in {"PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT",
+                               "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG", "PROGRAMFILES"}}
+
+
 @contextmanager
 def local_docker():
-    endpoint = run(["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
-                   capture_output=True, timeout=10, check=True).stdout.decode().strip()
+    # Preserve the operator's endpoint selection only for discovery. Remote engines
+    # must fail closed instead of silently switching to the default context.
+    env = docker_environment()
+    env.update({k: v for k, v in os.environ.items() if k.upper() in {"DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG"}})
+    try:
+        endpoint = run(["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
+                       capture_output=True, timeout=10, check=True, env=env).stdout.decode().strip()
+    except (OSError, UnicodeError, SubprocessError):
+        raise SetupBlocked("Start Docker with a local Linux engine, then retry.") from None
     if not endpoint.startswith(("npipe:////./pipe/", "unix:///")):
-        raise Blocked("Local Docker required")
+        raise SetupBlocked("Local Docker required")
     # An empty CLI configuration prevents automatic injection of user proxy credentials.
     with TemporaryDirectory(prefix="graphsync-docker-") as config:
         yield ["docker", "--config", config, "--host", endpoint]
 
 
+_standalone_setup = Lock()
+
+
+def _standalone_image(docker, env):
+    # Share the distribution pin with the project runner. Never resolve a tag alone.
+    source = Path(__file__).with_name("runner.Dockerfile").read_text(encoding="utf8")
+    pin = re.search(r"^FROM (node:22-bookworm@sha256:[0-9a-f]{64}) AS base$", source, re.M)
+    if not pin:
+        raise SetupBlocked("The pinned standalone test runner is unavailable. Check the GraphSync installation.")
+    name = pin[1]
+
+    def inspect():
+        result = run([*docker, "image", "inspect", name, "--format", "{{.Id}}"],
+                     capture_output=True, timeout=15, env=env)
+        if result.returncode:
+            return None
+        identifier = result.stdout.decode().strip()
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", identifier):
+            raise SetupBlocked("Docker returned an invalid test image identifier.")
+        return identifier
+
+    try:
+        with _standalone_setup:
+            if image := inspect():
+                return image
+            pull = run([*docker, "pull", name], capture_output=True, timeout=360, env=env)
+            if not pull.returncode and (image := inspect()):
+                return image
+    except (OSError, SubprocessError, UnicodeError):
+        pass
+    raise SetupBlocked("Could not prepare the pinned test image. Check Docker and public registry access.")
+
+
 def _run_check(docker: list[str], payload: bytes, python: bool) -> dict:
-    image = run([*docker, "image", "inspect", "node:22-bookworm", "--format", "{{.Id}}"],
-                capture_output=True, timeout=10, check=True).stdout.decode().strip()
-    if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
-        raise Blocked("Missing local Node image")
+    env = docker_environment()
+    image = _standalone_image(docker, env)
     container = "graphsync-check-" + uuid4().hex
     try:
         result = run([*docker, "run", "--rm", "--pull=never", "-i", "--name", container,
@@ -151,9 +202,9 @@ def _run_check(docker: list[str], payload: bytes, python: bool) -> dict:
                       "--user=1000:1000", "--memory=256m", "--pids-limit=48", "--cpus=1", "--log-driver=none",
                       "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777", "-w", "/tmp",
                       "--entrypoint=/usr/local/bin/node", image, "-e", _BOOT],
-                     input=payload, capture_output=True, timeout=35)
+                     input=payload, capture_output=True, timeout=35, env=env)
     except (TimeoutExpired, KeyboardInterrupt):
-        run([*docker, "rm", "-f", container], capture_output=True, timeout=10)
+        run([*docker, "rm", "-f", container], capture_output=True, timeout=10, env=env)
         raise
     # A successful unittest invocation with no discovered coverage cannot authorize publication.
     if result.returncode == 0:

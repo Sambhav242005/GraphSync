@@ -99,7 +99,7 @@ Harness = Literal["ollama", "codex", "opencode"]
 
 
 class Task(Contract):
-    harness: Harness = "ollama"
+    harness: Harness = "codex"
     id: UUID
     project_id: UUID
     run_id: UUID | None = None

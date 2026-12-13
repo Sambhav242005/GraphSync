@@ -612,7 +612,7 @@ function StreamNotice({ state, readStale, hasSnapshot, onReconnect }: {
 }
 
 const harnessLabels: Record<Task["harness"], string> = {
-  ollama: "Ollama", codex: "Codex", opencode: "OpenCode",
+  codex: "Codex", ollama: "Ollama", opencode: "OpenCode",
 };
 
 function TaskCard({ item, selected, mode, onSelect }: {
@@ -724,11 +724,16 @@ function TaskActions({ task, snapshot, pendingPeer, onUpdated, onConflict }: {
         <select value={task.harness} disabled={pending || !editableHarness}
           aria-describedby="harness-detail"
           onChange={(event) => void perform("set_harness", undefined, event.target.value as Task["harness"])}>
-          {Object.entries(harnessLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          <option value="codex">Codex</option>
+          <optgroup label="Single-file review">
+            <option value="ollama">Ollama</option>
+            {task.harness === "opencode" && <option value="opencode">OpenCode</option>}
+          </optgroup>
         </select>
       </label>
       <span id="harness-detail">{editableHarness
-        ? "Saved for this task. Codex and OpenCode use your local sign-ins."
+        ? task.harness === "codex" ? "Uses your signed-in Codex account for repository work."
+          : "Single-file review needs a planned file and test. Choose Codex for repository work."
         : "Harness selection is locked at this stage."}</span>
     </div>
     <HarnessPanel key={task.id + snapshot.id + task.harness} task={task} snapshot={snapshot} pendingPeer={pendingPeer}
