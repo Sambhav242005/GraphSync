@@ -211,6 +211,8 @@ main:focus { outline: none; }
 .registration-form { display: grid; gap: 10px; margin: 12px 0 0; padding: 0; border: 0; min-width: 0; }
 .registration-form .registration-hint { margin: -4px 0 0; font-size: 12px; overflow-wrap: anywhere; }
 .registration-form button { justify-self: start; }
+.registration-form .managed-integration { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.registration-form .managed-integration input { width: 17px; height: 17px; min-height: 0; flex: none; }
 .task-controls { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
 .task-action-row, .reassign-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
 .task-controls button { min-height: 36px; }

@@ -29,7 +29,7 @@ test("validates GitHub imports, displays a clone failure and opens the imported 
     expect(registered.status(), await registered.text()).toBe(201);
     const project: components["schemas"]["Project"] = await registered.json();
 
-    const forbidden: CloneInput = { github_url: "https://example.invalid/owner/repo", goal: "Inspect the app." };
+    const forbidden: CloneInput = { managed_integration: false, github_url: "https://example.invalid/owner/repo", goal: "Inspect the app." };
     const unauthenticated = await request.post(`${api}/clone`, { data: forbidden });
     expect(unauthenticated.status()).toBe(401);
     const crossOrigin = await request.post(cloneRoute, {
@@ -87,7 +87,7 @@ test("validates GitHub imports, displays a clone failure and opens the imported 
     releaseFailure();
     await expect(alert).toContainText("The GitHub repository could not be cloned.");
     expect(sent[0]).toEqual({
-      github_url: "https://github.com/octocat/Hello-World", goal: "Inspect the imported app.", integration_ref: null,
+      managed_integration: false, github_url: "https://github.com/octocat/Hello-World", goal: "Inspect the imported app.", integration_ref: null,
     });
 
     await page.getByRole("button", { name: "Switch to dark theme" }).click();
@@ -105,7 +105,7 @@ test("validates GitHub imports, displays a clone failure and opens the imported 
     await expect(page.getByRole("heading", { level: 1, name: "Task board" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Knowledge graph" })).toBeVisible();
     expect(sent[1]).toEqual({
-      github_url: publicUrl, goal: "Inspect the imported app.", integration_ref: "refs/heads/main",
+      managed_integration: false, github_url: publicUrl, goal: "Inspect the imported app.", integration_ref: "refs/heads/main",
     });
   } finally {
     releaseFailure();

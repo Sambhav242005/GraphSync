@@ -93,7 +93,10 @@ class ProjectService:
     def clone(self, request: ProjectClone) -> Registration:
         try:
             with self._cloner.checkout(request.github_url, request.integration_ref) as (path, ref):
-                return self.register(ProjectRegistration(repo_root=str(path), integration_ref=ref, goal=request.goal))
+                return self.register(ProjectRegistration(
+                    repo_root=str(path), integration_ref=ref, goal=request.goal,
+                    managed_integration=request.managed_integration,
+                ))
         except CloneError as error:
             raise ProjectError(error.code, str(error), status=error.status) from None
 
@@ -121,8 +124,14 @@ class ProjectService:
                 if (known.integration_ref, known.goal) != (request.integration_ref, request.goal):
                     raise ProjectError("project_exists", "This repository already has a registered project")
                 return Registration(known, False)
+            target = request.integration_ref
+            if request.managed_integration:
+                try:
+                    target = git.create_integration(project_id, sha)
+                except (OSError, ValueError):
+                    raise ProjectError("integration_unavailable", "Cannot create a dedicated integration branch.") from None
             project = Project(
-                id=project_id, repo_root=str(git.root), integration_ref=request.integration_ref,
+                id=project_id, repo_root=str(git.root), integration_ref=target,
                 goal=request.goal, policy_version=1,
             )
             repos.projects.add(project)

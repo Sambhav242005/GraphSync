@@ -12,12 +12,14 @@ Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 
 
 class ProjectRegistration(Contract):
+    managed_integration: bool = False
     repo_root: Annotated[str, Field(min_length=1, max_length=4_096)]
     integration_ref: BranchRef
     goal: Text
 
 
 class ProjectClone(Contract):
+    managed_integration: bool = False
     github_url: Annotated[str, Field(min_length=1, max_length=512)]
     goal: Text
     integration_ref: BranchRef | None = None

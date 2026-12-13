@@ -6,7 +6,8 @@ from subprocess import SubprocessError
 from typing import Literal
 from uuid import UUID
 
-from app.contracts.domain import Contract, Harness, Positive, RepoPath, Task
+from app.workspace.git import GitError
+from app.contracts.domain import CommitSha, Contract, Harness, Positive, RepoPath, Task
 from app.knowledge.graph import GraphService
 from app.knowledge.graph_types import IndexGraphRequest
 from app.projects.service import ProjectService
@@ -25,12 +26,15 @@ class Target(Contract):
 
 
 class HarnessCommand(IndexGraphRequest):
-    action: Literal["options", "run", "review", "approve", "reject", "repository", "recover", "output"]
+    action: Literal["options", "run", "review", "approve", "reject", "repository", "recover", "output",
+                    "verify", "candidate", "merge"]
     expected_version: Positive
     harness: Harness
     target: Target | None = None
     attempt_id: UUID | None = None
     preview_hash: str | None = None
+    candidate_id: UUID | None = None
+    candidate_sha: CommitSha | None = None
 
 
 class HarnessResult(Contract):
@@ -47,6 +51,9 @@ class HarnessResult(Contract):
     commit: str | None = None
     verification: str | None = None
     progress: str | None = None
+    managed_target: str | None = None
+    candidate_id: UUID | None = None
+    candidate_sha: CommitSha | None = None
     commands: tuple[str, ...] = ()
     repairs: int = 0
     session_turns: int = 0
@@ -83,6 +90,57 @@ def _targets(db, project, scope, task):
     return tuple(choices)
 
 
+def _integration(db, task, scope, command):
+    from .release import _diff, candidate_for, publish, verify
+    from .repository import _policy
+    project = task.project_id
+    with db.read(project) as repos:
+        repo = repos.projects.get()
+        attempt = max(repos.attempts.for_task(task.id), key=lambda a: (a.created_at, a.id), default=None)
+        if not attempt or attempt.provider != "codex-repository" or attempt.state != "completed":
+            if command.action == "output":
+                return HarnessResult(task=task)
+            raise Blocked("No approved repository changes for this task.")
+        output = repos.local_outputs.get(attempt.id)
+        source = repos.snapshots.get(output.snapshot_id) if output else None
+        if not source:
+            raise Blocked("The reviewed output is unavailable.")
+        managed = repo.integration_ref == scope.ref and scope.ref.startswith("refs/heads/factory/integration/")
+        if command.action != "output":
+            _policy(repos, task)
+            if command.attempt_id != attempt.id:
+                raise Blocked("Review the current branch before continuing.")
+            if scope.snapshot_id != attempt.snapshot_id:
+                raise Blocked("The target moved since this run. Run a new task against its current revision.")
+        if command.action in ("candidate", "merge") and not managed:
+            raise Blocked("Only the dedicated project integration branch can be updated.")
+        if command.action == "merge":
+            link = repos.local_candidates.latest(attempt.id)
+            candidate = repos.merge_candidates.get(link.candidate_id) if link else None
+            if (not candidate or not command.candidate_sha or
+                    (candidate.id, candidate.candidate_sha, candidate.expected_target_sha, candidate.source_sha)
+                    != (command.candidate_id, command.candidate_sha, scope.commit_sha, source.commit_sha)):
+                raise Blocked("Review this task's exact merge candidate before approval.")
+    details = {}
+    if command.action == "verify":
+        verify(db, project, attempt.id, expected=task)
+    elif command.action == "candidate":
+        candidate = candidate_for(db, project, attempt.id, expected=task, target_sha=scope.commit_sha)
+        if candidate.state in ("verified", "approved"):
+            with db.read(project) as repos:
+                proposal = repos.local_proposals.get(attempt.id)
+            details.update(candidate_id=candidate.id, candidate_sha=candidate.candidate_sha,
+                           patch="\n".join(_diff(db, repo, proposal, candidate)))
+    elif command.action == "merge":
+        publish(db, project, command.candidate_id, scope.ref, lambda sha: sha == command.candidate_sha, expected=task)
+    with db.read(project) as repos:
+        updated = repos.tasks.get(task.id)
+    verified = updated.stage in ("optimize", "done") and updated.execution_state == "completed"
+    return HarnessResult(task=updated, branch=source.ref, commit=source.commit_sha, attempt_id=attempt.id,
+                         managed_target=scope.ref if managed else None,
+                         verification="Branch tests passed." if verified else "Branch verification pending.", **details)
+
+
 def execute(db, project, task_id, command: HarnessCommand, background=None) -> HarnessResult:
     board = ProjectService(db).board(project, command.snapshot_id, command.ref, command.commit_sha)
     task = next((item for item in board.tasks if item.id == task_id), None)
@@ -92,23 +150,14 @@ def execute(db, project, task_id, command: HarnessCommand, background=None) -> H
     if command.action == "repository":
         from .repository import start
         return HarnessResult(task=start(db, task, scope, background))
-    if command.action == "output":
-        if task.execution_state == "running":
+    if command.action in ("output", "verify", "candidate", "merge"):
+        if command.action == "output" and task.execution_state == "running":
             from .repository import progress_for
             return HarnessResult(task=task, progress=progress_for(project, task.id))
-        with db.read(project) as repos:
-            attempts = [a for a in repos.attempts.for_task(task.id) if a.snapshot_id == scope.snapshot_id
-                        and a.provider == "codex-repository" and a.state == "completed"]
-            if not attempts:
-                return HarnessResult(task=task)
-            latest = max(attempts, key=lambda a: (a.created_at, a.id))
-            output = repos.local_outputs.get(latest.id)
-            snapshot = repos.snapshots.get(output.snapshot_id) if output else None
-        if not snapshot:
-            raise Blocked("The reviewed output is unavailable.")
-        return HarnessResult(task=task, branch=snapshot.ref, commit=snapshot.commit_sha,
-                             verification="Branch tests passed." if task.stage == "optimize"
-                             and task.execution_state == "completed" else "Branch verification pending.")
+        try:
+            return _integration(db, task, scope, command)
+        except (GitError, OSError, SubprocessError):
+            raise Blocked("Check that both branches exist and the integration branch is not checked out.") from None
     if command.action == "recover":
         with db.read(project) as repos:
             active = next((a for a in repos.attempts.for_task(task.id) if a.snapshot_id == scope.snapshot_id
@@ -168,4 +217,7 @@ def execute(db, project, task_id, command: HarnessCommand, background=None) -> H
             verification = "Branch verification pending. Check the test suite before integration."
     with db.read(project) as repos:
         return HarnessResult(task=repos.tasks.get(task_id), branch=result.branch_ref, commit=result.commit_sha,
+                             attempt_id=attempt.id, managed_target=scope.ref if (
+                                 scope.ref.startswith("refs/heads/factory/integration/")
+                                 and scope.ref == repos.projects.get().integration_ref) else None,
                              verification=verification)

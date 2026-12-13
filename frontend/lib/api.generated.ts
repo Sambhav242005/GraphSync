@@ -881,7 +881,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "options" | "run" | "review" | "approve" | "reject" | "repository" | "recover" | "output";
+            action: "options" | "run" | "review" | "approve" | "reject" | "repository" | "recover" | "output" | "verify" | "candidate" | "merge";
             /** Expected Version */
             expected_version: number;
             /**
@@ -894,6 +894,10 @@ export interface components {
             attempt_id?: string | null;
             /** Preview Hash */
             preview_hash?: string | null;
+            /** Candidate Id */
+            candidate_id?: string | null;
+            /** Candidate Sha */
+            candidate_sha?: string | null;
         };
         /** HarnessResult */
         HarnessResult: {
@@ -931,6 +935,12 @@ export interface components {
             verification?: string | null;
             /** Progress */
             progress?: string | null;
+            /** Managed Target */
+            managed_target?: string | null;
+            /** Candidate Id */
+            candidate_id?: string | null;
+            /** Candidate Sha */
+            candidate_sha?: string | null;
             /**
              * Commands
              * @default []
@@ -1171,6 +1181,11 @@ export interface components {
         };
         /** ProjectClone */
         ProjectClone: {
+            /**
+             * Managed Integration
+             * @default false
+             */
+            managed_integration: boolean;
             /** Github Url */
             github_url: string;
             /** Goal */
@@ -1180,6 +1195,11 @@ export interface components {
         };
         /** ProjectRegistration */
         ProjectRegistration: {
+            /**
+             * Managed Integration
+             * @default false
+             */
+            managed_integration: boolean;
             /** Repo Root */
             repo_root: string;
             /** Integration Ref */

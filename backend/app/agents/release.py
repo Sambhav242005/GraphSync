@@ -109,10 +109,12 @@ def _current(root, source):
         raise Blocked("The reviewed branch moved")
 
 
-def verify(db, project, attempt_id):
+def verify(db, project, attempt_id, *, expected=None):
     _, task, _, _ = _load(db, project, attempt_id)
     with _exclusive(db, task.id):
         repo, task, source, proposal = _load(db, project, attempt_id)
+        if expected is not None and task != expected:
+            raise Blocked("Task changed before verification.")
         if (task.stage, task.execution_state) != (Stage.TEST, ExecutionState.READY):
             raise Blocked("This task is not ready for verification")
         _current(repo.repo_root, source)
@@ -160,10 +162,12 @@ def _queue(db, repo, owned=None):
     return MergeQueue(db, repo.id, db.path.parent / "merge" / str(repo.id), owned_integration_ref=owned)
 
 
-def candidate_for(db, project, attempt_id):
+def candidate_for(db, project, attempt_id, *, expected=None, target_sha=None):
     _, task, _, _ = _load(db, project, attempt_id)
     with _exclusive(db, task.id):
         repo, task, source, proposal = _load(db, project, attempt_id)
+        if expected is not None and task != expected:
+            raise Blocked("Task changed before integration.")
         if (task.stage, task.execution_state) != (Stage.OPTIMIZE, ExecutionState.COMPLETED):
             raise Blocked("Verify the branch first")
         if task.target_ref != repo.integration_ref:
@@ -173,6 +177,8 @@ def candidate_for(db, project, attempt_id):
         _current(repo.repo_root, source)
         queue = _queue(db, repo)
         target = GitSource(Path(repo.repo_root)).ref_head(repo.integration_ref)
+        if target_sha is not None and target_sha != target:
+            raise Blocked("Integration target changed. Refresh branches.")
         if task.integration_state in {Integration.PENDING, Integration.BLOCKED}:
             candidate = queue.prepare(source.id, target)
             task = _transition(db, task, candidate, Integration.PROPOSED)
@@ -201,7 +207,7 @@ def candidate_for(db, project, attempt_id):
         return candidate
 
 
-def publish(db, project, candidate_id, owned_ref, confirm):
+def publish(db, project, candidate_id, owned_ref, confirm, *, expected=None):
     with db.read(project) as repos:
         link = repos.local_candidates.get(candidate_id)
         if not link or repos.local_candidates.latest(link.attempt_id) != link:
@@ -209,6 +215,8 @@ def publish(db, project, candidate_id, owned_ref, confirm):
     _, task, _, _ = _load(db, project, link.attempt_id)
     with _exclusive(db, task.id):
         repo, task, source, proposal = _load(db, project, link.attempt_id)
+        if expected is not None and task != expected:
+            raise Blocked("Task changed before publication.")
         if owned_ref != repo.integration_ref or not owned_ref.startswith("refs/heads/factory/integration/"):
             raise Blocked("An explicit factory-owned target is required")
         queue = _queue(db, repo, owned_ref)
@@ -224,9 +232,11 @@ def publish(db, project, candidate_id, owned_ref, confirm):
             raise Blocked("The candidate is not ready for publication")
         if candidate.state != "published":
             _current(repo.repo_root, source)
-            print(candidate.model_dump_json())
-            for line in _diff(db, repo, proposal, candidate):
-                print(json.dumps(line)[1:-1])
+            patch = _diff(db, repo, proposal, candidate)
+            if expected is None:  # Interactive CLI only. Never print the diff in API logs.
+                print(candidate.model_dump_json())
+                for line in patch:
+                    print(json.dumps(line)[1:-1])
             if not confirm(candidate.candidate_sha):
                 return candidate
             _current(repo.repo_root, source)

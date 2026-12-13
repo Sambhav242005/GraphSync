@@ -29,6 +29,8 @@ From the repository root, use PowerShell 7.2 or newer to start the local API and
 
 Open **Projects** and choose **Import from GitHub**. Enter a public `owner/repository` or `https://github.com/owner/repository` and a project goal. Leave the branch blank to use the repository default. GraphSync clones into its managed storage beside the workspace database and opens the task board. To use a checkout you already have, choose **Register project** and enter its absolute path and a local integration ref such as `refs/heads/main`.
 
+For local board merges, select **Create a dedicated local integration branch** when registering or importing. GraphSync creates a new `factory/integration/` branch at that commit. Your original checkout stays on its current branch. Existing projects using an ordinary branch can still create review branches.
+
 Open **Plans** to draft, approve, and start a run. The task board shows the resulting tasks for the selected Git snapshot.
 
 Open **Knowledge graph**, select a branch snapshot, and click **Index revision**. GraphSync parses Python, JavaScript, TypeScript, and React JSX/TSX. The **Repository map** shows connected nodes grouped by directory. Select a node for evidence, or use **Impact analysis** to follow incoming or outgoing relationships up to three steps. The explorer labels coverage limits and heuristic or unresolved references.
@@ -43,7 +45,10 @@ Open **Project skills** to review committed `SKILL.md` files under `.agents/skil
 
 1. Open the project board and select the branch. Use **Chat with Codex** to ask a question or create a task. For example, ask “Create a task to fix rounding in the invoice total and add a regression test.” Check the proposed title and acceptance criteria and choose **Create and run** to start immediately or **Approve and create task** to queue it for later. You can also use **Plans** and leave planned paths empty.
 2. To start an existing task, open a ready coding task. Select **Codex** and click **Run Codex on repository**. The task runs in the background on its pinned commit. You can leave the card and come back. Only use this with repositories you are authorized to share with the provider.
-3. Select **Review checked changes**. Inspect every changed file, the tests and the skills included in the request. **Reject proposal** leaves Git unchanged. **Commit to new branch** creates a local review branch, then GraphSync checks the committed revision. Integration stays separate. **Recover interrupted run** is for a stopped worker after a local server restart.
+3. Select **Review checked changes**. Inspect every changed file, the tests and the skills included in the request. **Reject proposal** leaves Git unchanged. **Commit to new branch** creates a local review branch, then GraphSync checks the committed revision. If branch verification was interrupted, use **Retry branch verification**.
+4. For a dedicated integration branch choose **Review local merge**. Check the destination, revision and diff, then choose **Approve local merge**. GraphSync verifies the candidate, updates only the dedicated local target and refreshes the board. A changed target needs a new task on the new revision. No remote is updated.
+
+**Recover interrupted run** is for a stopped worker after a local server restart.
 
 Codex uses the existing ChatGPT login of the desktop user running GraphSync. Use a native Codex client on PATH with App Server stdio and dynamic tool support (tested with 0.177.4). Sign in once. Start Docker with Linux containers and BuildKit enabled. GraphSync prepares the project runner automatically. Standalone tests without a package manifest use the local `node:22-bookworm` image. No Ollama service is involved in Codex runs. Hosted deployments cannot access the local worker. Provider quotas and retention apply.
 

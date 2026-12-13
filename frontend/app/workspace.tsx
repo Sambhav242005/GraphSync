@@ -238,14 +238,15 @@ function RegisterProject({ source, onRegistered }: {
     if (pending) return;
     const fields = new FormData(event.currentTarget);
     const repository = String(fields.get("repository") ?? "").trim();
+    const managed_integration = fields.has("managed_integration");
     const integration_ref = String(fields.get("integration_ref") ?? "").trim();
     const goal = String(fields.get("goal") ?? "").trim();
     setPending(true);
     setError("");
     try {
       const project = github ? await cloneProject({
-        github_url: githubRepositoryUrl(repository), integration_ref: integration_ref || null, goal,
-      }) : await registerProject({ repo_root: repository, integration_ref, goal });
+        github_url: githubRepositoryUrl(repository), integration_ref: integration_ref || null, goal, managed_integration,
+      }) : await registerProject({ repo_root: repository, integration_ref, goal, managed_integration });
       onRegistered(project.id);
     } catch (reason) {
       setError((reason as Error).message);
@@ -272,6 +273,11 @@ function RegisterProject({ source, onRegistered }: {
         {github && <p id="github-integration-ref-help" className="registration-hint">
           Leave blank for the default branch, or enter a full ref such as <code>refs/heads/main</code>.
         </p>}
+        <label className="managed-integration">
+          <input type="checkbox" name="managed_integration" />
+          Create a dedicated local integration branch
+        </label>
+        <p className="registration-hint">Start from the selected revision. Approve merges on the board without changing the original branch.</p>
         <label>Project goal<textarea name="goal" required maxLength={4000} rows={3} /></label>
         <button type="submit">{github ? "Import repository" : "Register repository"}</button>
       </fieldset>
@@ -725,6 +731,8 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
         snapshot_id: snapshot.id, ref: snapshot.ref, commit_sha: snapshot.commit_sha,
         action, harness: task.harness, expected_version: task.version,
         ...(action === "run" && { target }),
+        ...(["verify", "candidate", "merge"].includes(action) && { attempt_id: current?.attempt_id }),
+        ...(action === "merge" && { candidate_id: current?.candidate_id, candidate_sha: current?.candidate_sha }),
         ...((action === "approve" || action === "reject") && {
           attempt_id: current?.attempt_id, preview_hash: current?.preview_hash,
         }),
@@ -745,7 +753,7 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
   const running = automatic && task.execution_state === "running";
   const [progress, setProgress] = useState("");
   useEffect(() => {
-    if (!automatic || response?.branch || working || !(task.stage === "test" ||
+    if (!automatic || current?.branch || working || !(task.stage === "test" || task.stage === "done" ||
         (task.stage === "optimize" && task.execution_state === "completed"))) return;
     let active = true;
     harnessCommand(task.project_id, task.id, {
@@ -754,7 +762,7 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
     }).then(value => { if (active && value.branch) setResponse(value); })
       .catch(reason => { if (active) setError((reason as Error).message); });
     return () => { active = false; };
-  }, [automatic, response?.branch, working, snapshot, task.id, task.project_id, task.harness, task.version,
+  }, [automatic, current?.branch, working, snapshot, task.id, task.project_id, task.harness, task.version,
     task.stage, task.execution_state]);
   useEffect(() => {
     if (!running) return;
@@ -824,7 +832,26 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
       </div>
     </>}
     {working && <span role="status">{working === "run" ? `Running ${label} and checking the proposal…` : "Checking task…"}</span>}
-    {response?.branch && <p role="status">Committed {response.commit?.slice(0, 10)} to <code>{response.branch}</code>. {response.verification} Integration pending.</p>}
+    {current?.branch && <div className="run-options">
+      <strong>{task.stage === "done" ? "Merged locally" : "Review branch"}</strong>
+      <p role="status">Committed {current.commit?.slice(0, 10)} to <code>{current.branch}</code>. {current.verification}
+        {task.integration_state === "pending" && " Integration pending."}</p>
+      {task.stage === "test" && task.execution_state === "ready" &&
+        <button disabled={pending} type="button" onClick={() => void send("verify")}>Retry branch verification</button>}
+      {task.stage === "optimize" && task.execution_state === "completed" && (current.managed_target ? <>
+        <span>Local target · <code>{shortRef(current.managed_target)}</code> at {snapshot.commit_sha.slice(0, 10)}</span>
+        {current.candidate_sha && current.patch ? <>
+          <strong>Verified merge · {current.candidate_sha.slice(0, 10)}</strong>
+          <pre tabIndex={0} aria-label="Changes to integrate">{current.patch}</pre>
+          <span>Approval advances only this local target. Your checkout and remote stay unchanged.</span>
+          <button className="run-primary" disabled={pending} type="button" onClick={() => void send("merge")}>
+            Approve local merge
+          </button>
+        </> : <button disabled={pending} type="button" onClick={() => void send("candidate")}>
+          Review local merge
+        </button>}
+      </> : <span>Board merges require a dedicated integration branch. This review branch is available for manual integration.</span>)}
+    </div>}
     {error && <p role="alert" className="inline-error">{error}</p>}
   </div>;
 }

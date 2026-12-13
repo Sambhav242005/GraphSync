@@ -9,7 +9,7 @@ import type { BranchInventory, Project, Task } from "../lib/workspace";
 const upstream = "http://127.0.0.1:8042/api/v1/projects";
 const origin = "http://127.0.0.1:3042";
 const evidence = resolve(process.cwd(), "../.graphsync/evidence/t15");
-const integration = "refs/heads/main";
+let integration = "refs/heads/main";
 const feature = "refs/heads/feature/retry";
 
 function git(cwd: string, ...args: string[]) {
@@ -69,6 +69,7 @@ test("loads a real project board and enforces revision, state, and action versio
     await expect(page.getByText("Fixture mode", { exact: true })).toHaveCount(0);
     await page.getByText("Register project", { exact: true }).click();
     await page.getByLabel("Repository path").fill(repo);
+    await page.getByRole("checkbox", { name: "Create a dedicated local integration branch" }).check();
     await page.getByRole("textbox", { name: "Project goal" }).fill("Check inventory reliably.");
     const registered = page.waitForResponse((response) =>
       response.url().endsWith("/api/workspace/projects") && response.request().method() === "POST");
@@ -76,6 +77,8 @@ test("loads a real project board and enforces revision, state, and action versio
     const created = await registered;
     expect(created.status()).toBe(201);
     const project: Project = await created.json();
+    integration = project.integration_ref;
+    expect(integration).toMatch(/^refs\/heads\/factory\/integration\//);
     await expect(page.getByRole("heading", { name: "No tasks on this branch" })).toBeVisible();
     const task = await seedRun(request, project.id, token);
     await page.getByRole("button", { name: "Refresh branches" }).click();
@@ -291,6 +294,23 @@ test("loads a real project board and enforces revision, state, and action versio
       await page.reload();
       await page.getByRole("button", { name: /Fix addition.*completed/ }).click();
       await expect(inspector).toContainText("Branch tests passed.");
+      await inspector.getByText("Review local merge").click();
+      await expect(inspector.getByLabel("Changes to integrate")).toContainText("add", { timeout: 20000 });
+      const approveMerge = inspector.getByText("Approve local merge");
+      await approveMerge.focus();
+      await expect(approveMerge).toBeFocused();
+      await page.screenshot({ path: resolve(evidence, "merge-dark.png"), fullPage: true });
+      await page.getByRole("button", { name: "Switch to light theme" }).click();
+      await page.screenshot({ path: resolve(evidence, "merge-light.png"), fullPage: true });
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await approveMerge.click();
+      await expect(page.getByRole("button", { name: /Fix addition.*merged/ })).toBeVisible({ timeout: 20000 });
+      await page.reload();
+      await page.getByRole("button", { name: /Fix addition.*merged/ }).click();
+      await expect(inspector).toContainText("Merged locally");
+      expect(execFileSync("git", ["rev-parse", integration], { cwd: repo, encoding: "utf8" }).trim()).not.toBe(main.commit_sha);
       expect(execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim()).toBe(main.commit_sha);
     }
   } finally {

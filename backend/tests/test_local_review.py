@@ -178,6 +178,8 @@ class LocalReview(unittest.TestCase):
         self.assertEqual(result.task.execution_state, "completed", result.verification)
         task = result.task
         self.assertEqual(send("output").commit, result.commit)
+        with self.assertRaises(Blocked):
+            send("candidate", attempt_id=review.attempt_id)
         self.assertIn("a + b", self.git("show", result.branch + ":math.js"))
         self.assertIn("sum", self.git("show", result.branch + ":docs/math.md"))
         self.assertEqual(self.git("rev-parse", "HEAD"), self.scope.commit_sha)
@@ -225,6 +227,57 @@ class LocalReview(unittest.TestCase):
             self.assertEqual(repos.attempts.get(review.attempt_id).session_id, session.thread_id)
         self.assertEqual(len(review.commands), 2)
         self.assertEqual(self.git("rev-parse", "HEAD"), scope.commit_sha)
+
+    def test_board_managed_integration_requires_exact_approval(self):
+        db = Database(self.root.parent / "managed.sqlite3")
+        db.migrate()
+        service = ProjectService(db)
+        project = service.register(ProjectRegistration(
+            repo_root=str(self.root), integration_ref=REF, goal="Math", managed_integration=True)).project
+        target = project.integration_ref
+        self.assertTrue(target.startswith("refs/heads/factory/integration/"))
+        plan = service.create_plan(project.id, PlanDraft(requirements="Math", tasks=(TaskDraft(
+            id=self.task, title="Fix addition", acceptance=("Add two numbers",), harness="codex"),)))
+        approved = service.approve_plan(project.id, plan.id, plan.version)
+        service.start_run(project.id, RunRequest(plan_id=plan.id, expected_version=approved.version), "auto")
+        task, scope = operator.ready(db, project.id, self.task)
+
+        def send(action, **kwargs):
+            return execute(Database(db.path), project.id, task.id, HarnessCommand(
+                **scope.model_dump(), expected_version=task.version, action=action, harness="codex", **kwargs))
+
+        self.enterContext(patch.object(repository, "local_docker"))
+        self.enterContext(patch.object(repository, "_run_check", return_value={"exit_code": 0}))
+        edit = repository.Edit(path=PATH, before="a - b", after="a + b")
+        with patch.object(repository, "codex_json", return_value=repository.Turn(reads=[], edits=[edit])):
+            task = send("repository").task
+        review = send("review")
+        with patch("app.agents.release.verify", side_effect=Blocked("temporary")):
+            task = send("approve", attempt_id=review.attempt_id, preview_hash=review.preview_hash).task
+        self.assertEqual(task.stage, "test")
+        task = send("verify", attempt_id=review.attempt_id).task
+        with self.assertRaises(Blocked):
+            send("candidate", attempt_id=uuid4())
+        candidate = send("candidate", attempt_id=review.attempt_id)
+        task = candidate.task
+        self.assertEqual(task.integration_state, "verified")
+        self.assertIn("a + b", candidate.patch)
+        self.assertEqual(send("candidate", attempt_id=review.attempt_id).candidate_id, candidate.candidate_id)
+        approval = dict(attempt_id=review.attempt_id, candidate_id=candidate.candidate_id,
+                        candidate_sha=candidate.candidate_sha)
+        for key, value in (("candidate_id", uuid4()), ("candidate_sha", self.scope.commit_sha)):
+            with self.assertRaises(Blocked):
+                send("merge", **{**approval, key: value})
+        self.assertEqual(self.git("rev-parse", target), scope.commit_sha)
+        task = send("merge", **approval).task
+        self.assertEqual(task.stage, "done")
+        self.assertEqual(self.git("rev-parse", target), candidate.candidate_sha)
+        self.assertEqual(self.git("rev-parse", "HEAD"), scope.commit_sha)
+        with self.assertRaises(ProjectError):
+            send("merge", **approval)
+        head = service.branches(project.id).snapshots[0]
+        scope = scope.model_copy(update=dict(snapshot_id=head.id, commit_sha=head.commit_sha))
+        self.assertEqual(send("output").commit, candidate.commit)
 
     def test_repository_repair_uses_last_candidate_and_redacted_failure(self):
         task = self.select_harness(Job(self.task, PATH, "add", TEST), "codex")

@@ -228,6 +228,8 @@ The controller lists committed paths through GitSource, filters protected or sen
 
 Approval revalidates the manifest and prepares a scratch Git index with mode and blob checks. One ref transaction verifies the base and creates the new review ref. Post-commit verification uses the reviewed file hashes and the committed tests. Missing executable checks prevent a passing repository proposal. Completed execution and integration status remain independent.
 
+Local registration and import accept optional managed_integration. This creates an unused factory/integration ref with a Git create-only update at the selected commit. Local harness commands verify, candidate and merge bind to the latest approved Codex repository attempt and expected task version. Approval binds to the candidate ID and SHA plus the selected target revision. The merge service checks source, target, diff, verification evidence and ref ownership. Only the confirmed publication advances the dedicated branch. Output remains readable by task on the target branch after it advances.
+
 POST /api/v1/projects/{project_id}/chat returns a bounded reply plus at most one proposed operation on the selected branch. The endpoint has no mutation path. A user confirmation invokes the standard plan, scheduler or repository service. Both chat and repository mode include eligible reviewed skill text from SkillService as advisory input. Selection, loading and model compliance are separate observations.
 
 

@@ -1,4 +1,4 @@
-"""Read-only checkout observations for project registration and the board."""
+"""Checkout observations and dedicated branch initialization for project registration and the board."""
 
 import os
 from pathlib import Path
@@ -23,6 +23,11 @@ class ProjectRepository(GitRepository):
             if kind == "commit":
                 branches.append(BranchHead(ref=ref, commit_sha=commit))
         return tuple(branches)
+
+    def create_integration(self, project_id, sha: str) -> str:
+        ref = f"refs/heads/factory/integration/{project_id.hex[:12]}"
+        self._git(self.root, "update-ref", "--no-deref", ref, sha, "0" * len(sha))
+        return ref
 
     def dirty(self) -> bool:
         self._check_filters(self.root)
