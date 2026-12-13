@@ -8,6 +8,7 @@ import "./plans.css";
 type Plan = components["schemas"]["Plan"];
 type PlanDraft = components["schemas"]["PlanDraft"];
 type TaskInput = {
+  harness: components["schemas"]["TaskDraft"]["harness"];
   id: string;
   title: string;
   acceptance: string;
@@ -31,14 +32,14 @@ export type PlanApi = {
 };
 
 const emptyTask = (): TaskInput => ({
-  id: crypto.randomUUID(), title: "", acceptance: "", paths: "", ref: "", dependencies: [], owner: null,
+  harness: "codex", id: crypto.randomUUID(), title: "", acceptance: "", paths: "", ref: "", dependencies: [], owner: null,
 });
 
 function toEditor(plan: Plan): Editor {
   return {
     published: plan, requirements: plan.draft.requirements, maxAttempts: plan.draft.max_attempts,
     tasks: plan.draft.tasks.map(task => ({
-      id: task.id, title: task.title, acceptance: task.acceptance.join("\n"),
+      harness: task.harness, id: task.id, title: task.title, acceptance: task.acceptance.join("\n"),
       paths: task.planned_paths.join("\n"), ref: task.target_ref ?? "",
       dependencies: [...task.dependency_ids], owner: task.owner_id ?? null,
     })),
@@ -111,7 +112,7 @@ export function PlanWorkbench({ project, api, onStarted }: {
     const draft: PlanDraft = {
       requirements: editor.requirements.trim(), max_attempts: editor.maxAttempts,
       tasks: editor.tasks.map(task => ({
-        id: task.id, title: task.title.trim(), acceptance: lines(task.acceptance), planned_paths: lines(task.paths),
+        harness: task.harness, id: task.id, title: task.title.trim(), acceptance: lines(task.acceptance), planned_paths: lines(task.paths),
         target_ref: task.ref || null, dependency_ids: task.dependencies, owner_id: task.owner,
       })),
     };
@@ -154,7 +155,7 @@ export function PlanWorkbench({ project, api, onStarted }: {
           </select></label>
           <label>Acceptance criteria<textarea required rows={3} value={task.acceptance}
             onChange={event => changeTask(task.id, { acceptance: event.target.value })} /></label>
-          <label>Planned paths<textarea rows={3} value={task.paths} placeholder="One path per line"
+          <label>Planned paths<textarea rows={3} value={task.paths} placeholder={"One path per line, for example\nmath.py\ntest_math.py"}
             onChange={event => changeTask(task.id, { paths: event.target.value })} /></label>
         </div>
         {editor.tasks.length > 1 && <>

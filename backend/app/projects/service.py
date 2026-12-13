@@ -67,7 +67,7 @@ def _task_draft(repos: UnitOfWork, project: Project, draft: PlanDraft, *, run_id
         if request.id in tasks:
             raise SchedulerError("duplicate_task", "Every plan task must have a unique, unused ID")
         task = Task(
-            id=request.id, project_id=project.id, run_id=run_id, title=request.title,
+            id=request.id, project_id=project.id, run_id=run_id, title=request.title, harness=request.harness,
             acceptance=request.acceptance, target_ref=request.target_ref or project.integration_ref,
             planned_paths=request.planned_paths, dependency_ids=request.dependency_ids, owner_id=request.owner_id,
         )

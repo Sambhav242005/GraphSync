@@ -66,8 +66,8 @@ test("drafts, validates, edits and approves a plan before creating live board ta
     await page.screenshot({ path: resolve(evidence, "plan-dark-mobile.png"), fullPage: true });
     await page.getByRole("button", { name: "Start run" }).click();
     await expect(page.getByRole("heading", { name: "Task board" })).toBeVisible();
-    await expect(page.getByRole("button", { name: /Review service behavior.*ready$/ })).toBeVisible();
-    await expect(page.getByRole("button", { name: /Record a decision.*queued$/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Review service behavior.*ready.*Codex$/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Record a decision.*queued.*Codex$/ })).toBeVisible();
   } finally {
     const target = resolve(repo);
     if (dirname(target) === resolve(tmpdir()) && basename(target).startsWith("graphsync-plan-repo-")) {

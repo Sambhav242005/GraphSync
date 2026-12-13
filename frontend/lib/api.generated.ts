@@ -90,6 +90,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/tasks/{task_id}/harness": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Harness */
+        post: operations["harness_api_v1_projects__project_id__tasks__task_id__harness_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/plans": {
         parameters: {
             query?: never;
@@ -795,6 +812,58 @@ export interface components {
             /** Truncated */
             truncated: boolean;
         };
+        /** HarnessCommand */
+        HarnessCommand: {
+            /**
+             * Snapshot Id
+             * Format: uuid
+             */
+            snapshot_id: string;
+            /** Ref */
+            ref: string;
+            /** Commit Sha */
+            commit_sha: string;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "options" | "run" | "review" | "approve" | "reject";
+            /** Expected Version */
+            expected_version: number;
+            /**
+             * Harness
+             * @enum {string}
+             */
+            harness: "ollama" | "codex" | "opencode";
+            target?: components["schemas"]["Target"] | null;
+            /** Attempt Id */
+            attempt_id?: string | null;
+            /** Preview Hash */
+            preview_hash?: string | null;
+        };
+        /** HarnessResult */
+        HarnessResult: {
+            task: components["schemas"]["Task"];
+            /**
+             * Targets
+             * @default []
+             */
+            targets: components["schemas"]["Target"][];
+            /** Model */
+            model?: string | null;
+            /** Attempt Id */
+            attempt_id?: string | null;
+            /** Preview Hash */
+            preview_hash?: string | null;
+            /** Patch */
+            patch?: string | null;
+            /** Test */
+            test?: string | null;
+            /** Branch */
+            branch?: string | null;
+            /** Commit */
+            commit?: string | null;
+        };
         /** Health */
         Health: {
             /**
@@ -1357,6 +1426,15 @@ export interface components {
              */
             resolution: "observed" | "heuristic" | "unresolved";
         };
+        /** Target */
+        Target: {
+            /** Path */
+            path: string;
+            /** Symbol */
+            symbol: string;
+            /** Test */
+            test: string;
+        };
         /** Task */
         Task: {
             /**
@@ -1443,6 +1521,12 @@ export interface components {
         };
         /** TaskDraft */
         TaskDraft: {
+            /**
+             * Harness
+             * @default ollama
+             * @enum {string}
+             */
+            harness: "ollama" | "codex" | "opencode";
             /**
              * Id
              * Format: uuid
@@ -2063,6 +2147,87 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Task"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    harness_api_v1_projects__project_id__tasks__task_id__harness_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HarnessCommand"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HarnessResult"];
                 };
             };
             /** @description Unauthorized */

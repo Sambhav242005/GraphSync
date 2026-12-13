@@ -19,11 +19,12 @@ from app.knowledge.source_edit import GraphSourceService
 from app.projects.service import ProjectService, _committed_snapshot
 from app.scheduler import Scheduler
 
-from .harnesses import ADAPTERS
+from .harnesses import ACCOUNT_MODELS, ADAPTERS
 from .local import MODELS, Blocked, validate_pair
 from .workflow import generate, ready, show_patch
 
 PROVIDERS = {f"{name}-local-review": name for name in ADAPTERS}
+PROVIDERS.update({f"{name}-account": name for name in ACCOUNT_MODELS})
 
 
 @dataclass(frozen=True)
@@ -53,18 +54,22 @@ def _exclusive(db: Database, task: UUID):
         yield
 
 
-def _run(db, project, job, model, repair):
+def _run(db, project, job, model, repair, *, expected=None):
     scheduler = Scheduler(db)
     previous = None
     with _exclusive(db, job.task):
         for number in range(2 if repair else 1):
             task, scope = ready(db, project, job.task)
+            if expected and expected != (task, scope):
+                raise Blocked("Task or branch changed. Refresh the board.")
+            model = ACCOUNT_MODELS.get(task.harness, model)
+            provider = f"{task.harness}-account" if task.harness in ACCOUNT_MODELS else "ollama-local-review"
             if not {job.path, job.test}.issubset(task.planned_paths):
                 raise Blocked("Unplanned input")
             ProjectService(db).board(project, scope.snapshot_id, scope.ref, scope.commit_sha)
             reserved, attempt = scheduler.reserve_attempt(
                 project, task.id, scope.snapshot_id, expected_version=task.version,
-                provider=f"{task.harness}-local-review", model=model)
+                provider=provider, model=model)
             running = scheduler.record_attempt(project, task.id, attempt.id, State.RUNNING,
                                                expected_version=reserved.version)
             try:
@@ -80,9 +85,10 @@ def _run(db, project, job, model, repair):
                         if repos.tasks.get(task.id) != running or repos.attempts.get(attempt.id).state != State.RUNNING:
                             raise Blocked("Attempt is no longer active")
                         repos.local_proposals.add(proposal)
-            except BaseException:
+            except BaseException as error:
+                reason = str(error) if isinstance(error, Blocked) else "Local proposal generation stopped"
                 scheduler.record_attempt(project, task.id, attempt.id, State.FAILED,
-                                         expected_version=running.version, reason="Local proposal generation stopped")
+                                         expected_version=running.version, reason=reason)
                 raise
             if result["exit_code"] == 0:
                 scheduler.record_attempt(project, task.id, attempt.id, State.PAUSED, expected_version=running.version,
@@ -148,7 +154,7 @@ def _owned(repos, attempt_id):
     return attempt
 
 
-def recover(db, project, attempt_id, *, reject=False):
+def recover(db, project, attempt_id, *, reject=False, expected=None):
     """Reconcile a stopped dispatcher without rerunning a model, check or Git write."""
     with db.read(project) as repos:
         task_id = _owned(repos, attempt_id).task_id
@@ -157,6 +163,8 @@ def recover(db, project, attempt_id, *, reject=False):
             attempt = _owned(repos, attempt_id)
             task = repos.tasks.get(task_id)
             saved = repos.local_proposals.get(attempt_id)
+        if expected and task != expected:
+            raise Blocked("Task changed during review")
         if reject and attempt.state == State.PAUSED:
             state, reason = State.FAILED, "Operator rejected local proposal"
         elif not reject and attempt.state in (State.QUEUED, State.RUNNING):
@@ -168,7 +176,7 @@ def recover(db, project, attempt_id, *, reject=False):
                                             expected_version=task.version, reason=reason)
 
 
-def apply_proposal(db, project, attempt_id, confirm):
+def apply_proposal(db, project, attempt_id, confirm, *, inspect=None, expected=None):
     with db.read(project) as repos:
         task_id = _owned(repos, attempt_id).task_id
     with _exclusive(db, task_id):
@@ -178,6 +186,8 @@ def apply_proposal(db, project, attempt_id, confirm):
             task = repos.tasks.get(task_id)
             run = repos.runs.get(attempt.run_id)
             scope = repos.snapshots.get(attempt.snapshot_id)
+            if expected and task != expected:
+                raise Blocked("Task changed during review")
             if (not saved or task.execution_state != State.PAUSED or attempt.state != State.PAUSED
                     or run.state not in (State.RUNNING, State.READY) or task.target_ref != scope.ref):
                 raise Blocked("Attempt is not awaiting review")
@@ -198,9 +208,12 @@ def apply_proposal(db, project, attempt_id, confirm):
                 or report["check"]["source_sha256"] != sha256(prepared.updated).hexdigest()
                 or not {preview.path, saved.test_path}.issubset(task.planned_paths)):
             raise Blocked("Proposal no longer matches checked input")
-        print(json.dumps({"task": str(task_id), "ref": scope.ref, "commit": scope.commit_sha,
-                          "test": saved.test_path, "check": report["check"]}))
-        show_patch(preview)
+        if inspect:
+            inspect(preview, saved.test_path)
+        else:
+            print(json.dumps({"task": str(task_id), "ref": scope.ref, "commit": scope.commit_sha,
+                              "test": saved.test_path, "check": report["check"]}))
+            show_patch(preview)
         if not confirm(preview.preview_hash):
             return None
         with db.read(project) as repos:

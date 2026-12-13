@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
-  applyTaskAction, cloneProject, openBoardEvents, parseBoardSnapshot, plansFor, readBoard, readBranches, readHealth, readProjects,
+  applyTaskAction, harnessCommand, cloneProject, openBoardEvents, parseBoardSnapshot, plansFor, readBoard, readBranches, readHealth, readProjects,
   registerProject, WorkspaceError,
 } from "@/lib/client";
 import {
@@ -619,7 +619,8 @@ function TaskActions({ task, snapshot, onUpdated, onConflict }: {
 }) {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean }>();
-  const actions = actionsByState[task.execution_state];
+  const review = task.execution_state === "paused" && task.blocker === "Checked proposal awaiting local review";
+  const actions = review ? [] : actionsByState[task.execution_state];
 
   const editableHarness = ["identify", "build", "optimize"].includes(task.stage)
     && ["ready", "queued", "paused", "failed"].includes(task.execution_state)
@@ -661,9 +662,12 @@ function TaskActions({ task, snapshot, onUpdated, onConflict }: {
         </select>
       </label>
       <span id="harness-detail">{editableHarness
-        ? "Saved per task for the next local dispatch. All harnesses use the local Ollama model."
+        ? "Saved for this task. Codex and OpenCode use your local sign-ins."
         : "Harness selection is locked at this stage."}</span>
     </div>
+    <HarnessPanel key={task.id + snapshot.id + task.harness} task={task} snapshot={snapshot}
+      ready={editableHarness && task.execution_state === "ready"} review={review} pending={pending}
+      onUpdated={onUpdated} onConflict={onConflict} setPending={setPending} />
     <div className="task-action-row">
       {actions.filter((action) => action !== "reassign").map((action) => (
         <button key={action} type="button" disabled={pending}
@@ -684,5 +688,87 @@ function TaskActions({ task, snapshot, onUpdated, onConflict }: {
     {task.execution_state === "running" && <p className="action-note">Worker controls require a confirmed session state.</p>}
     {message && <p className={message.error ? "inline-error" : "action-note"}
       role={message.error ? "alert" : "status"}>{message.text}</p>}
+  </div>;
+}
+
+type HarnessResponse = Awaited<ReturnType<typeof harnessCommand>>;
+type HarnessAction = Parameters<typeof harnessCommand>[2]["action"];
+
+function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUpdated, onConflict }: {
+  task: Task;
+  snapshot: Snapshot;
+  ready: boolean;
+  review: boolean;
+  pending: boolean;
+  setPending: (pending: boolean) => void;
+  onUpdated: (task: Task) => void;
+  onConflict: () => void;
+}) {
+  const [response, setResponse] = useState<HarnessResponse>();
+  const [index, setIndex] = useState(0);
+  const [error, setError] = useState("");
+  const [working, setWorking] = useState<HarnessAction>();
+  const current = response?.task.version === task.version ? response : undefined;
+  const target = current?.targets[index];
+  const label = harnessLabels[task.harness];
+
+  async function send(action: HarnessAction) {
+    setWorking(action);
+    setError("");
+    setPending(true);
+    try {
+      const result = await harnessCommand(task.project_id, task.id, {
+        snapshot_id: snapshot.id, ref: snapshot.ref, commit_sha: snapshot.commit_sha,
+        action, harness: task.harness, expected_version: task.version,
+        ...(action === "run" && { target }),
+        ...((action === "approve" || action === "reject") && {
+          attempt_id: current?.attempt_id, preview_hash: current?.preview_hash,
+        }),
+      });
+      setIndex(0);
+      setResponse(result);
+      if (action !== "review" && action !== "options") onUpdated(result.task);
+    } catch (reason) {
+      setError((reason as Error).message);
+      onConflict();
+    } finally {
+      setWorking(undefined);
+      setPending(false);
+    }
+  }
+
+  if (!ready && !review && !working && !error && !response?.branch) return null;
+  return <div className="harness-panel">
+    {ready && !target && <button type="button" disabled={pending} onClick={() => void send("options")}>
+      Prepare {label} run
+    </button>}
+    {ready && target && <div className="run-options">
+      <label>Definition and test
+        <select value={index} disabled={pending} onChange={event => setIndex(Number(event.target.value))}>
+          {current?.targets.map((item, id) => <option key={id} value={id}>
+            {item.path} · {item.symbol} → {item.test}
+          </option>)}
+        </select>
+      </label>
+      <p>{label} · {current?.model}</p>
+      <span>Running sends the task title, acceptance criteria and selected definition to {label}
+        {task.harness === "ollama" ? " locally" : " through your signed-in account"}.
+        Docker checks the proposal locally. You review changes before committing.</span>
+      <button type="button" disabled={pending} onClick={() => void send("run")}>Run {label}</button>
+    </div>}
+    {review && !current?.patch && <button type="button" disabled={pending} onClick={() => void send("review")}>
+      Review checked changes
+    </button>}
+    {review && current?.patch && <>
+      <strong>Passed {current.test} · {current.model}</strong>
+      <pre tabIndex={0} aria-label="Proposed changes">{current.patch}</pre>
+      <div className="task-action-row">
+        <button type="button" disabled={pending} onClick={() => void send("approve")}>Commit to new branch</button>
+        <button type="button" disabled={pending} onClick={() => void send("reject")}>Reject proposal</button>
+      </div>
+    </>}
+    {working && <span role="status">{working === "run" ? `Running ${label} and checking the proposal…` : "Checking task…"}</span>}
+    {response?.branch && <p role="status">Committed {response.commit?.slice(0, 10)} to <code>{response.branch}</code>. Integration pending.</p>}
+    {error && <p role="alert" className="inline-error">{error}</p>}
   </div>;
 }

@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
+from app.agents.board import execute, HarnessCommand
 from app.agents import workflow as operator
 from app.agents.dispatch import Job, apply_proposal, dispatch, history, recover, _exclusive
 from app.scheduler import Scheduler, SchedulerError
@@ -73,7 +74,8 @@ class LocalReview(unittest.TestCase):
     def offline(self, code=0):
         self.generate = Mock(return_value=Replacement(replacement="function add(a,b){return a+b;}"))
         self.enterContext(patch.dict(operator.ADAPTERS, ollama=self.generate))
-        self.enterContext(patch.object(operator, "check", return_value={"exit_code": code}))
+        self.enterContext(patch.object(operator, "check", side_effect=lambda _, source, *_args: {
+            "exit_code": code, "source_sha256": sha256(source).hexdigest()}))
 
     def jobs(self):
         task = uuid4()
@@ -98,7 +100,7 @@ class LocalReview(unittest.TestCase):
         return self.service.task_action(self.project, task.id, TaskAction(
             **scope.model_dump(), expected_version=task.version, action="set_harness", harness=harness))
 
-    @unittest.skipUnless(os.getenv("GRAPHSYNC_HARNESS_SMOKE") == "1", "Pinned CLI images and Ollama opt-in")
+    @unittest.skipUnless(os.getenv("GRAPHSYNC_HARNESS_SMOKE") == "1", "Signed-in local account clients and Docker opt-in")
     def test_live_harness_selection(self):
         jobs = self.jobs()
         self.select_harness(jobs[0], "codex")
@@ -109,6 +111,41 @@ class LocalReview(unittest.TestCase):
             reviewed = apply_proposal(self.db, self.project, UUID(result["attempt"]), lambda _: True)
             self.assertTrue(reviewed.created)
         self.assertEqual(self.git("rev-parse", "HEAD"), self.scope.commit_sha)
+
+    def test_board_controls_bind_revision_attempt_and_digest(self):
+        job = Job(self.task, PATH, "add", TEST)
+        task = self.select_harness(job, "codex")
+        self.offline()
+
+        def send(action, **extra):
+            command = HarnessCommand(action=action, expected_version=task.version, harness=task.harness,
+                                     snapshot_id=self.scope.id, ref=REF, commit_sha=self.scope.commit_sha, **extra)
+            return execute(self.db, self.project, self.task, command)
+
+        options = send("options")
+        self.assertEqual(options.model, "ChatGPT default")
+        target, = options.targets
+        with self.assertRaises(Blocked):
+            send("run", target=target.model_copy(update={"path": "extra.js"}))
+        adapter = Mock(return_value=Replacement(replacement="function add(a,b){return a+b;}"))
+        with patch.dict(operator.ADAPTERS, codex=adapter):
+            result = send("run", target=target)
+            with self.assertRaises(Blocked):
+                send("run", target=target)
+        adapter.assert_called_once()
+        self.generate.assert_not_called()
+        task = result.task
+        review = send("review")
+        self.assertIn("a+b", review.patch)
+        self.assertEqual(review.model, options.model)
+        with self.assertRaises(Blocked):
+            send("approve", attempt_id=review.attempt_id, preview_hash="wrong")
+        with self.assertRaises(Blocked):
+            send("reject", attempt_id=uuid4(), preview_hash=review.preview_hash)
+        approved = send("approve", attempt_id=review.attempt_id, preview_hash=review.preview_hash)
+        self.assertEqual(self.git("rev-parse", approved.branch), approved.commit)
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.scope.commit_sha)
+        self.assertEqual(approved.task.stage, "test")
 
     def test_feature_dispatch_uses_run_branch_pin(self):
         self.git("switch", "-c", "feature")
@@ -154,6 +191,8 @@ class LocalReview(unittest.TestCase):
         self.offline()
         with patch.dict(operator.ADAPTERS, codex=Mock(side_effect=Blocked("Harness unavailable"))):
             result = dispatch(self.db, self.project, [job], "ministral-3:3b", repair=True)[0]
+        with self.db.read(self.project) as repos:
+            self.assertEqual(repos.tasks.get(job.task).blocker, "Harness unavailable")
         self.assertIn("error", result)
         self.generate.assert_not_called()
         self.assertEqual([entry["state"] for entry in history(self.db, self.project)], ["failed"])

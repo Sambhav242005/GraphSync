@@ -244,3 +244,19 @@ p.inline-error { color: var(--danger); }
 .harness-row label { display: flex; align-items: center; gap: 10px; font-weight: 600; }
 .harness-row select { min-width: 144px; min-height: 36px; }
 .harness-row > span { color: var(--muted); font-size: 12px; line-height: 1.5; }
+
+.harness-panel {
+  display: grid; gap: 10px; background: var(--surface); border: 1px solid var(--border);
+  padding: 12px; border-radius: 8px; margin-bottom: 14px; overflow-wrap: anywhere;
+  grid-template-columns: minmax(0, 1fr);
+}
+.harness-panel button { justify-self: start; font-weight: 600; }
+.run-options { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+.run-options label { font-weight: 600; }
+.run-options select { display: block; width: 100%; min-width: 0; margin-top: 6px; text-overflow: ellipsis; }
+.run-options span, .harness-panel > span { color: var(--muted); font-size: 13px; }
+.harness-panel pre {
+  margin: 0; background: var(--panel); padding: 10px; overflow: auto; max-height: 320px;
+  font: 13px/1.6 var(--font-mono); white-space: pre-wrap;
+}
+.harness-panel p { margin: 0; }

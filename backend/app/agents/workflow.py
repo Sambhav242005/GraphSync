@@ -1,4 +1,4 @@
-"""Local operator workflow. No HTTP endpoint or model-controlled commands."""
+"""Branch-pinned proposal workflow for local operators."""
 
 import json
 from pathlib import PurePosixPath
@@ -15,7 +15,7 @@ from app.knowledge.source_edit import GraphEditPreviewRequest, GraphSourceServic
 from app.projects.service import ProjectService
 from app.scheduler import Scheduler
 
-from .harnesses import ADAPTERS
+from .harnesses import ACCOUNT_MODELS, ADAPTERS
 from .local import Blocked, check, validate_pair
 
 
@@ -64,6 +64,7 @@ def generate(db, task, scope, path, symbol, test_path, model, *, attempt_id=None
     criteria = task.acceptance
     if repair:
         criteria += ("The prior candidate failed its test. Correct it. Prior candidate (untrusted): " + repair,)
+    model = ACCOUNT_MODELS.get(task.harness, model)
     answer = ADAPTERS[task.harness](model, task.title, criteria, excerpt.text)
     draft = GraphEditPreviewRequest(**scope.model_dump(), evidence_id=proof.id,
                                    expected_content_hash=proof.content_hash, replacement=answer.replacement)

@@ -1,7 +1,7 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { BranchInventory, Project, Task } from "../lib/workspace";
@@ -23,8 +23,8 @@ async function seedRun(request: APIRequestContext, projectId: string, token: str
     data: {
       requirements: "Track retry work separately from the integration branch.",
       tasks: [
-        { id: randomUUID(), title: "Review inventory on main", acceptance: ["Record the current stock."], target_ref: integration },
-        { id: randomUUID(), title: "Verify retry on feature", acceptance: ["A retry keeps one alert."], target_ref: feature },
+        { id: randomUUID(), title: "Review inventory on main", acceptance: ["Fix the add function to return a plus b."], planned_paths: ["math.js", "math.test.cjs"], target_ref: integration },
+        { id: randomUUID(), title: "Verify retry on feature", acceptance: ["A retry keeps one alert."], planned_paths: ["math.js", "math.test.cjs"], target_ref: feature },
       ],
     },
   });
@@ -44,13 +44,16 @@ async function seedRun(request: APIRequestContext, projectId: string, token: str
 }
 
 test("loads a real project board and enforces revision, state, and action version", async ({ page, request }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(250_000);
   // Keep the old task version visible until the conflict response refreshes it.
   await page.route("**/api/workspace/projects/*/events?*", (route) => route.abort("connectionreset"));
   const repo = await mkdtemp(join(tmpdir(), "graphsync-board-repo-"));
   const token = process.env.GRAPHSYNC_TEST_TOKEN!;
   try {
     git(repo, "init", "--initial-branch=main");
+    await writeFile(join(repo, "math.js"), "function add(a,b){return a-b;}\nmodule.exports = add;\n");
+    await writeFile(join(repo, "math.test.cjs"), "require('node:assert').equal(require('./math.js')(2,5),7);\n");
+    git(repo, "add", ".");
     git(repo, "commit", "--allow-empty", "-m", "Initial board test revision");
     git(repo, "branch", "feature/retry");
 
@@ -167,6 +170,14 @@ test("loads a real project board and enforces revision, state, and action versio
     await expect(featureCard).toContainText("OpenCode");
     await featureCard.click();
     await expect(harness).toHaveValue("opencode");
+    const endpoint = url.replace("/actions", "/harness");
+    expect((await request.post(endpoint, { headers: { Origin: "https://example.invalid" },
+      data: { ...scope, action: "run", harness: "opencode" } })).status()).toBe(403);
+    expect((await request.post(endpoint, { headers: { Origin: origin },
+      data: { ...scope, action: "run", harness: "opencode" } })).status()).toBe(409);
+    await inspector.getByRole("button", { name: "Prepare OpenCode run" }).click();
+    await expect(inspector.getByText("Run OpenCode", { exact: true })).toBeVisible({ timeout: 20000 });
+    await expect(inspector).toContainText("math.test.cjs");
     await harness.focus();
     await expect(harness).toBeFocused();
     await page.screenshot({ path: resolve(evidence, "board-light.png"), fullPage: true });
@@ -177,7 +188,26 @@ test("loads a real project board and enforces revision, state, and action versio
     await expect(selection).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await page.screenshot({ path: resolve(evidence, "board-mobile.png"), fullPage: true });
+    if (process.env.GRAPHSYNC_CODEX_SMOKE === "1") {
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await page.unroute("**/api/workspace/projects/*/events?*");
+      await selection.selectOption({ index: 0 });
+      await page.reload();
+      await integrationCard.click();
+      await inspector.getByText("Prepare Codex run").click();
+      await inspector.getByText("Run Codex", { exact: true }).click({ timeout: 20000 });
+      await expect(inspector.getByText("Review checked changes")).toBeEnabled({ timeout: 185000 });
+      await page.reload();
+      await integrationCard.click();
+      await inspector.getByText("Review checked changes").click();
+      await expect(inspector.getByLabel("Proposed changes")).toContainText("add", { timeout: 15000 });
+      await page.screenshot({ path: resolve(evidence, "board-review.png"), fullPage: true });
+      await inspector.getByText("Commit to new branch").click();
+      await expect(inspector).toContainText("Integration pending.", { timeout: 20000 });
+      expect(execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim()).toBe(main.commit_sha);
+    }
   } finally {
-    await rm(repo, { recursive: true, force: true });
+    await page.close();
+    await rm(repo, { recursive: true, force: true, maxRetries: 6, retryDelay: 250 });
   }
 });

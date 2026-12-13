@@ -248,3 +248,9 @@ function boardTasks(board: FixtureBoard | LiveBoard, mode: WorkspaceMode, scope:
   }
   return board.tasks.map((task) => ({ key: task.id.slice(0, 8), task }));
 }
+
+export function harnessCommand(project: string, task: string, input: components["schemas"]["HarnessCommand"]) {
+  return request<components["schemas"]["HarnessResult"]>(
+    `${projectPath(project)}/tasks/${encodeURIComponent(task)}/harness`, undefined, input,
+  );
+}

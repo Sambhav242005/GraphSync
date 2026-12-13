@@ -29,6 +29,10 @@ class Replacement(BaseModel):
 def prompt_for(model: str, title: str, acceptance: tuple[str, ...], source: str) -> str:
     if model not in MODELS:
         raise Blocked("Select a supported local model")
+    return bounded_prompt(title, acceptance, source)
+
+
+def bounded_prompt(title, acceptance, source):
     prompt = json.dumps(dict(task=title, acceptance=acceptance, definition=source), ensure_ascii=False)
     if len(prompt.encode()) > 6000 or any(redact_excerpt(part)[1] for part in (title, *acceptance, source)):
         raise Blocked("Sensitive or oversized input")

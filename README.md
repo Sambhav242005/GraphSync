@@ -39,28 +39,22 @@ From **Source evidence**, show the exact excerpt and draft a bounded replacement
 
 Open **Project skills** to review committed `SKILL.md` files under `.agents/skills`, `.claude/skills`, `.codex/skills`, `.opencode/skills`, or `skills`. Each enabled selection is pinned to the reviewed content hash on that branch. A changed file needs a new review. Enabled skills are eligible for advisory ranking under the existing tool policy.
 
-## Choose a coding harness on the board
+## Run a task from the local Kanban board
 
-Open a **live** task card and choose **Harness** in the task details. The card displays the saved choice. Existing tasks use **Ollama** directly. **Codex** and **OpenCode** start the selected CLI in an isolated Linux container on the next local review or dispatch. Selection is per task and persists across reloads. The selection does not start a job, change the owner or authorize a merge. A reserved attempt locks the choice until it ends.
+1. Start an approved plan with a committed Python or JavaScript module and a sibling test in the task’s **Planned paths**, one path per line. For example, use `math.py` and `test_math.py`. The local checker needs Docker with the `node:22-bookworm` image already available.
+2. Open a **Ready** coding task on its pinned branch. Choose **Codex** or **OpenCode** under **Harness**. New tasks created in the plan editor start with Codex. Existing selections stay unchanged.
+3. Click **Prepare** to list definitions and checks from the approved revision. Select a pair, then click **Run Codex** or **Run OpenCode**. This sends the title, acceptance criteria and selected definition to the account provider. Use only content you are authorized to share. Provider quotas, retention and costs apply. The CLI may retain local session data.
+4. After the isolated check passes, select **Review checked changes**. You can reopen the card later. **Reject proposal** leaves Git unchanged. **Commit to new branch** creates a local review branch and advances the task to testing. Integration is separate.
 
-All three options use your local Ollama model. The CLI adapters run one proposal turn with no repository mount, host credentials, external network or tool grants. They do not use your hosted Codex subscription or OpenCode account. GraphSync validates the replacement and runs tests independently. Unavailable harnesses fail explicitly. There is no automatic switch to another provider.
+The backend must run under the signed-in desktop user with native clients on PATH. Codex uses the ChatGPT login and default model. OpenCode uses the saved OpenCode connection with `opencode/hy4-flash-free`. The adapters target Codex 0.177.1 and OpenCode 2.4.5. If an account is unavailable or out of quota, retry later or change the harness before retrying. Ollama runs only when selected. Hosted workspaces cannot run the local clients.
 
-For the CLI options, install npm, a local Linux x86-64 Docker engine, and Ollama with `ministral-3:3b`. From `backend`, install the pinned harness image once. Installation needs access to the npm and Docker registries. Run this again when the pinned versions change.
-
-```powershell
-uv run --locked python -m app.agents.install_harnesses
-uv run --locked python -m app.agents list
-```
-
-Start or restart the local API to apply migration 010. Choose a harness and use the review or dispatch commands below. Use `app.agents history PROJECT_UUID` to see the harness and model used for each dispatched attempt. For a feature branch, start a fresh approved run with an existing local branch as the task target. The run pins that branch independently. Its output requires separate integration review. Feature runs started before migration 010 lack that pin.
-
-The optional `GRAPHSYNC_HARNESS_SMOKE=1` test runs both real CLIs and their sibling checks against disposable Git data with `uv run --locked python -B -m unittest tests.test_local_review.LocalReview.test_live_harness_selection -v`.
+For optional live testing, set `GRAPHSYNC_CODEX_SMOKE=1` for the live board Playwright suite, or `GRAPHSYNC_HARNESS_SMOKE=1` for the backend dual-client test. Both use disposable Git data and consume provider usage.
 
 ## Review a local coding proposal
 
 Start a plan in the local board. Choose a ready task on the integration branch with **both** the source and its sibling test listed as exact planned paths. Use a standalone Python module with a standard-library `test_*.py` unittest, or a JavaScript module with a `*.test.js`, `*.test.cjs` or `*.test.mjs` Node test. The test should import the module and assert the required behavior. Commit both files before starting the run.
 
-Use a trusted local Ollama service on loopback port 11434 with `ministral-3:3b` installed and a local Linux Docker engine with the official `node:22-bookworm` image already present. The checker uses the image's Node or system Python 3.11. It installs no dependencies and has no network access. From `backend`, list ready tasks and substitute the printed IDs and your actual paths and symbol in the example.
+For the Ollama option only, use a trusted service on loopback port 11434 with `ministral-3:3b` installed. All choices need a local Linux Docker engine with the official `node:22-bookworm` image already present. The checker uses the image's Node or system Python 3.11. It installs no dependencies and has no network access. From `backend`, list ready tasks and substitute the printed IDs and your actual paths and symbol in the example.
 
 ```powershell
 uv run --locked python -m app.agents list
