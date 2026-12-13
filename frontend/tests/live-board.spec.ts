@@ -352,12 +352,13 @@ test("loads a real project board and enforces revision, state, and action versio
       await chat.getByLabel("Close board chat").click();
       await expect(inspector).toContainText("Fix addition");
       await expect(inspector).not.toContainText("Planned paths");
-      const clarification = inspector.getByLabel("Clarification", { exact: true });
+      const clarification = inspector.getByPlaceholder("Describe the intended behavior…");
       await expect(clarification).toBeVisible({ timeout: 200000 });
       await page.reload();
       await page.getByRole("button", { name: /Fix addition.*paused/ }).click();
       const proceed = inspector.getByRole("button", { name: "Answer and continue" });
       await expect(proceed).toBeDisabled();
+      await expect(clarification).toHaveAccessibleName("Clarification");
       await clarification.focus();
       await expect(clarification).toBeFocused();
       await clarification.evaluate(el => el.scrollIntoView({block:"center"}));
