@@ -3,6 +3,7 @@
 from base64 import b64encode
 from datetime import datetime, timezone
 from hashlib import sha256
+import json
 import re
 from typing import Literal
 from uuid import UUID, uuid4
@@ -76,13 +77,21 @@ class Trace:
                  output_sha256=getattr(failure, "log_hash", None))
 
 
+class InvalidCheckpoint(Blocked):
+    """The verified worker turn cannot be restored safely."""
+
+
+def recovery_hash(data):
+    return sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
 class VerificationService:
     def __init__(self, db):
         self.db = db
         self.projects = ProjectService(db)
 
     def record(self, project, snapshot_id, phase, inputs, trace, *, attempt_id=None, turn=None,
-               reused_from=None, problem=None):
+               reused_from=None, problem=None, recovery=None):
         with self.db.transaction(project) as repos:
             snapshot = repos.snapshots.get(snapshot_id)
             attempt = repos.attempts.get(attempt_id) if attempt_id else None
@@ -108,14 +117,21 @@ class VerificationService:
                 state = "passed"
             else:
                 state = "blocked"
+            saved = repos.workers.load(attempt_id) if recovery is not None else None
+            if saved and (phase != "proposal" or not saved.get("pending") or saved["turn"] + 1 != turn
+                          or saved["manifest"] != recovery["manifest"]):
+                raise InvalidCheckpoint("The saved turn changed before verification finished.")
             result = VerificationRun(
                 id=uuid4(), project_id=project, snapshot_id=snapshot.id, commit_sha=snapshot.commit_sha,
                 task_id=task.id if task else None, title=clean(task.title) if task else None, attempt_id=attempt_id,
                 turn=turn, phase=phase, state=state, created_at=datetime.now(timezone.utc), inputs=inputs,
                 reused_from=reused_from, steps=steps, problem=clean(problem)[:400] if problem else None,
-                frames=frames,
+                frames=frames, recovery_hash=recovery_hash(recovery) if saved else None,
             )
             repos.verification.add(result, trace.files)
+            if saved:
+                # A crash must never leave a completed run without its matching resumption data.
+                repos.workers.save(attempt, {**saved, "verified": {"id": str(result.id), "data": recovery}})
             return result
 
     def _scope(self, project, request, candidate):

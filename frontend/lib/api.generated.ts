@@ -2803,6 +2803,8 @@ export interface components {
             inputs: string;
             /** Reused From */
             reused_from?: string | null;
+            /** Recovery Hash */
+            recovery_hash?: string | null;
             /** Steps */
             steps: components["schemas"]["Step"][];
             /** Problem */

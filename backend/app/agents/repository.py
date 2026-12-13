@@ -30,7 +30,7 @@ from .dispatch import _exclusive
 from .harnesses import ACCOUNT_MODELS, codex_json
 from .local import Blocked, local_docker, _run_check
 from .manifests import Changed, IntentConflict, Manifest, review_current
-from .verification import Trace, VerificationService
+from .verification import InvalidCheckpoint, Trace, VerificationService, recovery_hash
 from .workflow import ready
 from .session import CodexSession, Disconnected
 from .project_checks import MANIFESTS, CheckFailed, SetupBlocked, project_suite
@@ -208,6 +208,52 @@ def check(files, changes, *, root=None, sha=None, progress=lambda _: None, trace
         checks.append({k: v for k, v in result.items() if k not in {"stdout", "stderr"}})
         tests.extend(selected)
     return tests, checks
+
+
+def _verify_proposal(db, scope, attempt, receipt, updated, changes, root, progress, saved):
+    project = attempt.project_id
+    binding = dict(manifest=str(receipt.id), candidate=digest(changes))
+    if saved is not None:
+        with db.read(project) as repos:
+            run = repos.verification.get(saved["id"])
+        data = saved["data"]
+        if (not run or run.phase != "proposal" or run.attempt_id != attempt.id
+                or run.snapshot_id != scope.snapshot_id or run.turn != receipt.turn
+                or run.recovery_hash != recovery_hash(data) or any(data.get(k) != v for k, v in binding.items())):
+            raise InvalidCheckpoint("Saved verification did not match the recovered Codex turn.")
+        progress("Restoring the completed checks")
+        if run.state == "passed" and data.get("checks") and all(c["exit_code"] == 0 for c in data["checks"]):
+            return data["tests"], data["checks"], run
+        if run.state == "failed" and "diagnostic" in data:
+            raise CheckFailed(data["step"], data["code"], data["diagnostic"], output_hash=data["output_hash"])
+        if run.state == "blocked" and data.get("repairable"):
+            raise Blocked(run.problem)
+        raise SetupBlocked(run.problem or "The saved verification was incomplete.")
+
+    trace = Trace()
+    verifier = VerificationService(db)
+    try:
+        tests, checks = check(updated, changes, root=root, sha=scope.commit_sha, progress=progress, trace=trace)
+        if not checks:
+            raise CheckFailed("Test discovery", 1, "Add a focused, executable regression test.")
+    except Blocked as failure:
+        trace.error(failure)
+        if isinstance(failure, CheckFailed):
+            binding.update(step=failure.step, code=failure.code, diagnostic=failure.diagnostic,
+                           output_hash=failure.log_hash)
+        else:
+            binding["repairable"] = not isinstance(failure, (SetupBlocked, IntentConflict))
+        verifier.record(project, scope.snapshot_id, "proposal", trace.inputs or digest(updated), trace,
+                        attempt_id=attempt.id, turn=receipt.turn, problem=str(failure), recovery=binding)
+        raise
+    if not trace.steps:
+        for item in checks:
+            trace.add(item.get("step", "Isolated test"), item.get("kind", "test"), item["exit_code"])
+    verified = verifier.record(project, scope.snapshot_id, "proposal", trace.inputs or digest(updated), trace,
+                               attempt_id=attempt.id, turn=receipt.turn, recovery=dict(binding, tests=tests, checks=checks))
+    if verified.state != "passed":
+        raise SetupBlocked("The proposal has no successful test evidence.")
+    return tests, checks, verified
 
 
 def _policy(repos, task):
@@ -402,23 +448,9 @@ def generate(db, task, scope, attempt, root, version, session):
                 raise Blocked("The proposed edit repeats a failed candidate.")
             tried.add(digest(changes))
             validate()
-            trace = Trace()
-            verifier = VerificationService(db)
-            try:
-                tests, checks = check(updated, changes, root=root, sha=scope.commit_sha,
-                                      progress=guarded_progress, trace=trace)
-                if not checks:
-                    raise CheckFailed("Test discovery", 1, "Add a focused, executable regression test.")
-            except Blocked as failure:
-                trace.error(failure)
-                verifier.record(project, scope.snapshot_id, "proposal", trace.inputs or digest(updated), trace,
-                                attempt_id=attempt.id, turn=turn+1, problem=str(failure))
-                raise
-            if not trace.steps:
-                for item in checks:
-                    trace.add(item.get("step", "Isolated test"), item.get("kind", "test"), item["exit_code"])
-            verified = verifier.record(project, scope.snapshot_id, "proposal", trace.inputs or digest(updated), trace,
-                                       attempt_id=attempt.id, turn=turn+1)
+            tests, checks, verified = _verify_proposal(
+                db, scope, attempt, manifest.item, updated, changes, root, guarded_progress,
+                recovery.get("verified") if recovery and session.replayed else None)
             if not manifest.current():
                 working = original
                 seen, tried = {}, set()
@@ -429,7 +461,7 @@ def generate(db, task, scope, attempt, root, version, session):
             break
         except Blocked as error:
             control.checkpoint()
-            if isinstance(error, (SetupBlocked, IntentConflict)):
+            if isinstance(error, (SetupBlocked, IntentConflict, InvalidCheckpoint)):
                 raise
             failure = dict(turn=turn+1, reason=str(error), candidate=digest(working), routing=routing[-1])
             if isinstance(error, CheckFailed):

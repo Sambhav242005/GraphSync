@@ -42,6 +42,7 @@ class VerificationRun(Contract):
     created_at: UtcTimestamp
     inputs: ContentHash
     reused_from: UUID | None = None
+    recovery_hash: ContentHash | None = None
     steps: tuple[Step, ...]
     problem: str | None = None
     frames: tuple[PreviewFrame, ...] = ()

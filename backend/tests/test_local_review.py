@@ -623,7 +623,12 @@ class LocalReview(unittest.TestCase):
         self.addCleanup(pool.close)
         reply = repository.WorkerTurn(question="", reads=[], edits=[
             repository.Edit(path=PATH, before="a - b", after="a + b")])
-        with patch.object(repository, "codex_json", return_value=reply) as model, patch.object(
+        def respond(*args, session):
+            session.thread_id, session.turn_id = session.resume["thread"], str(uuid4())
+            session.persist(True)
+            return reply
+
+        with patch.object(repository, "codex_json", side_effect=respond) as model, patch.object(
                 repository, "local_docker"), patch.object(repository, "_run_check", return_value={"exit_code": 0}):
             pool.tick()
             job, = pool.jobs.values()
@@ -641,6 +646,10 @@ class LocalReview(unittest.TestCase):
             answer, = (f for f in effective(repos, branch).facts if f.predicate == "intent.clarification")
             self.assertEqual((answer.topic, answer.text, answer.attempt_id), ("Which operation?", "Add", attempt))
             self.assertEqual(repos.tasks.get(running.id).blocker, "Checked proposal awaiting local review")
+            receipts = repos.contexts.for_attempt(attempt)
+            self.assertEqual(len(receipts), 2)
+            self.assertEqual({r.turn: r.status for r in receipts}, {1: "invalidated", 2: "returned"})
+            self.assertTrue(all(r.returned_at for r in receipts))
 
     def test_unanswered_question_expires_without_holding_managed_branch(self):
         send = self.ask_worker()
