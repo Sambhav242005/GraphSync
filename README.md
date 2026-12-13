@@ -39,6 +39,21 @@ From **Source evidence**, show the exact excerpt and draft a bounded replacement
 
 Open **Project skills** to review committed `SKILL.md` files under `.agents/skills`, `.claude/skills`, `.codex/skills`, `.opencode/skills`, or `skills`. Each enabled selection is pinned to the reviewed content hash on that branch. A changed file needs a new review. Enabled skills are eligible for advisory ranking under the existing tool policy.
 
+## Review a local coding proposal
+
+Start a plan in the local board. Choose a ready task on the integration branch with **both** the source and its sibling test listed as exact planned paths. Use a standalone Python module with a standard-library `test_*.py` unittest, or a JavaScript module with a `*.test.js`, `*.test.cjs` or `*.test.mjs` Node test. The test should import the module and assert the required behavior. Commit both files before starting the run.
+
+Use a trusted local Ollama service on loopback port 11434 with `ministral-3:3b` installed and a local Linux Docker engine with the official `node:22-bookworm` image already present. The checker uses the image's Node or system Python 3.11. It installs no dependencies and has no network access. From `backend`, list ready tasks and substitute the printed IDs and your actual paths and symbol in the example.
+
+```powershell
+uv run --locked python -m app.agents list
+uv run --locked python -m app.agents review PROJECT_UUID TASK_UUID src/math.js add src/math.test.cjs
+```
+
+Set `GRAPHSYNC_DB_PATH` to the local API database if using a custom location. The command sends only the task title, acceptance criteria and selected definition to local inference. Review the escaped diff and check output. Enter skips publication. Typing the displayed hash prefix in an interactive terminal creates a local `factory/edits/` branch. Refresh the board's branches to inspect it. The original checkout is untouched.
+
+The check runs only the two named files, with no package configuration or other project files. Treat the test code and its output as untrusted. A passing check still requires project-wide review and verification. This command records proposal evidence without changing task status, merging or pushing. A moved branch requires a fresh run. To exercise the disposable Git smoke tests with real local inference and Docker, set `GRAPHSYNC_LOCAL_REVIEW_SMOKE=1` and run `uv run --locked python -B -m unittest tests.test_local_review -v`.
+
 ## Embarko deployment
 
 Run `pwsh -File deploy/embarko/package.ps1 -OutputPath graphsync.tar.gz` to package the committed revision. Upload the archive to one Embarko app and set `GRAPHSYNC_PUBLIC_ORIGIN` to its HTTPS app origin. Embarko supplies `PORT` and `DATA_DIR`. The locked app exposes Next.js, starts the Python API on loopback with a process-generated token, and stores projects under `DATA_DIR`.

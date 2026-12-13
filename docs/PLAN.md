@@ -17,7 +17,7 @@ Create the repository skeleton and initial integration commit. Local development
 | Cognition | model ports, extraction, decision and synthesis adapters | T21,T35, support T36/T37/T38; model recommendations not grants |
 | Capabilities/integration | capability catalog, policy, gateway, MCP/skills, RTK adapter | T03,T18,T34,T37; deterministic enforcement; no broad credentials |
 | Frontend | app shell, feature folders, typed client | T02,T15,T16 client,T19,T26,T27,T31 UI,T33,T39; split by folder if needed |
-| QA | Real-task comparison and verification reports | T40,T51 |
+| QA | Release verification and recovery reports | T51 |
 
 One primary owner per task, supporting worker via agreed contract. Split frontend into shell/board, architecture/knowledge, workspace/agents/permissions, verification only if enough workers; shell lead owns routes/shared components/lockfile. Backend migration changes via lead review. Each worker gets own `factory/<run>/<task>/<attempt>` branch and worktree, distinct writable root. During bootstrapping use manual claims and approved tools; do not rely on the not-yet-built permission engine.
 
@@ -30,8 +30,8 @@ T10–T19 according to dependencies. Build branch management, scoped policy/gate
 T20–T29, T35/T36, T23–T27. AST and Tree-sitter in parallel with model adapters and graph schema. Use deterministic parsing before extraction; build readable semantic unit from actual code with evidence. Gate: main vs feature snapshots distinct; user asks evidence-backed question, code change invalidates only affected units, dependent agent gets current scoped delta, unrelated branch unaffected. If JEV/extraction endpoint unsupported, label fallback; no claim of verified fast-model benefit.
 ### D — Capabilities, decisions, verification
 T34/T37/T38/T39 and T30–T33. Gate: scoped catalog selection, lazy load, revoke/deny tested, real log triage and human clarification, unrelated tasks continue, real preview/artifacts tied to SHA, merge gate rechecks target and tests. No fake model tool list if provider cannot restrict it.
-### E - Hackathon comparison and delivery
-T40, T50-T52. Run one real issue with conventional tools and GraphSync. Use the same Gemini model and request budget in both arms and count any setup calls. Keep routine verification offline.
+### E - Release verification and delivery
+T50-T52. Verify the user workflow against a real repository. Exercise permission denial, restart recovery and failed checks. Keep routine verification offline.
 
 ## Worker prompt template
 ```text
@@ -49,14 +49,14 @@ for candidate merge. Do not merge or push directly. Report blockers/questions ea
 ## Integration protocol
 Lead freezes shared interfaces; workers publish small commits with base/head and evidence, not giant chat transcripts. Request contract changes via structured decision/clarification. Integration worker serializes candidate merges, checks expected target SHA, conflict, actual diff, allowed paths, tests and approval. Revalidate on target change; no force-push, no destructive auto-clean. Merged graph generated from final commit; branch-local fact stays proposal until confirmed. Use branch scoped reservations; cross-branch contract reservations only when needed. Reconcile after restart. Worker capability grants expire/revoke; policy checked at each invocation. Model fallback may recommend safe minimum but cannot escalate rights. If provider cannot enforce, use restricted adapter or mark blocked.
 
-## Demonstration sequence
+## Release walkthrough
 1. Create/open project, approve task plan and show Kanban; two real agents with distinct branches/worktrees.
 2. Show JEV-like router's compact permitted candidate set, selected skill/MCP/native tools and deterministic deny (e.g. frontend cannot deploy). Inspect actual exposed tools and fallback state.
 3. Open Living Architecture at system/feature/code levels, ask how authentication works, follow exact evidence. Show note and structural change in own graph.
 4. Change endpoint on feature branch; show main still old, explicit cross-branch proposal, affected worker context update. Merge candidate after checks; show integration view updated only then.
 5. Trigger real log/clarification, demonstrate affected task waits and human answer becomes decision; unrelated tasks continue.
-6. Show actual preview/test evidence and optimization/repair loop. This is functional demo, not superiority benchmark.
-7. Show both task outcomes, including checks, Gemini requests and available token counts, elapsed time and failures.
+6. Show actual preview/test evidence and optimization/repair loop.
+7. Restart the service and verify persisted task and branch state.
 
 ## Fallback / triage
-Prioritize functioning board + two branch views + own structural graph + evidence-backed semantic projection/Q&A + scoped grants + one real-task comparison. If model adapter unavailable, deterministic fallback clearly labeled (not evidence of System 1 model speed); extraction may use bounded structured autoregressive fallback. If hosted usage unavailable, report payload token estimates separately and no exact billed claims. If tool host cannot enforce permissions, disable unsafe execution; if live context injection unsupported, next turn/session only. If preview incomplete, show actual revision-linked artifacts or unavailable. Never present fixture data as measured. All exclusions in SPEC remain deliberate; normal engineering tests still required.
+Prioritize functioning board + two branch views + own structural graph + evidence-backed semantic projection/Q&A + scoped grants + revision-linked verification. If model adapter unavailable, deterministic fallback clearly labeled (not evidence of System 1 model speed); extraction may use bounded structured autoregressive fallback. If hosted usage unavailable, report payload token estimates separately and no exact billed claims. If tool host cannot enforce permissions, disable unsafe execution; if live context injection unsupported, next turn/session only. If preview incomplete, show actual revision-linked artifacts or unavailable. Never present fixture data as measured. All exclusions in SPEC remain deliberate; normal engineering tests still required.

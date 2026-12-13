@@ -23,7 +23,7 @@ Turn software requirements into verified changes through parallel agents, with a
 | F15 | Clarification | Create deduplicated question with affected tasks, context/evidence, options and scope. Unrelated work continues. Human answer creates approved requirement/decision; validate before unblocking. |
 | F16 | Verification | Build/test preview on isolated origin, real screenshot/log artifacts tied to branch + commit/overlay. Failure creates repair task. Optimization preserves required behavior via checks. |
 | F17 | Capabilities UI | Installed/healthy/versioned integrations, catalog, per-agent grants and denials, policy editor for operator, expiry/revocation, model routing traces. No fake connections. |
-| F18 | Hackathon comparison | Compare one real engineering task with and without GraphSync using the same Gemini model, checks and budget. |
+| F18 | Release readiness | Verify the workflow on a real repository and retain revision-linked results for success, failure, denial and restart recovery. |
 | F19 | Observability | Durable event stream, branch-specific changes, graph indexing freshness, model route and usage, health and restart reconciliation. UI snapshot and SSE replay. |
 
 ## Branch semantics
@@ -35,11 +35,9 @@ Discover catalog out of band: compact name, purpose, side effects, scopes, versi
 ## Knowledge and human experience
 One graph, four layers, different projections. Structural facts deterministic; uncertain calls labeled unresolved. Semantic units synthesize behavior only with evidence. Intent must come from approved requirements/notes, never infer motive from source alone. Operational error triage: structured parsing → typed extraction → decision route → deterministic policy → diagnostic worker or clarification only if needed. Redact secrets before model inputs; keep raw evidence under permission. Human Q&A returns short answer, current branch/revision, evidence links and uncertainty. Architecture has System/Feature/Code levels, readable flow/sequence and explanations. Agents get relevant compact evidence and code refs. Do not turn the KG into a complete replacement for source code.
 
-## Gemini and the hackathon comparison
+## Optional hosted reasoning
 
 Use the user's Google AI Studio Gemini key for hosted reasoning. Read `GEMINI_API_KEY` from the backend environment and configure a model available under the user's free-tier quota. Keep indexing, routing and retrieval deterministic by default. Run routine tests offline with stubs. The optional live smoke test makes one small request with no retries. Enforce explicit request and output-token limits and stop on quota or budget exhaustion.
 
-Pick one real repository issue and agree on its acceptance checks before running it. Start independent worktrees from the same commit with the same brief, Gemini model, allowed tools and per-run limits. Run each workflow once. The conventional workflow uses ordinary repository tools. GraphSync adds branch-aware context. Record both diffs, check results, elapsed time, failures, all Gemini requests including setup, and provider-reported tokens when available. Report this as one case study. Formal FactoryBench is deferred. Engineering and security checks remain required.
-
-## Minimum acceptance demo
-Approve plan, run two real agents on separate branches; show board and branch comparison, living architecture drill-down, human question with evidence, branch-local change not polluting integration view, compact updated manifest, JEV-like route selecting limited capabilities with denied unauthorized tool request, merge candidate and real tests/preview, the real-task comparison results. If unavailable explicitly disclose. No simulated data presented as measured.
+## Release acceptance
+Approve plan, run two real agents on separate branches; show board and branch comparison, living architecture drill-down, human question with evidence, branch-local change not polluting integration view, compact updated manifest, JEV-like route selecting limited capabilities with denied unauthorized tool request, merge candidate and real tests/preview, restart recovery. If unavailable explicitly disclose. No simulated data presented as measured.

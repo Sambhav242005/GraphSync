@@ -17,7 +17,7 @@ A local-first cognitive software factory. A human gives requirements, approves a
 | D09 | Deterministic scheduling and authorization | Fast model recommends route/tools/skills, never grants privileges or executes unrestricted actions |
 | D10 | Versioned context manifests and capability manifests | Targeted change delivery; actual hosted KV mutation out of scope |
 | D11 | Existing MCP SDK and skills conventions; lazy discovery, per-agent task-scoped permissions | Only necessary capability metadata/instructions reach model |
-| D12 | One real-task comparison for the hackathon | Formal FactoryBench deferred |
+| D12 | Release readiness | Verify real workflows, isolation, recovery and failure handling on the release revision |
 | D13 | Human clarification inbox and visual verification | Block affected tasks only; real test evidence and screenshots tied to revision |
 | D14 | Codex initially via documented adapter, other agents pluggable | Capability probe; no assumptions about unsupported mid-session updates or telemetry |
 | D15 | Branch-aware projections and cross-branch sharing rules | A proposed change on a feature branch must never appear as merged truth on main |
@@ -38,4 +38,4 @@ Use Gemini through AI Studio for hosted reasoning. Keep routine testing offline 
 Implementation references include [RTK](https://github.com/rtk-ai/rtk), [Tree-sitter](https://tree-sitter.github.io/tree-sitter/), [Git worktrees](https://git-scm.com/docs/git-worktree), and the [Model Context Protocol](https://modelcontextprotocol.io/). The [Cloudflare talk](https://youtu.be/cYcYfM9Mvwo) inspired the design. Verify exact model identifiers, licenses and interfaces at setup. Never send private source or logs to an unapproved remote model.
 
 ## Explicit non-goals / open decisions
-No measured improvement yet; no full Gortex clone, no general IDE, no own inference server, no real hosted KV mutation, no unrestricted SQL writes, no auto-push/deploy. Collective KG extraction quality is future research; write safety, software quality, agent scaling, KV and skills/MCP efficiency are outside the hackathon comparison, but normal engineering/security tests remain required. Open choices: exact model/runtime, supported language coverage, embedding model, agent host capability enforcement, sandbox OS, dependency pins, hackathon rules. Record changes and unsupported features honestly. No automatic fallback from sandbox to unrestricted execution.
+No measured improvement yet; no full Gortex clone, no general IDE, no own inference server, no real hosted KV mutation, no unrestricted SQL writes, no auto-push/deploy. Engineering and security tests remain required. Open choices: exact model/runtime, supported language coverage, embedding model, agent host capability enforcement, sandbox OS, dependency pins. Record changes and unsupported features honestly. No automatic fallback from sandbox to unrestricted execution.

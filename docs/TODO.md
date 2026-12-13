@@ -16,6 +16,7 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 - [x] **T17 (Execution)** — Immutable merge candidates, expected target SHA, exact approval binding, conflict detection, and conditional publication. Evidence: [real Git merge tests](../backend/tests/test_merge_queue.py).
 - [x] **T18 (Capabilities)** — Deterministic policy, authenticated expiring grants, and a local read-only gateway. Evidence: [scope, revoke and denial tests](../backend/tests/test_capability_gateway.py). Unsupported worker hosts remain disabled.
 - [ ] **T13 (Execution)** — Real Codex adapter + sandbox, session lifecycle, budget/usage, scoped gateway, capability/turn support probe, cancellation. Depends T12,T18. Evidence: real worker smoke, unauthorized action denied, unknown usage truthful.
+- [ ] **T13.1 (Execution)** — Operator-initiated local model proposal for a ready task, isolated JavaScript or Python check and reviewed branch creation. Depends T11,T18,T26.3.
 - [ ] **T14 (Kernel)** — Dispatch ready workers with branch snapshot and minimum policy-safe capability set; restart/cancel reconciliation. Depends T10,T13,T18. Evidence: two real concurrent workers on distinct branches.
 - [x] **T15 (UI)** — Live Kanban, branch and run filters, execution and integration state, and versioned task actions. Evidence: [end-to-end live board test](../frontend/tests/live-board.spec.ts).
 - [x] **T15.1 (UI)** — Draft, edit, approve, and start a plan in the live workspace. Evidence: [live plan-to-board flow and dependency validation](../frontend/tests/plans.spec.ts).
@@ -56,13 +57,10 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 - [ ] **T32 (Kernel)** — Test/repair/optimization and merge gating; integrate only verified candidate/approved exception. Depends T14,T17,T30. Evidence: failed check repair, integration state distinct from branch completion.
 - [ ] **T33 (UI)** — Workforce/status, context/manifest timeline, branch/usage, integration health. Depends T02,T13,T25,T37. Evidence: real session and usage source labels.
 
-## Gate 4 - Hackathon comparison
-- [ ] **T40 (Lead/QA)** - Run one real issue with conventional tools and GraphSync per SPEC. Depends T03,T23. Evidence includes diffs, acceptance results, Gemini usage, time and failures.
-
-## Gate 5 — Integration and delivery
-- [ ] **T50 (Lead/QA)** — End-to-end project → plan → parallel branches → minimal grants → graph → human Q&A → branch change → clarification → merge/preview → real-task comparison. Depends T15,T16,T19,T25,T27,T31,T32,T39,T40. Evidence: real walkthrough.
+## Gate 4 — Integration and delivery
+- [ ] **T50 (Lead/QA)** — End-to-end project → plan → parallel branches → minimal grants → graph → human Q&A → branch change → clarification → merge/preview → restart recovery. Depends T15,T16,T19,T25,T27,T31,T32,T39. Evidence: real walkthrough.
 - [ ] **T51 (QA)** — Independent security/recovery/branch/screenshot tests, access isolation, grants, secrets, accessibility, model failures. Depends T50. Evidence: actual reports, limitations recorded.
-- [ ] **T52 (Lead)** — Demo instructions, third-party credit, pins, measured pitch evidence and explicit unsupported features. Depends T50,T51.
+- [ ] **T52 (Lead)** — Operator instructions, third-party credit, pins, release evidence and explicit unsupported features. Depends T50,T51.
 
 ## Future research / non-goals
 - [ ] Annotated collective KG extraction quality and broader semantic accuracy study.
