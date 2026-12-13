@@ -25,6 +25,7 @@ from app.scheduler import Scheduler
 from . import control
 from .access import PROVIDER, WorkerAccess, policy, require_live
 from .context import instructions, safe_text, skill_catalog
+from .repairs import feedback as repair_feedback
 from .routing import Focus, RoutingTrace, route
 from .dispatch import _exclusive
 from .harnesses import ACCOUNT_MODELS, codex_json
@@ -338,7 +339,8 @@ def generate(db, task, scope, attempt, root, version, session):
         skills = instructions(db, project, scope, pins)
         routing = [focus.trace.model_dump()]
         requested = list(dict.fromkeys([*(p for p in task.planned_paths if p in original), *focus.context]))
-        feedback, working, failures, tried, seen = "", original, [], set(), {}
+        feedback = repair_feedback(db, task, attempt)
+        working, failures, tried, seen = original, [], set(), {}
         first = resumes = 0
 
     access = WorkerAccess(db, task, attempt, version, routing[0], skills, saved)

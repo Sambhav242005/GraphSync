@@ -265,6 +265,11 @@ p.inline-error { color: var(--danger); }
   font: 13px/1.6 var(--font-mono); white-space: pre-wrap;
 }
 .harness-panel p { margin: 0; }
+.harness-panel .repair-option {
+  display: flex; align-items: flex-start; gap: 8px; font-weight: 400; line-height: 1.5;
+  padding: 5px 0; font-size: 13px; cursor: pointer;
+}
+.repair-option input { width: 16px; height: 16px; min-height: 0; margin: 2px 0 0; flex: none; }
 
 .board-chat { margin-inline-start: auto; align-self: end; }
 .board-chat button {

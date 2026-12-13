@@ -778,6 +778,7 @@ function HarnessPanel({ task, snapshot, ready, review, pendingPeer, pending, set
 }) {
   const [response, setResponse] = useState<HarnessResponse>();
   const [answer, setAnswer] = useState("");
+  const [autoRepair, setAutoRepair] = useState(true);
   const asking = task.execution_state === "paused" && task.blocker === "Codex needs clarification";
   const [index, setIndex] = useState(0);
   const [error, setError] = useState("");
@@ -797,7 +798,9 @@ function HarnessPanel({ task, snapshot, ready, review, pendingPeer, pending, set
         ...(action === "run" && { target }),
         ...((action === "answer" || action === "dismiss") && { attempt_id: current?.attempt_id }),
         ...(action === "answer" && { answer }),
-        ...(["verify", "candidate", "merge"].includes(action) && { attempt_id: current?.attempt_id }),
+        ...(["verify", "candidate", "merge", "repair"].includes(action) && { attempt_id: current?.attempt_id }),
+        ...(task.harness === "codex" && ["approve", "verify", "candidate"].includes(action) &&
+          { repair_on_failure: autoRepair }),
         ...(action === "merge" && { candidate_id: current?.candidate_id, candidate_sha: current?.candidate_sha }),
         ...((action === "approve" || action === "reject") && {
           attempt_id: current?.attempt_id, preview_hash: current?.preview_hash,
@@ -823,6 +826,7 @@ function HarnessPanel({ task, snapshot, ready, review, pendingPeer, pending, set
   const [worker, setWorker] = useState<HarnessResponse["worker"]>();
   useEffect(() => {
     if (!automatic || current?.branch || current?.question || working || !(asking || task.stage === "test" || task.stage === "done" ||
+        (task.execution_state === "failed" && task.blocker === "Configured verification checks failed") ||
         (task.stage === "optimize" && task.execution_state === "completed"))) return;
     let active = true;
     harnessCommand(task.project_id, task.id, {
@@ -831,7 +835,7 @@ function HarnessPanel({ task, snapshot, ready, review, pendingPeer, pending, set
     }).then(value => { if (active && (value.branch || value.question)) setResponse(value); })
       .catch(reason => { if (active) setError((reason as Error).message); });
     return () => { active = false; };
-  }, [automatic, asking, current?.question, current?.branch, working, snapshot, task.id, task.project_id, task.harness, task.version,
+  }, [automatic, asking, current?.question, current?.branch, working, snapshot, task.id, task.project_id, task.harness, task.version, task.blocker,
     task.stage, task.execution_state]);
   useEffect(() => {
     if (!running) return;
@@ -853,7 +857,12 @@ function HarnessPanel({ task, snapshot, ready, review, pendingPeer, pending, set
   }, [running, onConflict, task.project_id, task.id, task.version, task.harness, snapshot]);
 
   if (!ready && !asking && !running && !review && !working && !error && !response?.branch) return null;
+  const repairOption = automatic && <label className="repair-option">
+    <input type="checkbox" checked={autoRepair} disabled={pending} onChange={event => setAutoRepair(event.target.checked)} />
+    <span>Queue one Codex repair if checks fail or changes conflict. Uses the task’s remaining attempts.</span>
+  </label>;
   return <div className="harness-panel">
+    {current?.repair_notice && <p role="status">{current.repair_notice}</p>}
     {asking && <div className="run-options clarification">
       <strong>Question from Codex</strong>
       {current?.question ? <>
@@ -934,6 +943,7 @@ function HarnessPanel({ task, snapshot, ready, review, pendingPeer, pending, set
       {automatic && current.attempt_id && <Link href={"/projects/" + task.project_id + "/verification?attempt=" +
         current.attempt_id + "&branch=" + encodeURIComponent(snapshot.ref)}>Inspect checks and preview</Link>}
       <pre tabIndex={0} aria-label="Proposed changes">{current.patch}</pre>
+      {repairOption}
       <div className="task-action-row">
         <button type="button" disabled={pending} onClick={() => void send("approve")}>Commit to new branch</button>
         <button type="button" disabled={pending} onClick={() => void send("reject")}>Reject proposal</button>
@@ -946,8 +956,12 @@ function HarnessPanel({ task, snapshot, ready, review, pendingPeer, pending, set
         {task.integration_state === "pending" && " Integration pending."}</p>
       <Link href={"/projects/" + task.project_id + "/verification?branch=" + encodeURIComponent(current.branch)}>
         Branch checks and preview</Link>
-      {task.stage === "test" && task.execution_state === "ready" &&
-        <button disabled={pending} type="button" onClick={() => void send("verify")}>Retry branch verification</button>}
+      {(task.integration_state === "blocked" || task.execution_state === "failed") && automatic &&
+        <button className="run-primary" disabled={pending} type="button" onClick={() => void send("repair")}>Repair with Codex</button>}
+      {task.stage === "test" && task.execution_state === "ready" && <>
+        {repairOption}
+        <button disabled={pending} type="button" onClick={() => void send("verify")}>Retry branch verification</button>
+      </>}
       {task.stage === "optimize" && task.execution_state === "completed" && (current.managed_target ? <>
         <span>Local target · <code>{shortRef(current.managed_target)}</code> at {snapshot.commit_sha.slice(0, 10)}</span>
         {pendingPeer && <p role="status">“{pendingPeer}” still uses this commit. Finish its review or stop that task before merging.</p>}
@@ -958,9 +972,10 @@ function HarnessPanel({ task, snapshot, ready, review, pendingPeer, pending, set
           <button className="run-primary" disabled={pending || Boolean(pendingPeer)} type="button" onClick={() => void send("merge")}>
             Approve local merge
           </button>
-        </> : <button disabled={pending} type="button" onClick={() => void send("candidate")}>
-          Review local merge
-        </button>}
+        </> : <>
+          {repairOption}
+          <button disabled={pending} type="button" onClick={() => void send("candidate")}>Review local merge</button>
+        </>}
       </> : <span>Board merges require a dedicated integration branch. This review branch is available for manual integration.</span>)}
     </div>}
     {error && <p role="alert" className="inline-error">{error}</p>}

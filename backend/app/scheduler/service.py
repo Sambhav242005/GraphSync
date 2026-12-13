@@ -95,6 +95,28 @@ def _has_active_attempt(attempts: list[Attempt]) -> bool:
     return any(attempt.state not in TERMINAL_ATTEMPTS for attempt in attempts)
 
 
+def enqueue_repair(repos: UnitOfWork, task: Task, attempt: Attempt, *, evidence: dict[str, JsonValue]) -> Task:
+    """Reopen a reviewed output and issue a single ticket in the caller's transaction."""
+    if _require_task(repos, task.id, task.version) != task:
+        raise WriteConflict("The reviewed task changed.")
+    failed_check = (task.stage, task.execution_state) == (Stage.BUILD, Execution.FAILED)
+    failed_merge = (task.stage, task.execution_state, task.integration_state) == (
+        Stage.OPTIMIZE, Execution.COMPLETED, Integration.BLOCKED)
+    attempts = repos.attempts.for_task(task.id)
+    if (not (failed_check or failed_merge) or task.harness != "codex" or attempt.provider != "codex-repository"
+            or repos.attempts.latest(task.id) != attempt or attempt.state != Execution.COMPLETED
+            or not repos.local_outputs.get(attempt.id) or _has_active_attempt(attempts)):
+        raise SchedulerError("invalid_transition", "This task has no failed reviewed output to repair.")
+    _require_attempt_capacity(_run_for_attempt(repos, task), attempts)
+    if _waiting_for(task, _tasks(repos)):
+        raise SchedulerError("dependency_unmet", "Task dependencies must be integrated before repair.")
+    updated = _change(repos, task, "repair_scheduled", stage=Stage.BUILD, execution_state=Execution.READY,
+                      integration_state=Integration.PENDING, blocker=None,
+                      details={"previous_attempt_id": str(attempt.id), **evidence})
+    repos.workers.enqueue(task.id)
+    return updated
+
+
 def _waiting_for(task: Task, tasks: dict[UUID, Task]) -> tuple[UUID, ...]:
     return tuple(
         dep for dep in task.dependency_ids

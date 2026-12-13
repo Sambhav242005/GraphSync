@@ -11,7 +11,8 @@ const api = "http://127.0.0.1:8042/api/v1/projects";
 const evidence = resolve(process.cwd(), "../.graphsync/evidence/t15");
 const main = "refs/heads/main";
 
-test("two independently reviewed Codex changes share one managed target", async ({page, request}) => {
+for (const repair of [false, true]) test(repair ? "automatic repair keeps the original task after a merge conflict" :
+  "two independently reviewed Codex changes share one managed target", async ({page, request}) => {
   test.setTimeout(450000);
   page.setDefaultTimeout(30000);
   const repo = await mkdtemp(join(tmpdir(), "graphsync-parallel-"));
@@ -36,9 +37,15 @@ test("two independently reviewed Codex changes share one managed target", async 
     expect(res.status()).toBe(201);
     const project: Project = await res.json();
     const base = api + "/" + project.id;
+    const title = (name: string) => !repair ? name + " numbers" :
+      name === "Multiply" ? "Enable compact mode" : "Choose blue accent";
+    const file = (name: string) => repair ? "display.json" : name.toLowerCase() + ".js";
     const tasks = ["Multiply", "Subtract"].map(name => ({
-      id:randomUUID(), title: name + " numbers", harness:"codex",
-      acceptance:["Create " + name.toLowerCase() + ".js exporting one CommonJS function to " +
+      id:randomUUID(), title: title(name), harness:"codex",
+      acceptance:repair ? ["Create or update display.json at repository root. Set the JSON property " +
+        (name === "Multiply" ? "compact to true" : 'accent to "blue"') +
+        ". Preserve all existing properties. Do not add other properties or change any other files."] :
+        ["Create " + name.toLowerCase() + ".js exporting one CommonJS function to " +
         name.toLowerCase() + " two integers. Test it in " + name.toLowerCase() +
         ".test.cjs. Do not modify other files."],
     }));
@@ -53,7 +60,7 @@ test("two independently reviewed Codex changes share one managed target", async 
     const area = page.getByRole("region", {name:"Codex worker queue"});
     const inspector = page.getByRole("region", {name:"Task details"});
     const button = (name: string) => inspector.getByRole("button", {name,exact:true});
-    const card = (name: string, status: string) => page.getByRole("button", {name: new RegExp(name + " numbers.*" + status)});
+    const card = (name: string, status: string) => page.getByRole("button", {name: new RegExp(title(name) + ".*" + status)});
     await area.getByRole("button", {name:/View queue/}).click();
     const schedule = area.getByRole("button", {name: "Schedule 2 tasks"});
     await expect(schedule).toBeVisible();
@@ -76,22 +83,31 @@ test("two independently reviewed Codex changes share one managed target", async 
     async function approveBranch(name: string) {
       await card(name, "paused").click();
       await button("Review checked changes").click();
-      await expect(inspector.getByLabel("Proposed changes")).toContainText(name.toLowerCase() + ".js");
+      await expect(inspector.getByLabel("Proposed changes")).toContainText(file(name));
+      const automatic = inspector.getByRole("checkbox", {name:/Queue one Codex repair/});
+      await expect(automatic).toBeChecked();
+      if (repair) {
+        await automatic.focus();
+        await expect(automatic).toBeFocused();
+        await automatic.uncheck();
+        await expect(automatic).not.toBeChecked();
+        await automatic.check();
+      }
       await button("Commit to new branch").click();
       await expect(inspector).toContainText("Branch tests passed.");
       await button("Review local merge").click();
-      await expect(inspector.getByLabel("Changes to integrate")).toContainText(name.toLowerCase() + ".js");
+      await expect(inspector.getByLabel("Changes to integrate")).toContainText(file(name));
     }
     const merge = button("Approve local merge");
     await approveBranch("Multiply");
     await expect(merge).toBeDisabled();
-    const held = inspector.getByText(/Subtract numbers.*still uses this commit/);
+    const held = inspector.getByText(new RegExp(title("Subtract") + ".*still uses this commit"));
     await held.evaluate(el => el.scrollIntoView({block:"center"}));
-    await shot("hold-light");
+    await shot(repair ? "repair-hold" : "hold-light");
     await page.getByRole("button", {name:"Switch to dark theme"}).click();
     await page.setViewportSize({width:390,height:844});
     await held.evaluate(el => el.scrollIntoView({block:"center"}));
-    await shot("hold-dark");
+    await shot(repair ? "repair-hold-dark" : "hold-dark");
     await page.setViewportSize({width:1440,height:900});
     await approveBranch("Subtract");
     await expect(merge).toBeEnabled();
@@ -101,20 +117,43 @@ test("two independently reviewed Codex changes share one managed target", async 
     expect(next).not.toBe(initial);
     await page.reload();
     await card("Multiply","completed").click();
-    await button("Review local merge").click();
-    await expect(inspector.getByLabel("Changes to integrate")).toContainText("multiply.js");
-    await expect(inspector.getByLabel("Changes to integrate")).not.toContainText("subtract.js");
+    if (repair) {
+      const option = inspector.getByRole("checkbox", {name:/Queue one Codex repair/});
+      await expect(option).toBeChecked();
+      await page.setViewportSize({width:390,height:844});
+      await option.focus();
+      await option.evaluate(el => el.scrollIntoView({block:"center"}));
+      await shot("repair-choice");
+      const scheduled = page.waitForResponse(r => r.url().endsWith("/harness") &&
+        r.request().postDataJSON()?.action === "candidate");
+      await button("Review local merge").click();
+      const response = await scheduled;
+      expect(response.status()).toBe(200);
+      const result = await response.json();
+      expect(result.task.id).toBe(tasks[0].id);
+      expect(result.repair_notice).toContain("repair scheduled");
+      await expect(card("Multiply","paused")).toBeVisible({timeout:180000});
+      await page.getByRole("button", {name:"Switch to light theme"}).click();
+      await page.setViewportSize({width:1440,height:900});
+      await approveBranch("Multiply");
+      await expect(inspector.getByLabel("Changes to integrate")).toContainText("compact");
+    } else {
+      await button("Review local merge").click();
+      await expect(inspector.getByLabel("Changes to integrate")).toContainText("multiply.js");
+      await expect(inspector.getByLabel("Changes to integrate")).not.toContainText("subtract.js");
+    }
     await expect(inspector).toContainText(next.slice(0,10));
     await merge.focus();
     await expect(merge).toBeFocused();
     await merge.evaluate(el => el.scrollIntoView({block:"center"}));
-    await shot("recheck");
+    await shot(repair ? "repaired" : "recheck");
     await merge.click();
     for (const name of ["Multiply","Subtract"]) {
       await expect(card(name,"merged")).toBeVisible();
-      expect(git("show", project.integration_ref + ":" + name.toLowerCase() + ".js")).toContain("exports");
+      if (!repair) expect(git("show", project.integration_ref + ":" + file(name))).toContain("exports");
     }
-    await shot("merged");
+    if (repair) expect(JSON.parse(git("show", project.integration_ref + ":display.json"))).toEqual({accent:"blue",compact:true});
+    await shot(repair ? "repair-merged" : "merged");
     expect(git("rev-parse","HEAD")).toBe(initial);
     expect(git("status","--porcelain")).toBe("");
   } finally {

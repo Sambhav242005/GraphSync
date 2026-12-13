@@ -66,7 +66,11 @@ Choose **Codex workers → View queue** on the board. The branch and Run filters
 
 The local service has two repository worker slots shared by scheduled and manually started tasks. Single-use approvals expire after 24 hours. Each batch supports up to 50 tasks. The queue survives a restart and waits for dependencies to merge. Two independent tasks can run together on separate branches or on the same managed integration commit. On a shared commit, finish or dismiss both proposals before merging. Review the changes one at a time. After the first merge, open the second task and choose **Review local merge** to check the combined revision. An old approval cannot publish it. Conflicts stay blocked for a repair. Keep the local services and Docker running. **Clear queue** withdraws pending approvals in the displayed scope. Stop an active worker from its card.
 
-The scheduler never commits, merges or pushes automatically. Pause, cancel, reassignment, changing the harness or changing dependencies removes a pending approval. Clear and reschedule a blocked item after correcting the issue. A retry needs a new approval.
+The scheduler never commits, merges or pushes automatically. Pause, cancel, reassignment, changing the harness or changing dependencies removes a pending approval. Clear and reschedule a blocked item after correcting the issue. An ordinary retry needs a new approval. A checked repair option authorizes one follow-up attempt.
+
+### Repair a failed branch or local merge
+
+**Queue one Codex repair** is checked by default on branch approval and merge review. It authorizes one fresh attempt on the same task if a reviewed branch fails its checks, combined checks fail, or the approved changes conflict. Clear the checkbox to inspect the failure before choosing **Repair with Codex**. The original branch and evidence are retained. A repair uses the latest approved target, a fresh scoped permission and the task's remaining attempt budget. It cannot commit or merge without a new review. Use **Clear queue** to withdraw an unstarted repair. Dependent tasks wait for the repaired change to merge.
 
 ### Worker permissions
 

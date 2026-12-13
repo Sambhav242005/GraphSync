@@ -70,6 +70,12 @@ class VerificationRecords:
                               (str(self.project), str(key))).fetchone()
         return VerificationRun.model_validate_json(row[0]) if row else None
 
+    def for_output(self, attempt_id, snapshot_id, phase):
+        row = self.db.execute("""SELECT record FROM verification_runs
+            WHERE project_id=? AND attempt_id=? AND snapshot_id=? AND json_extract(record,'$.phase')=?
+            ORDER BY rowid DESC LIMIT 1""", (str(self.project), str(attempt_id), str(snapshot_id), phase)).fetchone()
+        return VerificationRun.model_validate_json(row[0]) if row else None
+
     def recent(self, snapshot):
         # A published Git commit may also have a candidate snapshot with a different internal ID.
         rows = self.db.execute("""

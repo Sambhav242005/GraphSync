@@ -271,6 +271,12 @@ Each authorized Codex repository turn receives an evidence manifest pinned to it
 
 The operator decision transaction invalidates the latest affected worker receipts. The worker checks intent when submitting, on response, after checks, before saving a proposal and on review. The integration service checks again before publication is claimed. A change during a turn discards stale results within the original turn budget. Conflicts stop affected workers. Reconnection verifies the original grant and account and reuses a completed response's existing receipt. A checkpoint with an incompatible prompt, policy, account, branch or grant requires a retry.
 
+### Repair after reviewed output
+
+Codex approve, verify and candidate commands optionally accept repair_on_failure. The board shows this consent beside the applicable control. It covers at most one additional attempt following a recorded failed check or a blocked local candidate. The explicit repair action binds to the task version, attempt and current branch. The scheduler rechecks the active run, capacity, dependencies, provider, branch and policy, reopens the same task and creates a single queue ticket transactionally. The event references the prior attempt, candidate or verification and approved target. Original reviewed branches and evidence remain immutable. Dependent tasks only advance on publication of the successful repair.
+
+The next attempt receives a short reason and bounded redacted log lines from the failed branch or candidate. No earlier file contents are copied to the new worker. It must use current authorized inputs. Missing evidence, exhausted attempts and external target moves fail closed. The checkbox never authorizes a new commit or merge.
+
 ### Verification and restart recovery
 
 Migration 014 binds command and preview evidence to committed snapshots. An immutable proposal run can contain a recovery hash. Its matching entry in the existing private worker checkpoint includes the receipt ID, candidate digest and bounded test result metadata or a redacted failure diagnostic. Both records commit in the same database transaction. A replay of the confirmed native response must match the receipt, candidate, attempt, snapshot, turn and result hash. A mismatch stops execution. A saved failure follows the existing repair budget. Recovery restores recorded results only. A crash before the result transaction commits can require repeating an isolated check. Restoring the result grants no permission to write or publish a branch.

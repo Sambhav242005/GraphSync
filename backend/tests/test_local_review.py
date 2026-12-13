@@ -199,6 +199,74 @@ class LocalReview(unittest.TestCase):
         with self.assertRaises(ProjectError):
             service.history(self.project, scope.model_copy(update={"ref": approval.branch}))
 
+    def test_branch_failure_option_queues_one_repair_with_safe_diagnostic(self):
+        task = self.select_harness(Job(self.task, PATH, "add", TEST), "codex")
+        _, scope = operator.ready(self.db, self.project, task.id)
+        def send(action, version, **fields):
+            return execute(self.db, self.project, task.id, HarnessCommand(**scope.model_dump(),
+                expected_version=version, action=action, harness="codex", **fields))
+
+        turn = repository.WorkerTurn(question="", reads=[], edits=[
+            repository.Edit(path=PATH, before="a - b", after="a + b")])
+        error = {"exit_code": 8, "stdout": "expected sum after branch check", "stderr": "password=do-not-share"}
+        with patch.object(repository, "codex_json", return_value=turn), patch.object(repository, "local_docker"), \
+                patch.object(repository, "_run_check", side_effect=[{"exit_code": 0}, error]):
+            result = repository.start(self.db, task, scope, None)
+            review = send("review", result.version)
+            queued = send("approve", result.version, preview_hash=review.preview_hash,
+                          attempt_id=review.attempt_id, repair_on_failure=True)
+        self.assertEqual((queued.task.stage, queued.task.execution_state), ("build", "ready"))
+        self.assertIn("repair", queued.repair_notice.lower())
+        with self.assertRaises(Blocked):
+            send("repair", queued.task.version, attempt_id=review.attempt_id)
+        with self.db.read(self.project) as repos:
+            ticket, = repos.workers.queue()
+            self.assertEqual(ticket.task_id, task.id)
+            self.assertIsNotNone(repos.local_outputs.get(review.attempt_id))
+        pool = WorkerPool(self.db)
+        self.addCleanup(pool.close)
+        with patch.object(repository, "codex_json", return_value=turn) as model, patch.object(
+                repository, "local_docker"), patch.object(repository, "_run_check", return_value={"exit_code": 0}):
+            pool.tick()
+            future, = pool.jobs.values()
+            future.result(timeout=30)
+        self.assertIn("expected sum after branch check", model.call_args.args[2]["feedback"])
+        self.assertNotIn("do-not-share", str(model.call_args.args))
+        with self.db.read(self.project) as repos:
+            self.assertEqual(len(repos.attempts.for_task(task.id)), 2)
+            self.assertNotEqual(repos.attempts.latest(task.id).id, review.attempt_id)
+            self.assertEqual(repos.tasks.get(task.id).blocker, "Checked proposal awaiting local review")
+            self.assertFalse(repos.workers.queue())
+
+    def test_review_repair_respects_attempt_budget_and_leaves_the_failure_visible(self):
+        key = uuid4()
+        plan = self.service.create_plan(self.project, PlanDraft(requirements="Fix", max_attempts=1, tasks=(
+            TaskDraft(id=key, title="Sum", acceptance=("Return a plus b",)),)))
+        approved = self.service.approve_plan(self.project, plan.id, plan.version)
+        self.service.start_run(self.project, RunRequest(plan_id=plan.id, expected_version=approved.version), "bounded")
+        task, scope = operator.ready(self.db, self.project, key)
+        def send(action, version, **fields):
+            return execute(self.db, self.project, key, HarnessCommand(**scope.model_dump(),
+                expected_version=version, action=action, harness="codex", **fields))
+
+        turn = repository.WorkerTurn(question="", reads=[], edits=[
+            repository.Edit(path=PATH, before="a - b", after="a + b")])
+        with patch.object(repository, "codex_json", return_value=turn), patch.object(repository, "local_docker"), \
+                patch.object(repository, "_run_check", side_effect=[{"exit_code": 0}, {"exit_code": 1}]):
+            result = repository.start(self.db, task, scope, None)
+            review = send("review", result.version)
+            failed = send("approve", result.version, preview_hash=review.preview_hash,
+                          attempt_id=review.attempt_id, repair_on_failure=True)
+        self.assertIn("attempts", failed.repair_notice)
+        self.assertEqual(failed.task.execution_state, "failed")
+        self.assertTrue(failed.branch)
+        with self.assertRaises(SchedulerError) as denied:
+            send("repair", failed.task.version, attempt_id=review.attempt_id)
+        self.assertEqual(denied.exception.code, "retry_budget_exhausted")
+        with self.db.read(self.project) as repos:
+            self.assertFalse(repos.workers.queue())
+            self.assertEqual(len(repos.attempts.for_task(key)), 1)
+
     def test_repository_without_paths_and_multi_file_review(self):
         job = Job(uuid4(), PATH, "add", TEST)
         plan = self.service.create_plan(self.project, PlanDraft(requirements="Math", tasks=(TaskDraft(
@@ -857,7 +925,7 @@ class LocalReview(unittest.TestCase):
         native = repository.codex_json
 
         def work(schema, prompt, content, *, session):
-            if not session.thread_id and content["task"] != "Document arithmetic":
+            if not session.thread_id and content["task"] != "Document arithmetic" and not content["feedback"]:
                 both.wait()
             if live:
                 return native(schema, prompt, content, session=session)
@@ -865,7 +933,7 @@ class LocalReview(unittest.TestCase):
             if not name:
                 path, text = "docs/arithmetic.md", "Multiplication and subtraction"
             else:
-                path = ("multiply" if conflict else name) + ".js"
+                path = ("multiply" if conflict and not content["feedback"] else name) + ".js"
                 text = "module.exports = (a, b) => " + ("a * b" if name == "multiply" else "a - b") + ";\n"
             if overlap:
                 return schema(question="", reads=[], edits=[
@@ -907,12 +975,35 @@ class LocalReview(unittest.TestCase):
             with self.assertRaisesRegex(Blocked, "outside approved merges"):
                 send(b, "candidate", attempt_id=second)
             self.git("update-ref", target, ca.candidate_sha, outside)
-        updated = send(b, "candidate", attempt_id=second)
+        updated = send(b, "candidate", attempt_id=second, repair_on_failure=conflict)
         if conflict or overlap:
-            self.assertEqual(updated.task.integration_state, "blocked")
-            self.assertIn("conflict" if conflict else "reviewed proposal", updated.task.blocker)
             self.assertEqual(self.git("rev-parse", target), ca.candidate_sha)
             self.assertEqual(self.git("rev-parse", "HEAD"), initial)
+            if overlap:
+                self.assertEqual(updated.task.integration_state, "blocked")
+                self.assertIn("reviewed proposal", updated.task.blocker)
+                with self.assertRaises(Blocked):
+                    send(b, "repair", attempt_id=first)
+                updated = send(b, "repair", attempt_id=second)
+            self.assertIn("repair", updated.repair_notice.lower())
+            self.assertEqual((updated.task.stage, updated.task.execution_state), ("build", "ready"))
+            with db.read(project.id) as repos:
+                blocked = repos.merge_candidates.get(repos.local_candidates.latest(second).candidate_id)
+                self.assertEqual(blocked.state, "blocked")
+                self.assertIn("conflict" if conflict else "reviewed proposal", blocked.reason)
+                self.assertEqual({q.task_id for q in repos.workers.queue()}, {b, child})
+                self.assertEqual(repos.tasks.get(child).execution_state, "queued")
+            pool.tick()
+            repair, = pool.jobs.values()
+            repair.result(timeout=45)
+            repaired = branch(b)
+            self.assertNotEqual(repaired, second)
+            with db.read(project.id) as repos:
+                self.assertEqual(repos.snapshots.get(repos.attempts.get(repaired).snapshot_id).commit_sha, ca.candidate_sha)
+            self.assertEqual(merge(b, send(b, "candidate", attempt_id=repaired)).stage, "done")
+            with db.read(project.id) as repos:
+                self.assertEqual(repos.tasks.get(child).execution_state, "ready")
+                self.assertEqual(len(repos.attempts.for_task(b)), 2)
             return
         self.assertNotEqual(cb.candidate_id, updated.candidate_id)
         self.assertNotEqual(cb.candidate_sha, updated.candidate_sha)

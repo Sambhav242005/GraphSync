@@ -13,12 +13,15 @@ from app.workspace.git import GitError
 from app.contracts.domain import CommitSha, Contract, Harness, Positive, RepoPath, Task
 from app.knowledge.graph import GraphService
 from app.knowledge.graph_types import IndexGraphRequest
-from app.projects.service import ProjectService
+from app.db import WriteConflict
+from app.projects.service import ProjectError, ProjectService
+from app.scheduler import SchedulerError
 
 from . import control
 from .dispatch import Job, _run, apply_proposal, recover
 from .harnesses import ACCOUNT_MODELS
 from .local import Blocked, validate_pair
+from .repairs import schedule as schedule_repair
 from .routing import RoutingTrace
 from .workflow import ready
 
@@ -31,7 +34,8 @@ class Target(Contract):
 
 class HarnessCommand(IndexGraphRequest):
     action: Literal["options", "run", "review", "approve", "reject", "repository", "recover", "output",
-                    "verify", "candidate", "merge", "stop", "answer", "dismiss"]
+                    "verify", "candidate", "merge", "stop", "answer", "dismiss", "repair"]
+    repair_on_failure: bool | None = Field(default=None, strict=True)
     answer: str | None = Field(default=None, max_length=2000)
     expected_version: Positive
     harness: Harness
@@ -55,6 +59,7 @@ class HarnessResult(Contract):
     branch: str | None = None
     commit: str | None = None
     verification: str | None = None
+    repair_notice: str | None = None
     progress: str | None = None
     worker: Literal["active", "stopping", "absent", "recovering"] | None = None
     question: str | None = None
@@ -196,7 +201,26 @@ def _clarification(db, task, scope, command):
         return HarnessResult(task=updated)
 
 
+def _repair(db, task, command):
+    updated = schedule_repair(db, task, command, command.attempt_id)
+    return HarnessResult(task=updated, repair_notice="Codex repair scheduled on this task. Review the next proposal.")
+
+
 def execute(db, project, task_id, command: HarnessCommand, background=None) -> HarnessResult:
+    if command.repair_on_failure and (command.harness != "codex" or
+                                      command.action not in ("approve", "verify", "candidate")):
+        raise Blocked("Automatic repair applies only to Codex branch or candidate checks.")
+    result = _execute(db, project, task_id, command, background)
+    if (command.repair_on_failure and result.attempt_id == command.attempt_id
+            and (result.task.execution_state == "failed" or result.task.integration_state == "blocked")):
+        try:
+            return _repair(db, result.task, command)
+        except (Blocked, SchedulerError, ProjectError, WriteConflict) as error:
+            return result.model_copy(update={"repair_notice": f"Repair not scheduled. {error}"})
+    return result
+
+
+def _execute(db, project, task_id, command, background):
     from .repository import AWAITING
     board = ProjectService(db).board(project, command.snapshot_id, command.ref, command.commit_sha)
     task = next((item for item in board.tasks if item.id == task_id), None)
@@ -205,6 +229,8 @@ def execute(db, project, task_id, command: HarnessCommand, background=None) -> H
     scope = IndexGraphRequest(snapshot_id=command.snapshot_id, ref=command.ref, commit_sha=command.commit_sha)
     if command.action in ("answer", "dismiss") or (command.action == "output" and task.blocker == AWAITING):
         return _clarification(db, task, scope, command)
+    if command.action == "repair":
+        return _repair(db, task, command)
     if command.action == "repository":
         from .repository import start
         return HarnessResult(task=start(db, task, scope, background))

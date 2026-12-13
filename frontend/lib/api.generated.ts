@@ -1485,7 +1485,9 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "options" | "run" | "review" | "approve" | "reject" | "repository" | "recover" | "output" | "verify" | "candidate" | "merge" | "stop" | "answer" | "dismiss";
+            action: "options" | "run" | "review" | "approve" | "reject" | "repository" | "recover" | "output" | "verify" | "candidate" | "merge" | "stop" | "answer" | "dismiss" | "repair";
+            /** Repair On Failure */
+            repair_on_failure?: boolean | null;
             /** Answer */
             answer?: string | null;
             /** Expected Version */
@@ -1539,6 +1541,8 @@ export interface components {
             commit?: string | null;
             /** Verification */
             verification?: string | null;
+            /** Repair Notice */
+            repair_notice?: string | null;
             /** Progress */
             progress?: string | null;
             /** Worker */
