@@ -70,6 +70,9 @@ class SessionTests(unittest.TestCase):
                   self.event("item/completed", turnId="one", item=dict(type="agentMessage", text="answer")),
                   self.event("turn/completed", turn=dict(id="one", status="completed")))
         self.assertEqual(self.session.total_tokens, 127)
+        self.turn(self.event("item/completed", turnId="one", item=dict(type="agentMessage", text="answer")),
+                  self.event("turn/completed", turn=dict(id="one", status="completed")))
+        self.assertIsNone(self.session.total_tokens)
 
     def test_capabilities_are_not_granted_by_requests(self):
         for event in (self.tool(tool="shell"), self.tool(turnId="other"), self.tool(namespace="host"),

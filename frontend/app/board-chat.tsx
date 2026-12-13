@@ -32,13 +32,37 @@ export function RoutingInfo({ trace }: { trace: components["schemas"]["RoutingTr
   </details>;
 }
 
+function previousMessages(key: string): Message[] {
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (!raw || raw.length > 120000) return [];
+    const entries: unknown = JSON.parse(raw);
+    if (!Array.isArray(entries) || entries.length > 12 || !entries.every(m =>
+      m && ["user", "assistant"].includes(m.role) && typeof m.text === "string"
+      && m.text.length > 0 && m.text.length <= 4000)) return [];
+    return entries.map(({ role, text }) => ({ role, text }));
+  } catch {
+    return [];
+  }
+}
+
 export function BoardChat({ snapshot, selected, refresh }: {
   snapshot: Snapshot;
   selected?: Task;
   refresh: (id: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [messages, setMessages] = useState<Message[]>([]);
+  const storageKey = "graphsync.chat.v1." + snapshot.project_id + "." + snapshot.id;
+  const [messages, setMessages] = useState<Message[]>(() => previousMessages(storageKey));
+  function remember(entries: Message[]) {
+    setMessages(entries);
+    try {
+      if (entries.length) sessionStorage.setItem(storageKey, JSON.stringify(entries.slice(-12)));
+      else sessionStorage.removeItem(storageKey);
+    } catch {
+      setError("Browser storage unavailable. Chat changes may be lost on reload.");
+    }
+  }
   const [reply, setReply] = useState<Reply>();
   const [decisions, setDecisions] = useState<Record<number, Reply["routing"]>>({});
   const [draft, setDraft] = useState("");
@@ -64,7 +88,7 @@ export function BoardChat({ snapshot, selected, refresh }: {
     setDraft("");
     try {
       const result = await boardChat(project, { ...scope, selected: selected?.id, messages: next.slice(-12) });
-      setMessages([...next, { role: "assistant", text: result.message }]);
+      remember([...next, { role: "assistant", text: result.message }]);
       setReply(result);
       setDecisions(prev => ({ ...prev, [next.length]: result.routing }));
     } catch (reason) {
@@ -101,7 +125,9 @@ export function BoardChat({ snapshot, selected, refresh }: {
             action: "repository", harness: "codex" });
         }
       } else if (id && version && action !== "none") {
-        if (action === "run") {
+        if (action === "cancel" && result.active_run) {
+          await harnessCommand(project, id, { ...scope, expected_version: version, action: "stop", harness: "codex" });
+        } else if (action === "run") {
           await harnessCommand(project, id, { ...scope, expected_version: version, action: "repository", harness: "codex" });
         } else {
           await applyTaskAction(project, id, { ...scope, expected_version: version,
@@ -109,8 +135,9 @@ export function BoardChat({ snapshot, selected, refresh }: {
         }
       }
       if (id) refresh(id);
-      setMessages(previous => [...previous, { role: "assistant",
-        text: run || action === "run" ? "Codex started. Follow progress on the task card." : `Board updated · ${result.title}` }]);
+      remember([...messages, { role: "assistant",
+        text: action === "cancel" && result.active_run ? "Stop requested. Check the card for confirmation." :
+          run || action === "run" ? "Codex started. Follow progress on the task card." : `Board updated · ${result.title}` }]);
     } catch (reason) {
       if (created) refresh(created);
       setError((created ? "Task created. Check its status before retrying. " : "") + (reason as Error).message);
@@ -128,7 +155,7 @@ export function BoardChat({ snapshot, selected, refresh }: {
     }}>
       <header><strong>Codex</strong><span>{shortRef(snapshot.ref)}</span>
         <button type="button" disabled={busy} onClick={() => {
-          setMessages([]); setDecisions({}); setReply(undefined); setError(""); setDraft("");
+          setError(""); remember([]); setDecisions({}); setReply(undefined); setDraft("");
         }}>New chat</button>
         <button type="button" aria-label="Close board chat" onClick={() => setOpen(false)}>×</button>
       </header>
@@ -161,6 +188,7 @@ export function BoardChat({ snapshot, selected, refresh }: {
         {error && <p role="alert" className="inline-error">{error}</p>}
       </div>
       <form onSubmit={e => { e.preventDefault(); void send(); }}>
+        <small>This tab remembers 12 messages per revision. New chat clears them.</small>
         <small>System 1 and chat use your Codex account for messages, task details and relevant enabled skills.</small>
         {selected && <small>Selected · {selected.title} · {selected.execution_state}</small>}
         <textarea aria-label="Message Codex" placeholder="Message Codex…" rows={2} ref={input} value={draft}

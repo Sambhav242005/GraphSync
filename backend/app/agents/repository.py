@@ -23,6 +23,7 @@ from app.knowledge.types import KnowledgeSubmission
 from app.projects.service import ProjectService
 from app.scheduler import Scheduler
 
+from . import control
 from .context import instructions, safe_text, skill_catalog
 from .routing import RoutingTrace, route
 from .dispatch import _exclusive
@@ -176,6 +177,7 @@ def check(files, changes, *, root=None, sha=None, progress=lambda _: None):
         inputs = {p: text for p, text in files.items() if p.endswith(
             (".py", ".json", ".txt") if python else (".js", ".cjs", ".mjs", ".ts", ".mts", ".cts", ".json", ".txt"))}
         payload = json.dumps(dict(files=inputs, tests=selected, python=python), sort_keys=True).encode()
+        control.checkpoint()
         with local_docker() as docker:
             result = _run_check(docker, payload, python)
         if result["exit_code"]:
@@ -205,6 +207,7 @@ def _current(db, task, scope, attempt, version):
 def generate(db, task, scope, attempt, root, version, session):
     project = task.project_id
     def progress(message):
+        control.checkpoint()
         with _status_lock:
             _status[project, task.id] = message
 
@@ -241,6 +244,7 @@ def generate(db, task, scope, attempt, root, version, session):
     seen = {}
 
     def validate():
+        control.checkpoint()
         _current(db, task, scope, attempt, version)
         if monotonic() - started > 2400 or instructions(db, project, scope, pins) != skills:
             raise Blocked("Run expired or enabled skills changed.")
@@ -304,6 +308,7 @@ def generate(db, task, scope, attempt, root, version, session):
                 raise CheckFailed("Test discovery", 1, "Add a focused, executable regression test.")
             break
         except Blocked as error:
+            control.checkpoint()
             if isinstance(error, SetupBlocked):
                 raise
             failure = dict(turn=turn+1, reason=str(error), candidate=digest(working), routing=routing[-1])
@@ -332,7 +337,8 @@ def generate(db, task, scope, attempt, root, version, session):
     report = dict(kind="repository_check", task=str(task.id), attempt=str(attempt.id), base=scope.commit_sha,
                   policy=version, skills={p: s["hash"] for p, s in skills.items()}, tests=tests, checks=checks,
                   files=sorted(changes), content=digest(changes), turns=turn+1, repairs=len(failures),
-                  session=session.thread_id, source_reads=session.reads, routing=routing)
+                  session=session.thread_id, source_reads=session.reads, routing=routing,
+                  coding_tokens=session.total_tokens, coding_model=session.model)
     record = KnowledgeIntake(db, project).ingest(KnowledgeSubmission(
         snapshot_id=scope.snapshot_id, ref=scope.ref, kind="log", task_id=task.id, attempt_id=attempt.id,
         content=json.dumps(report, sort_keys=True)))
@@ -354,6 +360,7 @@ def start(db, task, scope, background):
         reserved, attempt = scheduler.reserve_attempt(project, task.id, scope.snapshot_id, expected_version=task.version,
                                                        provider=PROVIDER, model=ACCOUNT_MODELS["codex"])
         running = scheduler.record_attempt(project, task.id, attempt.id, State.RUNNING, expected_version=reserved.version)
+        control.reserve(running)
     if background is not None:
         background.add_task(work, db, running, scope, attempt, root, version)
         return running
@@ -365,14 +372,25 @@ def work(db, task, scope, attempt, root, version):
     with _exclusive(db, task.id):
         scheduler = Scheduler(db)
         session = CodexSession()
+        token = control.enter(task)
         try:
-            with session:
-                proposal = generate(db, task, scope, attempt, root, version, session)
+            try:
+                control.checkpoint()
+                with session:
+                    proposal = generate(db, task, scope, attempt, root, version, session)
+            finally:
+                stopped = control.finish(task, token)
+            if stopped:
+                raise control.Stopped()
             with db.transaction(project) as repos:
                 if repos.tasks.get(task.id) != task or repos.attempts.get(attempt.id).state != "running":
                     raise Blocked("Task changed during the run.")
                 repos.local_proposals.add(proposal)
         except Exception as error:
+            if stopped:
+                return scheduler.record_attempt(project, task.id, attempt.id, State.CANCELED,
+                                                expected_version=task.version, reason="Stopped by operator",
+                                                session_id=session.thread_id)
             reason = str(error) if isinstance(error, Blocked) else "Repository run stopped. Check Git and local Docker."
             return scheduler.record_attempt(project, task.id, attempt.id, State.FAILED,
                                             expected_version=task.version, reason=reason, session_id=session.thread_id)
@@ -403,6 +421,8 @@ class Preview:
     session_turns: int
     source_reads: int
     routing: tuple[RoutingTrace, ...]
+    coding_model: str | None
+    coding_tokens: int | None
 
 
 def prepare(db, task, scope, saved, report):
@@ -422,7 +442,8 @@ def prepare(db, task, scope, saved, report):
     preview = Preview(diff(files, changes), saved.preview_hash, tuple(report["skills"]), tuple(report["tests"]),
                       tuple(c["step"] for c in report["checks"] if "step" in c), report.get("repairs", 0),
                       report["turns"] if report.get("session") else 0, report.get("source_reads", 0),
-                      tuple(RoutingTrace.model_validate(t) for t in report.get("routing", ())))
+                      tuple(RoutingTrace.model_validate(t) for t in report.get("routing", ())),
+                      report.get("coding_model"), report.get("coding_tokens"))
 
     def recheck():
         ProjectService(db).board(project, scope.id, scope.ref, scope.commit_sha)

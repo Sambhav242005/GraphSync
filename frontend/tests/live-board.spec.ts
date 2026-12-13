@@ -230,6 +230,19 @@ test("loads a real project board and enforces revision, state, and action versio
     await expect(input).toBeFocused();
     await page.unroute("**/api/workspace/projects/*/chat");
     await panel.getByLabel("Close board chat").click();
+    await page.reload();
+    await selection.selectOption({ index: 0 });
+    await page.getByText("Chat with Codex").click();
+    await expect(panel).not.toContainText("Confirm pause.");
+    await panel.getByLabel("Close board chat").click();
+    await selection.selectOption({ index: 1 });
+    await page.getByText("Chat with Codex").click();
+    await expect(panel).toContainText("Confirm pause.");
+    await expect(panel).not.toContainText("Check this task");
+    await expect(panel.getByRole("button", { name: "Pause task" })).toHaveCount(0);
+    await panel.getByRole("button", {name: "New chat"}).click();
+    await expect(panel).not.toContainText("Confirm pause.");
+    await panel.getByLabel("Close board chat").click();
     await page.getByRole("button", { name: "Switch to dark theme" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     await page.screenshot({ path: resolve(evidence, "board-dark.png"), fullPage: true });
@@ -243,6 +256,15 @@ test("loads a real project board and enforces revision, state, and action versio
       await selection.selectOption({ index: 0 });
       await page.reload();
       await integrationCard.click();
+      await inspector.getByText("Run Codex on repository").click();
+      const stop = inspector.getByText("Stop Codex run");
+      await expect(stop).toBeVisible({ timeout: 15000 });
+      await stop.focus();
+      await page.screenshot({ path: resolve(evidence, "worker-stop.png"), fullPage: true });
+      page.once("dialog", dialog => dialog.accept());
+      await stop.click();
+      await expect(integrationCard).toContainText("canceled", { timeout: 30000 });
+      await expect(inspector).toContainText("Stopped by operator");
       const api = `${upstream}/${project.id}/skills`;
       const headers = { Authorization: `Bearer ${token}` };
       const inventory = await request.get(api, { headers, params: {
@@ -284,6 +306,7 @@ test("loads a real project board and enforces revision, state, and action versio
       await expect(inspector).toContainText("npm run build");
       await expect(inspector).toContainText("npm test");
       await expect(inspector).toContainText("Automatic repairs");
+      await expect(inspector).toContainText(/Implementation · gpt-/);
       await inspector.getByText(/System 1 · gpt-/).first().click({ timeout: 10000 });
       await expect(inspector.getByText(/Files prioritized/).first()).toBeVisible();
       await expect(inspector).toContainText(/Codex session · [1-9] turn/);

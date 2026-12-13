@@ -31,6 +31,8 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 
 - [ ] **T19.1 (Execution/UI)** — Local board integration from registration through reviewed merge, including stale and conflict handling. Claimed by Codex on codex/product at bc1783912c4abb4741534d0d3ad59143471e3729 targeting main. Paths include backend projects, agents, workspace, frontend board, API client, tests and docs. Depends T17,T15,T14.1.
 
+- [ ] **T13.7 (Execution/UI)** — Active Codex cancellation, session usage and tab-scoped conversation recovery. Claimed by Codex on codex/product at cf1fe9c076ae293401299e5b18214254b91f4f90 targeting main. Paths include backend agents, board chat, generated client, tests and docs. Depends T13.6,T37.2.
+
 ## Gate 2 — Own cognitive knowledge engine
 - [x] **T20 (Knowledge)** — Revision-anchored note, log and decision proposal intake, immutable originals, deduplication, and a durable extraction queue. Evidence: [intake and recovery tests](../backend/tests/test_knowledge_intake.py) and [HTTP scope test](../backend/tests/test_projects.py).
 - [x] **T28 (Indexer)** — GraphSync structural index for Python and JS/TS/TSX with Git history, exact spans, and unresolved and unsupported states. Evidence: [real Git index tests](../backend/tests/test_indexer.py).

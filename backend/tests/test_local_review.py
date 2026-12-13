@@ -314,6 +314,55 @@ class LocalReview(unittest.TestCase):
         self.assertNotIn("patch", context)
         self.assertEqual(self.git("rev-parse", "HEAD"), scope.commit_sha)
 
+    def test_running_stop_is_scoped_and_confirmed_after_exit(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from app.agents.control import checkpoint
+        from app.agents.session import _Server
+        from queue import Queue
+        from time import monotonic
+
+        self.select_harness(Job(self.task, PATH, "add", TEST), "codex")
+        initial, scope = operator.ready(self.db, self.project, self.task)
+        entered, cleanup, release = Event(), Event(), Event()
+        server = object.__new__(_Server)
+        server.messages = Queue()
+
+        def wait_on_codex(*args):
+            entered.set()
+            try:
+                server.receive(monotonic() + 8)
+            finally:
+                cleanup.set()
+                release.wait(5)
+            checkpoint()
+
+        def send(action, version):
+            return execute(self.db, self.project, self.task, HarnessCommand(
+                **scope.model_dump(), expected_version=version, action=action, harness="codex"))
+
+        with patch.object(repository, "generate", side_effect=wait_on_codex), ThreadPoolExecutor(1) as pool:
+            worker = pool.submit(repository.start, self.db, initial, scope, None)
+            self.assertTrue(entered.wait(8))
+            with self.db.read(self.project) as repos:
+                running = repos.tasks.get(self.task)
+            with self.assertRaises(Blocked):
+                send("stop", initial.version)
+            with self.assertRaises(Blocked):
+                send("recover", running.version)
+            self.assertEqual(send("output", running.version).worker, "active")
+            self.assertEqual(send("stop", running.version).worker, "stopping")
+            self.assertTrue(cleanup.wait(2))
+            self.assertEqual(send("output", running.version).task.execution_state, "running")
+            release.set()
+            task = worker.result(timeout=5)
+        self.assertEqual(task.execution_state, "canceled")
+        with self.db.read(self.project) as repos:
+            attempt, = repos.attempts.for_task(self.task)
+            self.assertEqual(attempt.state, "canceled")
+            self.assertIsNone(repos.local_proposals.get(attempt.id))
+        self.assertEqual(self.git("rev-parse", "HEAD"), scope.commit_sha)
+
     def test_repository_denies_hidden_and_escaping_paths(self):
         for path in ("../secret.js", ".git/config", ".env", "skills/internal/SKILL.md", "src/credentials.json",
                      "lib/config.py", "LIB", "out/link.js", "link.js/nested.js"):

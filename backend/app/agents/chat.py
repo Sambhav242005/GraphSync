@@ -42,6 +42,7 @@ class ChatResult(Contract):
     action: Action
     task_id: UUID | None
     version: int | None
+    active_run: bool = False
     title: str
     acceptance: tuple[str, ...]
     skills: tuple[str, ...]
@@ -129,5 +130,6 @@ def chat(db, project, request):
             raise Blocked("Choose a ready Codex coding task.")
         title = task.title
     return ChatResult(message=reply.message, action=reply.action, task_id=task.id if task else None,
+                      active_run=bool(task and task.execution_state == "running" and task.harness == "codex"),
                       version=task.version if task else None, title=title, acceptance=acceptance, skills=tuple(skills),
                       routing=focus.trace)

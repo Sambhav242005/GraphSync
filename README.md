@@ -54,7 +54,7 @@ Codex uses the existing ChatGPT login of the desktop user running GraphSync. Use
 
 ### Board chat and project skills
 
-Chat sends up to 12 recent messages, branch card metadata, selected acceptance criteria, selected run status or check summaries and eligible project skills. Select a running or reviewed card to ask about progress, commands or repairs. Conversation history stays in the open board view and resets on reload or branch change. Codex can propose creation, pause, resume, retry, cancel, switching to Codex and starting repository work. Confirm each proposal in chat. The scheduler checks the task version and state again.
+Chat sends up to 12 recent messages, branch card metadata, selected acceptance criteria, selected run status or check summaries and eligible project skills. Select a running or reviewed card to ask about progress, commands or repairs. The browser tab keeps the 12 most recent accepted messages for each project revision in session storage. Reloading restores text only. Pending actions and failed prompts are excluded. **New chat** clears the current revision's history. Codex can propose creation, pause, resume, retry, cancel, switching to Codex and starting repository work. Confirm each proposal in chat. The scheduler checks the task version and state again.
 
 In **Project skills**, enable a committed `SKILL.md` on the selected branch. System 1 ranks enabled skills for each request. GraphSync loads up to three relevant skills within 16 KiB. A question about enabled skills can include up to six. Oversized, sensitive and stale instructions are skipped. Look for **Loaded skills** after a reply or in the review. This confirms inclusion in context. A model can still ignore an instruction. These settings are separate from personal skills installed outside the project.
 
@@ -68,7 +68,9 @@ The router can prioritize files, suggest a strategy and narrow the tools offered
 
 ### Repository execution limits
 
-Each attempt opens one ephemeral Codex thread. It retains context through file reads, edits and repairs until the attempt ends. Retrying opens a new thread. GraphSync keeps the review, session counts and verification evidence locally. The thread cannot be resumed after a server restart.
+Choose **Stop Codex run** to cancel a running repository task, or ask chat to cancel it and confirm the proposal. GraphSync closes the Codex session and discards pending edits. An active Docker step can finish first. The card stays running until the worker exits. Cancellation is terminal for that task. The local API uses one process for live controls.
+
+Each attempt opens one ephemeral Codex thread. It retains context through file reads, edits and repairs until the attempt ends. Retrying opens a new thread. GraphSync keeps the review, session counts and verification evidence locally. The review shows the implementation model and last turn’s reported thread token total separately from routing usage. The thread cannot be resumed after a server restart.
 
 Codex receives the task, an eligible path inventory and bounded text from committed files. Planned paths help prioritize context. A repository run explicitly allows selecting other eligible source files. The worker can request more files, add files and propose edits across up to 24 files. It cannot delete files, modify existing recognized tests or use a host shell. Protected files, hidden directories, binaries, detected secrets and files over 64 KiB are excluded. Uncommitted edits stay private.
 

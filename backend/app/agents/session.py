@@ -12,6 +12,7 @@ from threading import Thread
 from time import monotonic
 from uuid import UUID
 
+from .control import checkpoint
 from .local import Blocked
 
 
@@ -62,13 +63,16 @@ class _Server:
             raise Blocked("Codex session disconnected") from None
 
     def receive(self, deadline):
-        try:
+        while True:
+            checkpoint()
             remaining = deadline - monotonic()
             if remaining <= 0:
-                raise queue.Empty
-            message = self.messages.get(timeout=remaining)
-        except queue.Empty:
-            raise Blocked("Codex session timed out") from None
+                raise Blocked("Codex session timed out")
+            try:
+                message = self.messages.get(timeout=min(remaining, 0.25))
+                break
+            except queue.Empty:
+                continue
         if not isinstance(message, dict):
             raise Blocked("Codex session disconnected")
         return message
@@ -178,8 +182,11 @@ class CodexSession(ExitStack):
         self.server = server
 
     def turn(self, env, instructions, body, schema):
+        checkpoint()
         if self.thread_id is None:
             self.start(env, instructions)
+        checkpoint()
+        self.total_tokens = None
         result = self.server.request("turn/start", dict(
             **({"effort": "low"} if self.routing else {}),
             threadId=self.thread_id, input=[dict(type="text", text=body)], outputSchema=schema,

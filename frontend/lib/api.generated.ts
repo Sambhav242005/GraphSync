@@ -514,6 +514,11 @@ export interface components {
             task_id: string | null;
             /** Version */
             version: number | null;
+            /**
+             * Active Run
+             * @default false
+             */
+            active_run: boolean;
             /** Title */
             title: string;
             /** Acceptance */
@@ -881,7 +886,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "options" | "run" | "review" | "approve" | "reject" | "repository" | "recover" | "output" | "verify" | "candidate" | "merge";
+            action: "options" | "run" | "review" | "approve" | "reject" | "repository" | "recover" | "output" | "verify" | "candidate" | "merge" | "stop";
             /** Expected Version */
             expected_version: number;
             /**
@@ -935,6 +940,12 @@ export interface components {
             verification?: string | null;
             /** Progress */
             progress?: string | null;
+            /** Worker */
+            worker?: ("active" | "stopping" | "absent") | null;
+            /** Coding Tokens */
+            coding_tokens?: number | null;
+            /** Coding Model */
+            coding_model?: string | null;
             /** Managed Target */
             managed_target?: string | null;
             /** Candidate Id */

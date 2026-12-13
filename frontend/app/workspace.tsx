@@ -739,6 +739,7 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
       });
       setIndex(0);
       setResponse(result);
+      if (action === "stop") setWorker("stopping");
       if (action !== "review" && action !== "options") onUpdated(result.task);
     } catch (reason) {
       setError((reason as Error).message);
@@ -752,6 +753,7 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
   const automatic = task.harness === "codex";
   const running = automatic && task.execution_state === "running";
   const [progress, setProgress] = useState("");
+  const [worker, setWorker] = useState<HarnessResponse["worker"]>();
   useEffect(() => {
     if (!automatic || current?.branch || working || !(task.stage === "test" || task.stage === "done" ||
         (task.stage === "optimize" && task.execution_state === "completed"))) return;
@@ -771,7 +773,11 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
       harnessCommand(task.project_id, task.id, {
         snapshot_id: snapshot.id, ref: snapshot.ref, commit_sha: snapshot.commit_sha,
         action: "output", harness: task.harness, expected_version: task.version,
-      }).then(value => { if (active) setProgress(value.progress || ""); })
+      }).then(value => {
+        if (!active) return;
+        setProgress(value.progress || "");
+        setWorker(value.worker);
+      })
         .catch(() => { if (active) onConflict(); });
     };
     poll();
@@ -791,9 +797,18 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
       </button>
     </div>}
     {running && <div className="run-options">
-      <strong role="status">{progress || "Codex is working on this task"}</strong>
-      <span>You can leave this card. If the local server restarted, recover the interrupted run here.</span>
-      <button disabled={pending} type="button" onClick={() => void send("recover")}>Recover interrupted run</button>
+      <strong role="status">{worker === "stopping" ? "Stopping Codex…" : worker === "absent"
+        ? "Checking for an interrupted run" : progress || "Codex is working on this task"}</strong>
+      {worker === "absent" ? <>
+        <span>Recovery checks that no worker still owns this task.</span>
+        <button disabled={pending} type="button" onClick={() => void send("recover")}>Recover interrupted run</button>
+      </> : <>
+        <span>{worker === "stopping" ? "Waiting for the active step to finish. No changes will be committed."
+          : "You can leave this card. If you stop, an active Docker step may finish before cancellation."}</span>
+        {worker === "active" && <button disabled={pending} type="button" onClick={() => {
+          if (window.confirm("Stop this Codex run and discard its pending work?")) void send("stop");
+        }}>Stop Codex run</button>}
+      </>}
     </div>}
     {ready && !automatic && !target && <button type="button" disabled={pending} onClick={() => void send("options")}>
       Prepare {label} run
@@ -819,6 +834,8 @@ function HarnessPanel({ task, snapshot, ready, review, pending, setPending, onUp
       <strong>{current.test} · {current.model}</strong>
       {automatic && <span>Loaded skills · {current.skills.join(", ") || "None"}</span>}
       {current.session_turns > 0 && <span>Codex session · {current.session_turns} {current.session_turns === 1 ? "turn" : "turns"} · {current.source_reads} extra file reads</span>}
+      {current.coding_model && <span>Implementation · {current.coding_model} · {current.coding_tokens == null
+        ? "Token usage unavailable" : current.coding_tokens + " tokens reported by Codex"}</span>}
       {current.routing?.map((trace, i) => <RoutingInfo key={i} trace={trace} />)}
       {automatic && <span>Automatic repairs · {current.repairs}</span>}
       {current.commands.length > 0 && <details open><summary>Build and test results</summary>
