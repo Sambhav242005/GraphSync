@@ -119,7 +119,7 @@ def _local_route(phase, purpose):
     return ROUTES[phase][0]
 
 
-def route(phase, purpose, *, skills=None, candidates=()):
+def route(phase, purpose, *, skills=None, candidates=(), allow_read=True):
     """Candidates are prefiltered (key, label) pairs in deterministic relevance order."""
     skills = skills or {}
     terms = _words(purpose)
@@ -131,7 +131,7 @@ def route(phase, purpose, *, skills=None, candidates=()):
     options = {"routes": {r: GUIDANCE[r] for r in ROUTES[phase]},
                "skills": {k: labels[v] for k, v in skill_map.items()},
                "tasks" if phase == "chat" else "files": {k: label[:120] for k, (_, label) in items.items()}}
-    tools = ("read_source",) if phase == "work" and items else ()
+    tools = ("read_source",) if phase == "work" and items and allow_read else ()
     options["tools"] = tools
     request = DecisionRequest(purpose=purpose[:1200], context=json.dumps(options, ensure_ascii=False),
                               candidate_ids=(*ROUTES[phase], *skill_map, *items, *tools),

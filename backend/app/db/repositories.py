@@ -416,6 +416,12 @@ class Grants(_Rows[Grant, UUID]):
         }
         return Grant.model_validate(fields)
 
+    def recent(self, snapshot_id: UUID) -> list[Grant]:
+        rows = self.connection.execute(
+            """SELECT * FROM grants WHERE project_id=? AND snapshot_id=?
+               ORDER BY rowid DESC LIMIT 100""", (self.scope, str(snapshot_id)))
+        return [self._decode(row) for row in rows]
+
     def for_attempt(self, attempt_id: UUID) -> list[Grant]:
         return [self._decode(row) for row in self._rows("AND attempt_id = ?", (str(attempt_id),))]
 

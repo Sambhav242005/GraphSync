@@ -24,6 +24,7 @@ from app.projects.service import ProjectService
 from app.scheduler import Scheduler
 
 from . import control
+from .access import PROVIDER, WorkerAccess, policy, require_live
 from .context import instructions, safe_text, skill_catalog
 from .routing import Focus, RoutingTrace, route
 from .dispatch import _exclusive
@@ -44,8 +45,6 @@ def progress_for(project, task):
         return _status.get((project, task), "Waiting for the local worker")
 
 
-PROVIDER = "codex-repository"
-SESSION_SECONDS = 2400
 AWAITING = "Codex needs clarification"
 EXTENSIONS = set(_LANGUAGES) | {".css", ".scss", ".html", ".md", ".txt", ".json", ".sql", ".go", ".rs",
                                   ".java", ".rb", ".sh", ".toml", ".c", ".h", ".cpp", ".vue", ".svelte"}
@@ -203,11 +202,10 @@ def check(files, changes, *, root=None, sha=None, progress=lambda _: None):
 
 
 def _policy(repos, task):
-    policy = max(repos.policies.list(), key=lambda item: item.version)
-    # A custom permission set needs separate repository-mode support.
-    if policy.rules or policy.limits:
-        raise Blocked("Repository runs are disabled under custom capability policies.")
-    return policy.version
+    version, limits = policy(repos)
+    if not limits.enabled:
+        raise Blocked("The operator disabled repository access in project permissions.")
+    return version
 
 
 def _current(db, task, scope, attempt, version):
@@ -245,8 +243,9 @@ def generate(db, task, scope, attempt, root, version, session):
     _current(db, task, scope, attempt, version)
     with db.read(project) as repos:
         saved = repos.workers.load(attempt.id)
+        _, limits = policy(repos)
     control.checkpoint()
-    deadline = attempt.created_at.timestamp() + SESSION_SECONDS
+    deadline = attempt.created_at.timestamp() + limits.minutes * 60
     decision = saved.get("decision") if saved else None
     if saved:
         progress("Resuming the saved Codex session")
@@ -277,7 +276,8 @@ def generate(db, task, scope, attempt, root, version, session):
             repos.workers.save(attempt, {**saved, "resumes": resumes, "answered": False})
     else:
         progress("System 1 is selecting source and skills")
-        focus = route("work", purpose, skills=skill_catalog(db, project, scope),
+        focus = route("work", purpose, skills=skill_catalog(db, project, scope) if limits.skills else {},
+                      allow_read=limits.extra_reads > 0,
                       candidates=[(p, p) for p in paths[:48]])
         pins = focus.pins
         skills = instructions(db, project, scope, pins)
@@ -286,9 +286,12 @@ def generate(db, task, scope, attempt, root, version, session):
         feedback, working, failures, tried, seen = "", original, [], set(), {}
         first = resumes = 0
 
+    access = WorkerAccess(db, task, attempt, version, routing[0], skills, saved)
+
     def persist(pending):
         control.checkpoint()
-        payload = dict(policy=version, base=scope.commit_sha, version=task.version, prompt=digest(PROMPT),
+        access.check(accepted=bool(pending and session.turn_id))
+        payload = dict(grant=str(access.grant.id), policy=version, base=scope.commit_sha, version=task.version, prompt=digest(PROMPT),
                        identity=session.identity, model=session.model, thread=session.thread_id,
                        turn_id=session.turn_id, pending=pending, pins=pins, skills=digest(skills),
                        routing=routing, turn=turn, resumes=resumes, decision=decision, reads=session.reads, tokens=session.total_tokens,
@@ -305,23 +308,25 @@ def generate(db, task, scope, attempt, root, version, session):
 
     def validate():
         control.checkpoint()
+        access.check()
         _current(db, task, scope, attempt, version)
         if time() > deadline or instructions(db, project, scope, pins) != skills:
             raise Blocked("Run expired or enabled skills changed.")
 
+    def guarded_progress(message):
+        access.check()
+        progress(message)
+
     def read_source(args):
         validate()
-        if (not isinstance(args, dict) or set(args) != {"path"} or not isinstance(args["path"], str)
-                or args["path"] not in working):
-            raise Blocked("Codex requested a file outside the repository context.")
-        path = args["path"]
-        if not eligible(path) or not safe_text(working[path]):
-            raise Blocked("Restricted repository file.")
+        path = args.get("path") if isinstance(args, dict) and set(args) == {"path"} else None
+        access.check("read-source", invalid=not isinstance(path, str) or path not in working
+                     or not eligible(path) or not safe_text(working[path]))
         progress(f"Codex is reading {path}")
         seen[path] = working[path]
         return working[path]
 
-    if "read_source" in routing[0]["tools"]:
+    if "read-source" in access.grant.capability_ids:
         session.read_source = read_source
     for turn in range(first, MAX_TURNS):
         validate()
@@ -343,6 +348,8 @@ def generate(db, task, scope, attempt, root, version, session):
             context["added_paths"] = sorted(working.keys() - original.keys())
         else:
             context.update(inventory=paths, skills=skills)
+        if not limits.extra_reads:
+            context["source_limit"] = "Additional file requests are disabled. Use only the supplied excerpts."
         if decision:
             context["operator_decision"] = decision
         reply = codex_json(WorkerTurn, PROMPT, context, session=session)
@@ -354,9 +361,9 @@ def generate(db, task, scope, attempt, root, version, session):
                 raise Blocked("Codex could not obtain a safe, actionable clarification.")
             raise NeedsDecision(question)
         if reply.reads and not reply.edits:
-            if len(reply.reads) > 24 or any(path not in working for path in reply.reads):
-                raise Blocked("Codex requested files outside the repository context.")
-            requested = reply.reads
+            requested = list(dict.fromkeys(reply.reads))
+            access.check("request-source", count=len(requested),
+                         invalid=len(reply.reads) > 24 or any(path not in working for path in requested))
             continue
         try:
             current_files = {p for p, content in seen.items() if working.get(p) == content}
@@ -370,8 +377,8 @@ def generate(db, task, scope, attempt, root, version, session):
             if digest(changes) in tried:
                 raise Blocked("The proposed edit repeats a failed candidate.")
             tried.add(digest(changes))
-            _current(db, task, scope, attempt, version)
-            tests, checks = check(updated, changes, root=root, sha=scope.commit_sha, progress=progress)
+            validate()
+            tests, checks = check(updated, changes, root=root, sha=scope.commit_sha, progress=guarded_progress)
             if not checks:
                 raise CheckFailed("Test discovery", 1, "Add a focused, executable regression test.")
             break
@@ -402,7 +409,7 @@ def generate(db, task, scope, attempt, root, version, session):
     else:
         raise Blocked("Codex exhausted the repository turn limit.")
     validate()
-    report = dict(kind="repository_check", task=str(task.id), attempt=str(attempt.id), base=scope.commit_sha,
+    report = dict(kind="repository_check", grant=str(access.grant.id), task=str(task.id), attempt=str(attempt.id), base=scope.commit_sha,
                   policy=version, skills={p: s["hash"] for p, s in skills.items()}, tests=tests, checks=checks,
                   files=sorted(changes), content=digest(changes), turns=turn+1, repairs=len(failures),
                   session=session.thread_id, source_reads=session.reads, routing=routing,
@@ -486,6 +493,7 @@ def work(db, task, scope, attempt, root, version, *, restoring=False):
             with db.transaction(project) as repos:
                 if repos.tasks.get(task.id) != task or repos.attempts.get(attempt.id).state != "running":
                     raise Blocked("Task changed during the run.")
+                require_live(repos, attempt.id)
                 repos.local_proposals.add(proposal)
         except Exception as error:
             if stopped:

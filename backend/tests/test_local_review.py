@@ -264,6 +264,114 @@ class LocalReview(unittest.TestCase):
         self.queue("clear", self.queue().revision)
         self.assertEqual(self.queue().items[0].status, "available")
 
+    def test_native_grant_tracks_disclosure_and_revocation(self):
+        from app.agents.access import AccessCommand, manage_access
+
+        task, = self.worker_plan(1)
+        _, scope = operator.ready(self.db, self.project, task.id)
+        def access(action="inspect", **kwargs):
+            return manage_access(self.db, self.project, AccessCommand(**scope.model_dump(), action=action, **kwargs))
+        def run_turn(*args, session):
+            grant, = access().grants
+            self.assertIn("read-source", grant.selected)
+            self.assertIn("read-source", grant.granted)
+            self.assertFalse(grant.exposed)
+            session.thread_id, session.turn_id = str(uuid4()), str(uuid4())
+            session.persist(True)
+            self.assertIn("read-source", access().grants[0].exposed)
+            self.assertEqual(session.read_source({"path": PATH}).splitlines(), SOURCE.splitlines())
+            self.assertEqual(access().grants[0].reads, 1)
+            with self.assertRaises(Blocked):
+                manage_access(self.db, self.project, AccessCommand(snapshot_id=self.scope.id,
+                    ref=REF, commit_sha=self.scope.commit_sha, action="revoke", grant_id=grant.id))
+            access("revoke", grant_id=grant.id)
+            return session.read_source({"path": PATH})
+        with patch.object(repository, "codex_json", side_effect=run_turn):
+            result = repository.start(self.db, task, scope, None)
+        self.assertEqual(result.execution_state, "failed")
+        self.assertIn("revoked", result.blocker)
+        view = access()
+        grant, = view.grants
+        self.assertEqual(grant.status, "revoked")
+        self.assertEqual(grant.reads, 1)
+        self.assertIn("grant_revoked", grant.denials)
+        for private in (SOURCE, "token_hash", "credential", str(self.root)):
+            self.assertNotIn(private, view.model_dump_json())
+
+    def test_operator_narrows_worker_access_and_invalidates_prior_queue(self):
+        from app.agents.access import AccessCommand, RepositoryLimits, manage_access
+        task, = self.worker_plan(1)
+        _, scope = operator.ready(self.db, self.project, task.id)
+        self.queue("schedule", self.queue().revision)
+        def update(version):
+            return manage_access(self.db, self.project, AccessCommand(**scope.model_dump(), action="update",
+                expected_version=version, limits=RepositoryLimits(extra_reads=0, skills=False, minutes=10)))
+        self.assertEqual(update(1).version, 2)
+        self.assertEqual(self.queue().items[0].status, "available")
+        with self.assertRaises(Blocked):
+            update(1)
+
+        def run_turn(*args, session):
+            self.assertIsNone(session.read_source)
+            with self.assertRaises(Blocked):
+                update(2)
+            return repository.Turn(reads=[PATH], edits=[])
+        with patch.object(repository, "codex_json", side_effect=run_turn):
+            result = repository.start(self.db, task, scope, None)
+        self.assertIn("capability denied", result.blocker)
+        view = manage_access(self.db, self.project, AccessCommand(**scope.model_dump(), action="inspect"))
+        grant, = view.grants
+        self.assertEqual(grant.granted, ("repository-context",))
+        self.assertEqual(grant.denials, ("capability_denied",))
+        self.assertEqual(grant.status, "closed")
+        self.assertEqual(grant.policy_version, 2)
+
+    def test_revoked_checkpoint_cannot_reconnect_or_issue_fresh_access(self):
+        from app.agents.access import AccessCommand, manage_access
+        task, = self.worker_plan(1)
+        _, scope = operator.ready(self.db, self.project, task.id)
+        def disconnected(*args, session):
+            session.thread_id, session.turn_id = str(uuid4()), str(uuid4())
+            session.persist(True)
+            raise repository.Disconnected("fixture")
+        with patch.object(repository, "codex_json", side_effect=disconnected):
+            self.assertEqual(repository.start(self.db, task, scope, None).execution_state, "running")
+        inspect = AccessCommand(**scope.model_dump(), action="inspect")
+        grant, = manage_access(self.db, self.project, inspect).grants
+        manage_access(self.db, self.project, AccessCommand(**scope.model_dump(), action="revoke", grant_id=grant.id))
+        fresh = Database(self.db.path)
+        pool = WorkerPool(fresh)
+        self.addCleanup(pool.close)
+        with patch.object(repository, "codex_json") as client:
+            pool.tick()
+            for job in pool.jobs.values():
+                job.result(timeout=12)
+            client.assert_not_called()
+        saved, = manage_access(fresh, self.project, inspect).grants
+        self.assertEqual((saved.id, saved.status), (grant.id, "revoked"))
+        with fresh.read(self.project) as repos:
+            self.assertEqual(repos.tasks.get(task.id).execution_state, "failed")
+            self.assertIsNone(repos.workers.load(grant.attempt))
+
+    def test_worker_grant_expiry_and_protected_path_denials(self):
+        from app.agents.access import AccessCommand, manage_access
+
+        tasks = self.worker_plan(2)
+        for task, expected in zip(tasks, ("path_denied", "grant_expired")):
+            _, scope = operator.ready(self.db, self.project, task.id)
+            inspect = AccessCommand(**scope.model_dump(), action="inspect")
+            def run_turn(*args, session):
+                grant, = manage_access(self.db, self.project, inspect).grants
+                if expected == "path_denied":
+                    return session.read_source({"path": "../.env"})
+                with patch("app.agents.access.now", return_value=grant.expires_at):
+                    return session.read_source({"path": PATH})
+            with patch.object(repository, "codex_json", side_effect=run_turn):
+                result = repository.start(self.db, task, scope, None)
+            self.assertEqual(result.execution_state, "failed")
+            grant, = manage_access(self.db, self.project, inspect).grants
+            self.assertEqual((grant.reads, grant.denials), (0, (expected,)))
+
     def ask_worker(self):
         task, = self.worker_plan(1)
         _, scope = operator.ready(self.db, self.project, task.id)

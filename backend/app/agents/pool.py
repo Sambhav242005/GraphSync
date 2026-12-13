@@ -14,6 +14,7 @@ from app.projects.service import ProjectService
 from app.scheduler import Scheduler, SchedulerError
 
 from . import control, repository
+from .access import pending_problem
 from .local import Blocked
 
 log = logging.getLogger(__name__)
@@ -63,7 +64,7 @@ def _view(repos, command):
             continue
         items.append(QueueItem(id=task.id, title=task.title, ref=task.target_ref, status=status, reason=reason))
         versions.append((str(task.id), task.version, str(entry.ticket) if entry else None))
-    return QueueView(items=tuple(items), revision=repository.digest(versions))
+    return QueueView(items=tuple(items), revision=repository.digest((repos.projects.get().policy_version, versions)))
 
 
 def manage(db, project, command):
@@ -134,10 +135,10 @@ class WorkerPool:
                     if task.execution_state == "paused" and task.blocker == repository.AWAITING:
                         paused = next((a for a in repos.attempts.for_task(task.id)
                                        if a.state == "paused" and a.provider == repository.PROVIDER), None)
-                        if paused and time() >= paused.created_at.timestamp() + repository.SESSION_SECONDS:
+                        if paused and (problem := pending_problem(repos, paused.id, time())):
                             try:
                                 Scheduler(self.db).record_attempt(repo.id, task.id, paused.id, "failed",
-                                    expected_version=task.version, reason="Clarification deadline expired")
+                                    expected_version=task.version, reason=problem)
                             except WriteConflict:
                                 pass  # An operator already answered or dismissed this question.
                         continue

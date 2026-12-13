@@ -106,7 +106,11 @@ def chat(db, project, request):
     terms = set(purpose.casefold().split())
     candidates.sort(key=lambda pair: (pair[0] != str(request.selected),
                                       -len(set(pair[1].casefold().split()) & terms)))
-    focus = route("chat", purpose, skills=skill_catalog(db, project, request), candidates=candidates)
+    from .access import policy
+    with db.read(project) as repos:
+        _, limits = policy(repos)
+    catalog = skill_catalog(db, project, request) if limits.skills and limits.enabled else {}
+    focus = route("chat", purpose, skills=catalog, candidates=candidates)
     skills = instructions(db, project, request, focus.pins)
     # Keep the full small board. For large boards include the selected card and focused matches.
     if len(cards) > 48:

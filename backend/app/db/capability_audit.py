@@ -38,6 +38,15 @@ class CapabilityAudit:
             {"project_id": self._scope, **binding.model_dump(mode="json")},
         )
 
+    def rotate(self, binding: TokenBinding) -> None:
+        changed = self._connection.execute(
+            """UPDATE capability_tokens SET token_hash=:token_hash
+                WHERE project_id=:project_id AND grant_id=:grant_id AND provider=:provider AND role=:role""",
+            {"project_id": self._scope, **binding.model_dump(mode="json")},
+        )
+        if changed.rowcount != 1:
+            raise ValueError("No matching attempt binding")
+
     def binding(self, grant_id: UUID) -> TokenBinding | None:
         row = self._connection.execute(
             """SELECT grant_id, token_hash, role, provider FROM capability_tokens

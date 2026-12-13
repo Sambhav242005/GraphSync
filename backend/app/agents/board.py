@@ -156,7 +156,8 @@ def _clarification(db, task, scope, command):
     from app.scheduler import Scheduler
     from .context import safe_text
     from .dispatch import _exclusive
-    from .repository import AWAITING, PROVIDER, SESSION_SECONDS, _policy
+    from .access import pending_problem, policy, require_live
+    from .repository import AWAITING, PROVIDER, _policy
 
     project = task.project_id
     with _exclusive(db, task.id):
@@ -167,13 +168,15 @@ def _clarification(db, task, scope, command):
             if (task.blocker != AWAITING or task.execution_state != "paused" or not saved
                     or not saved.get("question") or saved["version"] != task.version):
                 raise Blocked("This task has no pending question.")
-            until = int(attempt.created_at.timestamp() + SESSION_SECONDS)
+            until = int(attempt.created_at.timestamp() + policy(repos)[1].minutes * 60)
             if command.action == "output":
                 return HarnessResult(task=task, attempt_id=attempt.id, question=saved["question"],
-                                     answer_until=until if attempt.snapshot_id == scope.snapshot_id else None)
+                                     answer_until=until if attempt.snapshot_id == scope.snapshot_id and not
+                                     pending_problem(repos, attempt.id, time()) else None)
             if command.attempt_id != attempt.id:
                 raise Blocked("Review the current question before responding.")
             if command.action == "answer":
+                require_live(repos, attempt.id)
                 if attempt.snapshot_id != scope.snapshot_id or time() >= until or saved["policy"] != _policy(repos, task):
                     raise Blocked("The revision, policy or time limit changed. Dismiss and retry this task.")
                 answer = (command.answer or "").strip()
