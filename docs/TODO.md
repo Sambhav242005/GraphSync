@@ -94,6 +94,7 @@ Each task has a primary owner, dependencies, and verification evidence. Record c
 - [ ] **T33 (UI)** — Workforce/status, context/manifest timeline, branch/usage, integration health. Depends T02,T13,T25,T37. Evidence: real session and usage source labels.
 
 ## Gate 4 — Integration and delivery
+- [ ] **T50.2 (Integration/QA)** — Codex on codex/kardoi-session, base 2a5bca028dc0d0b89b85c554d0bee3b9e06301e3 targeting main. Repair truncated previews observed during the live Kardoi run. Scope covers backend/app/agents/preview.cjs, project_checks.py, backend/tests/test_projects.py and this handoff.
 - [ ] **T50.1 (Integration)** — Codex on codex/kardoi-session, base 5c73d82e3568ceb58ad653ea7aaf2e3cdaefef60, targeting main. Pin the operator-selected Codex model and effort for a monitored Kardoi project run. Scope includes backend/app/agents/session.py, repository.py, session tests, docs and .env.example. Use a separate local repository for application work. No remote publication.
 - [ ] **T50 (Lead/QA)** — End-to-end project → plan → parallel branches → minimal grants → graph → human Q&A → branch change → clarification → merge/preview → restart recovery. Depends T15,T16,T19,T25,T27,T31,T32,T39. Evidence: real walkthrough.
 - [x] **T51 (QA)** — Independent security/recovery/branch/screenshot tests, access isolation, grants, secrets, accessibility, model failures. Depends T50. Evidence: actual reports, limitations recorded. Evidence: test_security_recovery.py and security.spec.ts, docs/QA_REPORT.md; POSIX key-bit test skipped on Windows.

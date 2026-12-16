@@ -81,7 +81,10 @@ async function capture() {
     frames.push({device,text,data:pixels.toString("base64"),pageErrors,requestErrors});
     await context.close();
   }
-  fs.writeFileSync(1,JSON.stringify({frames}));
+  // The parent reads through a nonblocking pipe. Larger captures must wait for it to drain.
+  await new Promise((resolve, reject) => {
+    process.stdout.write(JSON.stringify({frames}), error => error ? reject(error) : resolve());
+  });
 }
 capture().catch(() => {process.exitCode=1;}).finally(async () => {
   if (browser) await browser.close();

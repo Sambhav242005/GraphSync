@@ -295,9 +295,9 @@ if (preview && report.every(step => step.code === 0)) {
     JSON.stringify(devices)], {timeout:65000,killSignal:'SIGKILL',maxBuffer:9500000});
   let frames = null;
   try { if (result.status === 0) frames = JSON.parse(result.stdout); } catch {}
-  fs.writeFileSync(1,JSON.stringify({report,frames,ms:Date.now()-start}));
+  process.stdout.write(JSON.stringify({report,frames,ms:Date.now()-start}));
 } else {
-  fs.writeFileSync(1,JSON.stringify(report));
+  process.stdout.write(JSON.stringify(report));
 }
 """
 

@@ -177,7 +177,13 @@ class ProjectApiTest(unittest.IsolatedAsyncioTestCase):
             "scripts": {"build": "node build.js", "test": "node --test"}}))
         (self.repo / "index.html").write_text(
             "<html><head><meta name=viewport content='width=device-width,initial-scale=1'></head>"
-            "<body style='background:#163e28;color:#fff'><h1>Source file</h1></body></html>")
+            "<body style='background:#163e28;color:#fff'><h1>Source file</h1>"
+            # Deterministic texture makes the frame payload larger than a child process pipe buffer.
+            "<canvas width=256 height=192></canvas><script>"
+            "const ctx=document.querySelector('canvas').getContext('2d'), pixels=ctx.createImageData(256,192);"
+            "let seed=17; for(let i=0;i<pixels.data.length;i++){"
+            "seed=(Math.imul(1664525,seed)+1013904223)>>>0; pixels.data[i]=i%4===3?255:seed>>>24;}"
+            "ctx.putImageData(pixels,0,0);</script></body></html>")
         (self.repo / "build.js").write_text(
             "const fs=require('fs');fs.mkdirSync('dist');"
             "fs.writeFileSync('dist/index.html',fs.readFileSync('index.html','utf8').replace('Source file','Ready'));")
@@ -206,6 +212,7 @@ class ProjectApiTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(data["kind"], "png")
             raw = base64.b64decode(data["content"])
             self.assertTrue(raw.startswith(b"\x89PNG\r\n\x1a\n"))
+            self.assertGreater(len(raw), 100_000)
             self.assertEqual(int.from_bytes(raw[16:20]), frame["width"])
             self.assertEqual(int.from_bytes(raw[20:24]), frame["height"])
             wrong = dict(snapshot=feature["id"], ref=feature["ref"], commit=feature["commit_sha"], run=record["id"])
