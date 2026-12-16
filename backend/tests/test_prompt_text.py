@@ -34,6 +34,18 @@ class PromptTextTest(TestCase):
         self.assertEqual(json.dumps(context), before)
         self.assertLess(len(body.encode()), len(json.dumps(context, ensure_ascii=False).encode()))
 
+    def test_full_source_omits_only_duplicate_semantic_summary(self):
+        knowledge = dict(changed=[
+            dict(kind="semantic", id="source", path="app.js", summary="already shown"),
+            dict(kind="semantic", id="other", path="tasks.js", summary="other hint"),
+            dict(kind="intent.decision", id="approved", text="Keep keyboard navigation"),
+        ], removed=["old"])
+        body = prompt_text(dict(knowledge=knowledge, files={"app.js": "save()"}))
+        for expected in ("id: source", "app.js", "save()", "other hint", "Keep keyboard navigation", "old"):
+            self.assertIn(expected, body)
+        self.assertNotIn("already shown", body)
+        self.assertIn("already shown", str(knowledge))
+
     def test_chat_and_repairs_keep_order_and_content(self):
         body = prompt_text(dict(messages=[dict(role="assistant", text="Which view?"),
                                           dict(role="user", text="Today")],

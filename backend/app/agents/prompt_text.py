@@ -45,8 +45,17 @@ def prompt_text(context):
     skills = fields.pop("skills", {})
     messages = fields.pop("messages", ())
     if "knowledge" in fields:
-        fields["knowledge"] = {key: value for key, value in fields["knowledge"].items()
-                               if key not in {"revision", "base"}}
+        knowledge = {key: value for key, value in fields["knowledge"].items()
+                     if key not in {"revision", "base"}}
+        # A full file is stronger than the inferred summary of its earlier revision.
+        # Keep identity for removals. The complete citations stay in the controller receipt.
+        if files and knowledge.get("changed"):
+            knowledge["changed"] = [
+                {"id": item["id"], "path": item["path"]}
+                if item.get("kind") == "semantic" and item.get("path") in files else item
+                for item in knowledge["changed"]
+            ]
+        fields["knowledge"] = knowledge
     lines = list(_lines(fields))
     for path, skill in skills.items():
         lines.extend(_block("Advisory skill " + _label(path), skill["text"]))

@@ -161,7 +161,8 @@ class CodexSession(ExitStack):
             raise Blocked("Install the native Codex client and sign in with ChatGPT.")
         cwd = self.enter_context(TemporaryDirectory())
         servers = ()
-        disabled = (*DISABLED, "code_mode_host") if self.routing else DISABLED
+        no_tools = self.routing or (self.persist is not None and self.read_source is None)
+        disabled = (*DISABLED, "code_mode_host") if no_tools else DISABLED
         for _ in range(2):
             server = self.enter_context(_Server(executable, cwd, env, servers, disabled=disabled))
             config = server.request("config/read", {})["config"]

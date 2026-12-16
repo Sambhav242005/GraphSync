@@ -35,7 +35,10 @@ class CheckFailed(Blocked):
         self.step = step
         self.code = code
         self.log_hash = output_hash or sha256(output.encode()).hexdigest()
-        self.diagnostic = safe_output(output)[0][-3000:]
+        # Preserve full sanitized evidence in Trace. Keep embedded module bytes out of
+        # the repair prompt so long data URLs cannot crowd out the failed assertion.
+        visible = safe_output(output)[0]
+        self.diagnostic = re.sub(r"[A-Za-z0-9+/]{256,}={0,2}", "[encoded data omitted]", visible)[-3000:]
 
 
 @dataclass

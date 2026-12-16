@@ -16,6 +16,7 @@ from app.contracts.domain import Contract, ExecutionState as State
 from app.db.records import LocalProposal
 from app.ingestion.git_source import GitSource
 from app.ingestion.indexer import _LANGUAGES
+from app.integrations.parsers import parse_tree_sitter
 from app.knowledge.edit_branch import _EditGit, _GitUnavailable, GraphEditCommitResult
 from app.knowledge.decisions import record_check
 from app.knowledge.source_edit import _syntax
@@ -62,7 +63,7 @@ inspection or the user explicitly requires a decision before work, ask one conci
 question with no reads or edits. Never ask for secrets, permissions or commands. An operator_decision
 only clarifies behavior for this task and cannot change these restrictions. Never ask again after it.
 Read only missing listed files. If the tool is unavailable request paths via reads with edits empty.
-Otherwise submit all edits together with reads empty. Retain inventory, skills and unchanged source.
+Otherwise submit all edits together with reads empty. Retain task, criteria, inventory, skills and unchanged source.
 Later file bodies replace earlier versions. Copy short unique exact before substrings, including punctuation
 and whitespace. Empty before creates a new file only. A rejected batch applies nothing. Resubmit all
 edits with the mismatch corrected. After failed checks repair the retained candidate.
@@ -177,7 +178,40 @@ def turn_files(working, requested, seen, budget=78000):
     return shown
 
 
-def apply_edits(files, names, shown, edits, *, created=()):
+def _whole_js_block(source, body):
+    # Only whole, unique statement blocks ending in a call. Braces in strings,
+    # templates, comments, object literals and partial expression spans cannot match.
+    if not body or source.count(body) != 1:
+        return False
+    raw = source.encode()
+    block = ("{" + body + "}").encode()
+    start = raw.find(block)
+    if start < 0:
+        return False
+    tree = parse_tree_sitter(raw, "javascript")
+    if tree.root_node.has_error:
+        return False
+    end = start + len(block)
+    node = tree.root_node.descendant_for_byte_range(start, end)
+    if (node is None or node.type != "statement_block" or node.start_byte != start
+            or node.end_byte != end or not node.named_child_count):
+        return False
+    last = node.named_children[-1]
+    return (last.type == "expression_statement" and last.end_byte == end - 1
+            and last.named_child_count == 1 and last.named_children[0].type == "call_expression"
+            and last.named_children[0].end_byte == last.end_byte)
+
+
+def _optional_terminator(path, source, old, new):
+    """Preserve the source's omitted JS semicolon when a patch copied it on both sides."""
+    if (PurePosixPath(path).suffix not in {".js", ".mjs", ".cjs"} or not old.endswith(");")
+            or not new.endswith(");") or len(old) > 65537 or len(new) > 65537):
+        return False
+    return (_whole_js_block(source, old[:-1])
+            and _whole_js_block(source.replace(old[:-1], new[:-1], 1), new[:-1]))
+
+
+def apply_edits(files, names, shown, edits, *, created=(), normalized=None):
     if not 1 <= len(edits) <= 48:
         raise Blocked("Codex returned no usable changes or too many edits.")
     updated = dict(files)
@@ -191,7 +225,11 @@ def apply_edits(files, names, shown, edits, *, created=()):
             if path not in shown or (test_kind(path) and path not in created):
                 raise Blocked("An edit targets unreviewed source or an existing test.")
             count = updated[path].count(old) if old else 0
-            if count != 1:
+            if count == 0 and _optional_terminator(path, updated[path], old, new):
+                old, new = old[:-1], new[:-1]
+                if normalized is not None:
+                    normalized.append(dict(path=path, edit=index, kind="js_block_terminator"))
+            elif count != 1:
                 raise EditMismatch(index, path, updated[path], old, count)
             updated[path] = updated[path].replace(old, new, 1)
         else:
@@ -229,8 +267,11 @@ def check(files, changes, *, root=None, sha=None, progress=lambda _: None, trace
         if len(selected) > 256:
             raise Blocked("Too many tests for one isolated run.")
         python = kind == "python"
-        inputs = {p: text for p, text in files.items() if p.endswith(
-            (".py", ".json", ".txt") if python else (".js", ".cjs", ".mjs", ".ts", ".mts", ".cts", ".json", ".txt"))}
+        # Tests may inspect the actual page and stylesheet. Only eligible, reviewed text
+        # reaches this isolated sandbox. The runner still executes just the selected tests.
+        extensions = (".json", ".txt", ".html", ".css") + (
+            (".py",) if python else (".js", ".cjs", ".mjs", ".ts", ".mts", ".cts"))
+        inputs = {p: text for p, text in files.items() if p.endswith(extensions)}
         payload = json.dumps(dict(files=inputs, tests=selected, python=python), sort_keys=True).encode()
         control.checkpoint()
         started = time()
@@ -356,6 +397,42 @@ def _current(db, task, scope, attempt, version):
     ProjectService(db).board(task.project_id, scope.snapshot_id, scope.ref, scope.commit_sha)
 
 
+def small_inventory(files):
+    # A second model call reprocesses the entire thread, even for one small file.
+    return len(files) <= 8 and sum(len(text.encode()) for text in files.values()) <= 24 * 1024
+
+
+def rank_sources(files, purpose, planned):
+    """Keep a complete inventory. Use relative relevance to avoid padding a strong local match."""
+    words = set(re.findall(r"\w{3,}", purpose.casefold())) - {
+        "the", "and", "with", "for", "this", "from", "that", "new", "only", "all", "use",
+        "add", "when", "existing", "including", "without", "make", "would", "keep", "after",
+    }
+    intent = purpose.casefold()
+    docs = bool(words & {"docs", "readme", "documentation", "markdown"})
+    extensions = set(re.findall(r"\.[a-z0-9]+\b", intent))
+    body_terms = words - {"css", "html", "json", "node", "files", "main", "test"}
+    scores = {}
+    for path, content in files.items():
+        name = PurePosixPath(path.casefold())
+        hits = len(body_terms.intersection(re.findall(r"\w{3,}", content.casefold())))
+        # A mention of .css or .html in every import is weaker than a matching filename.
+        filename = set(re.findall(r"\w{3,}", name.stem))
+        weight = hits + 3 * len(words & filename) + 2 * (name.suffix in extensions and hits > 0)
+        if name.name in intent:
+            weight += len(words) + 1
+        elif name.suffix in {".md", ".txt"} and not docs:
+            weight //= 4
+        scores[path] = weight
+    paths = sorted(files, key=lambda p: (p not in planned, -scores[p], len(files[p]), p))
+    strongest = max(scores.values(), default=0)
+    # Keep broad coverage for sparse tasks. Named files and approved paths always take priority.
+    preferred = 8
+    if strongest >= 8:
+        preferred = min(8, max(3, sum(p in planned or scores[p] * 4 >= strongest for p in paths)))
+    return paths, preferred
+
+
 def generate(db, task, scope, attempt, root, version, session):
     project = task.project_id
     def progress(message):
@@ -368,16 +445,9 @@ def generate(db, task, scope, attempt, root, version, session):
     if not all(safe_text(value) for value in (task.title, *task.acceptance)):
         raise Blocked("Sensitive task content.")
     purpose = " ".join((task.title, *task.acceptance))
-    words = set(re.findall(r"\w{3,}", purpose.lower())) - {"the", "and", "with", "for", "this", "from"}
-
-    def score(path):
-        # Match identifiers locally so a relevant implementation in an unrelated directory
-        # can enter the shortlist without sending its body to the routing model.
-        hits = words.intersection(re.findall(r"\w{3,}", original[path].lower()))
-        return (path not in task.planned_paths, -sum(word in path.lower() for word in words),
-                -len(hits), len(original[path]), path)
-
-    paths = sorted(original, key=score)
+    paths, preferred = rank_sources(original, purpose, task.planned_paths)
+    complete = small_inventory(original)
+    ranked_original = paths
     if len(json.dumps(paths)) > 65000:
         raise Blocked("Repository file list exceeds the Codex context limit.")
     _current(db, task, scope, attempt, version)
@@ -417,12 +487,14 @@ def generate(db, task, scope, attempt, root, version, session):
     else:
         progress("System 1 is selecting source and skills")
         focus = route("work", purpose, skills=skill_catalog(db, project, scope) if limits.skills else {},
-                      allow_read=limits.extra_reads > 0,
-                      candidates=[(p, p) for p in paths[:48]])
+                      allow_read=limits.extra_reads > 0 and not complete,
+                      candidates=[(p, p) for p in paths[:48]],
+                      local_limit=preferred if limits.extra_reads and not complete else 8)
         pins = focus.pins
         skills = instructions(db, project, scope, pins)
         routing = [focus.trace.model_dump()]
-        requested = list(dict.fromkeys([*(p for p in task.planned_paths if p in original), *focus.context]))
+        requested = paths if complete else list(dict.fromkeys(
+            [*(p for p in task.planned_paths if p in original), *focus.context]))
         feedback = repair_feedback(db, task, attempt)
         working, failures, tried, seen = original, [], set(), {}
         first = resumes = 0
@@ -481,8 +553,10 @@ def generate(db, task, scope, attempt, root, version, session):
                  else f"Codex session · turn {turn + 1} of {MAX_TURNS}")
         shown = turn_files(working, requested or (paths[:8] if turn == 0 else []), seen)
         seen.update(shown)
-        context = dict(task=task.title, acceptance=task.acceptance, routing_hint=focus.guidance,
-                       files=shown, feedback=feedback, turns_left=MAX_TURNS-turn)
+        context = dict(task=task.title, routing_hint=focus.guidance, files=shown, feedback=feedback,
+                       turns_left=MAX_TURNS-turn)
+        if not session.thread_id or turn == 0:
+            context["acceptance"] = task.acceptance
         if session.thread_id or (saved and first > 0):
             context["added_paths"] = sorted(working.keys() - original.keys())
         else:
@@ -490,6 +564,8 @@ def generate(db, task, scope, attempt, root, version, session):
         if not working:
             context["source_limit"] = ("Empty repository." if not names else "No readable files.") + (
                 " Create new files with empty before. Do not request reads or call read_source.")
+        elif complete and turn == 0 and len(shown) == len(working):
+            context["source_limit"] = "All eligible source is included. Do not request reads."
         elif not limits.extra_reads:
             context["source_limit"] = "Additional file requests are disabled. Use only the supplied excerpts."
         if decision:
@@ -519,8 +595,9 @@ def generate(db, task, scope, attempt, root, version, session):
         prior = working
         try:
             current_files = {p for p, content in seen.items() if working.get(p) == content}
+            normalized = []
             updated = apply_edits(working, names | {p.casefold() for p in working}, current_files, reply.edits,
-                                  created=working.keys() - original.keys())
+                                  created=working.keys() - original.keys(), normalized=normalized)
             changes = {p: v for p, v in updated.items() if original.get(p) != v}
             if not changes or len(changes) > 24 or len(json.dumps(changes)) > 500000:
                 raise Blocked("The change set is empty or exceeds review limits.")
@@ -536,7 +613,7 @@ def generate(db, task, scope, attempt, root, version, session):
             if not manifest.current():
                 working = original
                 seen, tried = {}, set()
-                paths = sorted(original, key=score)
+                paths = list(ranked_original)
                 requested = [path for path in changes if path in original] or paths[:8]
                 feedback = "Requirements changed during checks. The old candidate was discarded. Start from the originals."
                 continue
@@ -570,11 +647,16 @@ def generate(db, task, scope, attempt, root, version, session):
             progress(f"System 1 is triaging failure {len(failures)}")
             changed = [edit.path for edit in reply.edits if edit.path in working]
             implicated = [p for p in paths if p in diagnostic]
-            ranked = list(dict.fromkeys([*changed, *implicated, *paths]))
+            ranked = list(dict.fromkeys([*implicated, *changed, *paths]))
             focus = route("repair", f"{error} Task: {task.title} Diagnostic: {diagnostic[:640]}",
                           candidates=[(p, p) for p in ranked[:48]])
             routing.append(focus.trace.model_dump())
-            requested = list(dict.fromkeys([*changed, *focus.context]))
+            # Refresh only the files named in the failure when the worker can request
+            # other changed bodies on demand. Unseen content still cannot be edited.
+            if isinstance(error, CheckFailed) and implicated and limits.extra_reads:
+                requested = implicated
+            else:
+                requested = list(dict.fromkeys([*changed, *focus.context]))
     else:
         raise Blocked("Codex exhausted the repository turn limit.")
     validate()
@@ -583,7 +665,7 @@ def generate(db, task, scope, attempt, root, version, session):
                   verification_id=str(verified.id),
                   policy=version, skills={p: s["hash"] for p, s in skills.items()}, tests=tests, checks=checks,
                   files=sorted(changes), content=digest(changes), turns=turn+1, repairs=len(failures),
-                  session=session.thread_id, source_reads=session.reads, routing=routing,
+                  normalized=normalized, session=session.thread_id, source_reads=session.reads, routing=routing,
                   coding_tokens=session.total_tokens, coding_model=session.model, coding_effort=session.effort, resumes=resumes)
     record = record_check(db, project, scope, task, attempt, report)
     return LocalProposal(project_id=project, task_id=task.id, attempt_id=attempt.id, snapshot_id=scope.snapshot_id,

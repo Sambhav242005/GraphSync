@@ -129,7 +129,7 @@ class SessionTests(unittest.TestCase):
     @patch("app.agents.session._Server")
     def test_resume_denies_account_thread_and_turn_mismatch(self, server, _):
         client = server.return_value.__enter__.return_value
-        config = dict(features=dict.fromkeys(DISABLED, False), web_search="disabled")
+        config = dict(features=dict.fromkeys((*DISABLED, "code_mode_host"), False), web_search="disabled")
         thread = str(uuid4())
         identity = sha256(b"example@example.invalid").hexdigest()
         for mismatch in ("account", "thread", "turn", "active", "model"):

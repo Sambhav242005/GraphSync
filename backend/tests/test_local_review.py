@@ -40,6 +40,60 @@ assert.equal(add(-7, 2), -5);
 """
 
 
+class SourceSelection(unittest.TestCase):
+    def test_small_inventory_and_large_file_limits(self):
+        self.assertTrue(repository.small_inventory({str(i): "a" * 3000 for i in range(8)}))
+        self.assertFalse(repository.small_inventory({str(i): "a" for i in range(9)}))
+        self.assertFalse(repository.small_inventory({"app.js": "é" * 12500}))
+
+    def test_node_test_reads_html_and_css_without_executing_them(self):
+        files = {"index.html": "<h1>Run</h1>", "style.css": ".ok {}", "page.test.js": "test()",
+                 "README.md": "manual"}
+        with patch.object(repository, "local_docker"), patch.object(
+                repository, "_run_check", return_value={"exit_code": 0}) as run:
+            repository.check(files, {})
+        payload = json.loads(run.call_args.args[1])
+        self.assertEqual(payload["tests"], ["page.test.js"])
+        self.assertEqual(set(payload["files"]), {"index.html", "style.css", "page.test.js"})
+        self.assertEqual(payload["files"]["index.html"], files["index.html"])
+
+    def test_data_urls_cannot_replace_the_diagnostic(self):
+        output = "Error: failed on app.js\n    at data:text/javascript;base64," + "A"*9000 + ":1:23"
+        failure = repository.CheckFailed("Node test", 1, output)
+        self.assertIn("Error: failed on app.js", failure.diagnostic)
+        self.assertNotIn("A"*256, failure.diagnostic)
+        self.assertEqual(failure.log_hash, sha256(output.encode()).hexdigest())
+
+    def test_ambiguous_or_non_statement_edits_still_rejected(self):
+        for path, text in [
+            ("x.js", "if(a){run()}else{run()}"),
+            ("x.js", "if(a){stop();run()}"),
+            ("x.js", "const msg = '{run()}'"),
+            ("x.js", "/* {run()} */"),
+            ("x.js", "if(a){run() }"),
+            ("x.css", "if(a){run()}"),
+            ("x.js", "if(a){run(1)}"),
+        ]:
+            with self.subTest(text=text), self.assertRaises(repository.EditMismatch):
+                repository.apply_edits({path: text}, {path}, {path},
+                    [repository.Edit(path=path, before="run();", after="stop();")])
+        for after in ("stop()", "stop(();", "stop();}else{ok();"):
+            with self.subTest(after=after), self.assertRaises(repository.EditMismatch):
+                repository.apply_edits({"a.js": "if(x){run()}"}, {"a.js"}, {"a.js"},
+                    [repository.Edit(path="a.js", before="run();", after=after)])
+
+    def test_rank_keeps_complete_inventory_and_explicit_paths(self):
+        terms = "title label sort filter today keyboard restore dialog navigation"
+        files = {"app.js": terms, "index.html": terms, "styles.css": "label title keyboard",
+                 "README.md": terms, "server.js": "listen", "sw.js": "cache", "pinned.js": "ignored"}
+        order, limit = repository.rank_sources(files, terms + " .css", ["pinned.js"])
+        self.assertEqual(set(order), files.keys())
+        self.assertEqual(set(order[:limit]), {"pinned.js", "app.js", "index.html", "styles.css"})
+        order, limit = repository.rank_sources(files, "Update README.md", [])
+        self.assertEqual(order[0], "README.md")
+        self.assertEqual(limit, 8)
+
+
 class LocalReview(unittest.TestCase):
     def git(self, *args):
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
@@ -511,6 +565,8 @@ class LocalReview(unittest.TestCase):
         self.assertFalse(self.git("for-each-ref", "refs/heads/factory/edits/"))
 
     def test_native_grant_tracks_disclosure_and_revocation(self):
+        # Exercise the on-demand tool path, which small complete inventories omit.
+        self.enterContext(patch.object(repository, "small_inventory", return_value=False))
         from app.agents.access import AccessCommand, manage_access
 
         task, = self.worker_plan(1)
@@ -600,6 +656,8 @@ class LocalReview(unittest.TestCase):
             self.assertIsNone(repos.workers.load(grant.attempt))
 
     def test_worker_grant_expiry_and_protected_path_denials(self):
+        # Exercise the on-demand tool path, which small complete inventories omit.
+        self.enterContext(patch.object(repository, "small_inventory", return_value=False))
         from app.agents.access import AccessCommand, manage_access
 
         tasks = self.worker_plan(2)
@@ -1128,6 +1186,24 @@ class LocalReview(unittest.TestCase):
         with self.assertRaisesRegex(Blocked, "outside approved merges"):
             send("repository")
 
+    def test_confirmed_block_terminator_needs_only_one_turn(self):
+        task = self.select_harness(Job(self.task, PATH, "add", TEST), "codex")
+        _, scope = operator.ready(self.db, self.project, self.task)
+        original = "function save(){clear();notify('saved')}"
+        reply = repository.Turn(reads=[], edits=[repository.Edit(
+            path=PATH, before="clear();notify('saved');", after="reset();notify('done');")])
+        with patch.object(repository, "inventory", return_value=({PATH}, {PATH: original})), \
+                patch.object(repository, "codex_json", return_value=reply) as model, \
+                patch.object(repository, "project_suite", return_value=(
+                    ["npm test"], [{"exit_code": 0, "step": "npm test"}])) as suite:
+            result = repository.start(self.db, task, scope, None)
+        self.assertEqual(result.execution_state, "paused", result.blocker)
+        model.assert_called_once()
+        suite.assert_called_once()
+        self.assertEqual(suite.call_args.args[2][PATH], "function save(){reset();notify('done')}")
+        self.assertIn("All eligible source is included", model.call_args.args[2]["source_limit"])
+        self.assertIsNone(model.call_args.kwargs["session"].read_source)
+
     def test_rejected_batch_keeps_source_and_sends_only_exact_diagnostic(self):
         task = self.select_harness(Job(self.task, PATH, "add", TEST), "codex")
         _, scope = operator.ready(self.db, self.project, self.task)
@@ -1213,6 +1289,22 @@ class LocalReview(unittest.TestCase):
             result = repository.start(self.db, task, scope, None)
         self.assertEqual(result.execution_state, "paused", result.blocker)
         model.assert_called_once()
+
+    def test_failed_check_only_refreshes_the_implicated_changed_file(self):
+        task = self.select_harness(Job(self.task, PATH, "add", TEST), "codex")
+        _, scope = operator.ready(self.db, self.project, self.task)
+        first = repository.Turn(reads=[], edits=[
+            repository.Edit(path=PATH, before="a - b", after="a * b"),
+            repository.Edit(path="notes.md", before="", after="A brief explanation")])
+        second = repository.Turn(reads=[], edits=[repository.Edit(path=PATH, before="a * b", after="a + b")])
+        with patch.object(repository, "codex_json", side_effect=[first, second]) as model, \
+                patch.object(repository, "project_suite", side_effect=[
+                    repository.CheckFailed("Node", 1, "wrong result at math.js:1"),
+                    (["npm test"], [{"exit_code": 0, "step": "npm test"}])]):
+            result = repository.start(self.db, task, scope, None)
+        self.assertEqual(result.execution_state, "paused", result.blocker)
+        self.assertEqual(set(model.call_args.args[2]["files"]), {PATH})
+        self.assertIn("a * b", model.call_args.args[2]["files"][PATH])
 
     def test_repository_repair_uses_last_candidate_and_redacted_failure(self):
         task = self.select_harness(Job(self.task, PATH, "add", TEST), "codex")

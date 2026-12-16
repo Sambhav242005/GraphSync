@@ -108,6 +108,22 @@ class RoutingTests(TestCase):
         self.session.assert_not_called()
 
     @patch("app.integrations.ollama.OllamaProvider.choice")
+    def test_local_work_labels_cover_mixed_ui_fix_and_regression_test(self, choice):
+        choice.return_value = ModelReply({"choice": "debug"}, "d1:latest", 1, 276, 0)
+        with patch.dict(os.environ, GRAPHSYNC_SYSTEM1="ollama"):
+            focus = route("work", "Fix keyboard access and layout. Add regression tests.",
+                          candidates=FILES, local_limit=2)
+        _, labels = choice.call_args.args
+        self.assertIn("accessibility", labels["debug"])
+        self.assertIn("tests only", labels["add_tests"])
+        self.assertIn("abstain", labels)
+        self.assertEqual(focus.context, ("math.js", "theme.css"))
+        self.assertEqual(focus.trace.route, "debug")
+        self.assertEqual(focus.trace.context_count, 2)
+        self.assertEqual(focus.trace.tools, ("read_source",))
+        self.session.assert_not_called()
+
+    @patch("app.integrations.ollama.OllamaProvider.choice")
     def test_ollama_fallback_never_calls_codex_or_trusts_foreign_ids(self, choice):
         with patch.dict(os.environ, GRAPHSYNC_SYSTEM1="ollama"):
             self.assertEqual(route("chat", "password=do-not-share").trace.reason, "sensitive_input")

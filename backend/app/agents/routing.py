@@ -38,6 +38,20 @@ GUIDANCE = {
     "add_coverage": "Add a discoverable regression test using the project's existing runner.",
     "refresh_edits": "Recheck current source and use unique exact replacement spans.",
 }
+# The local classifier needs descriptions of the request, not instructions to the coder.
+WORK_LABELS = {
+    "implement": "Add a new feature, capability or application.",
+    "debug": "Fix incorrect behavior, bugs, layout or accessibility in existing code, including tests for the fix.",
+    "refactor": "Reorganize code without changing behavior.",
+    "add_tests": "Add tests only, without changing the implementation.",
+}
+REPAIR_LABELS = {
+    "fix_behavior": "Test failures, runtime exceptions, wrong output or assertion errors.",
+    "fix_build": "Build failure, missing dependency, import or module resolution error.",
+    "fix_syntax": "Syntax, parser or type error.",
+    "add_coverage": "No tests found or missing regression coverage.",
+    "refresh_edits": "Rejected edit, stale source or patch mismatch.",
+}
 CHAT_LABELS = {
     "answer": "General question, explanation or conversation.",
     "create_task": "Create a new task or add new work to the board.",
@@ -141,7 +155,7 @@ def _local_route(phase, purpose):
     return ROUTES[phase][0]
 
 
-def route(phase, purpose, *, skills=None, candidates=(), allow_read=True):
+def route(phase, purpose, *, skills=None, candidates=(), allow_read=True, local_limit=8):
     """Candidates are prefiltered (key, label) pairs in deterministic relevance order."""
     skills = skills or {}
     terms = _words(purpose)
@@ -163,7 +177,7 @@ def route(phase, purpose, *, skills=None, candidates=(), allow_read=True):
     provider = None
     if safe and backend == "ollama":
         # The decision endpoint supports one choice. Send only the intent and phase routes.
-        labels_by_route = CHAT_LABELS if phase == "chat" else GUIDANCE
+        labels_by_route = {"chat": CHAT_LABELS, "work": WORK_LABELS, "repair": REPAIR_LABELS}.get(phase, GUIDANCE)
         request = DecisionRequest(
             purpose=request.purpose, candidate_ids=ROUTES[phase], max_selected=1, limits=LIMITS,
             context=json.dumps({r: {"label": labels_by_route[r]} for r in ROUTES[phase]}),
@@ -180,14 +194,14 @@ def route(phase, purpose, *, skills=None, candidates=(), allow_read=True):
     if valid:
         chosen = routes[0]
         if backend == "ollama":
-            context = [key for key, _ in candidates[:8]]
+            context = [key for key, _ in candidates[:local_limit]]
         else:
             tools = tuple(t for t in tools if t in ids)
         reason = result.reason_code
     else:
         chosen = _local_route(phase, purpose)
         picks = []
-        context = [key for key, _ in candidates[:8]]
+        context = [key for key, _ in candidates[:local_limit]]
         reason = "invalid_selection" if result.mode == "model" else result.reason_code
     if not safe:
         reason = "sensitive_input"
