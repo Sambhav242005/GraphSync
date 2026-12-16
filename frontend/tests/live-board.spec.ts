@@ -421,3 +421,69 @@ test("loads a real project board and enforces revision, state, and action versio
     await rm(repo, { recursive: true, force: true, maxRetries: 6, retryDelay: 250 });
   }
 });
+
+test("the board opens branch changes for the selected task and keeps the revision on mobile", async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const root = await mkdtemp(join(tmpdir(), "graphsync-navigation-"));
+  const repo = join(root, "inventory-service");
+  const headers = { Authorization: "Bearer " + process.env.GRAPHSYNC_TEST_TOKEN };
+  try {
+    await mkdir(repo);
+    await mkdir(evidence, { recursive: true });
+    git(repo, "init", "--initial-branch=main");
+    await writeFile(join(repo, "stock.py"), "def available(stock, reserved):\n    return stock - reserved\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-m", "Calculate available inventory");
+    git(repo, "branch", "feature/stock-alerts");
+    const ref = "refs/heads/feature/stock-alerts";
+    const registration = await request.post(upstream, {
+      headers, data: { repo_root: repo, integration_ref: "refs/heads/main", goal: "Improve restock alerts" },
+    });
+    expect(registration.status()).toBe(201);
+    const project: Project = await registration.json();
+    const base = upstream + "/" + project.id;
+    const tasks = [
+      ["Prevent duplicate alerts", "Send at most one notification when a restock event is retried."],
+      ["Handle reserved stock", "Exclude reserved units from the available count."],
+      ["Test reorder thresholds", "Cover zero stock and the exact threshold."],
+    ].map(([title, criterion]) => ({ id: randomUUID(), title, acceptance: [criterion], target_ref: ref }));
+    const draft = await request.post(base + "/plans", {
+      headers, data: { requirements: "Make stock alerts reliable.", tasks },
+    });
+    expect(draft.status(), await draft.text()).toBe(201);
+    const plan = await draft.json();
+    const approval = await request.post(base + "/plans/" + plan.id + "/approve", {
+      headers, data: { expected_version: plan.version },
+    });
+    expect(approval.status()).toBe(200);
+    const run = await request.post(base + "/runs", {
+      headers: { ...headers, "Idempotency-Key": randomUUID() },
+      data: { plan_id: plan.id, expected_version: (await approval.json()).version },
+    });
+    expect(run.status(), await run.text()).toBe(201);
+    await page.goto("/projects/" + project.id + "/board?branch=" + encodeURIComponent(ref));
+    await expect(page.getByText("Live updates connected", { exact: false })).toBeVisible();
+    const branch = page.getByLabel("Branch snapshot");
+    const selected = await branch.inputValue();
+    await page.getByRole("button", { name: /Prevent duplicate alerts/ }).click();
+    const inspector = page.getByRole("region", { name: "Task details" });
+    const link = inspector.getByRole("link", { name: "Open branch changes" });
+    const details = inspector.locator("dl").first();
+    const box = (await details.boundingBox())!;
+    expect((await link.boundingBox())!.y).toBeGreaterThan(box.y + box.height);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: resolve(evidence, "board-connected.png"), fullPage: true });
+    await link.click();
+    await expect(page.getByRole("region", { name: "Branch history" })).toBeVisible();
+    expect(new URL(page.url()).searchParams.get("task")).toBe(tasks[0].id);
+    await expect(branch).toHaveValue(selected);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByLabel("Workspace view").selectOption("board");
+    await expect(branch).toHaveValue(selected);
+    await expect(page.getByRole("button", { name: /Prevent duplicate alerts/ })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  } finally {
+    await page.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

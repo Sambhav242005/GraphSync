@@ -1,0 +1,9 @@
+{
+  "url": "https://github.com/sindresorhus/p-limit/pull/108",
+  "base_sha": "42599ebbbb1228a5bdab381fcf8f4ac20eb8d551",
+  "head_sha": "1183b5d50a21a3b5825bdf111341552d3de35701",
+  "title": "Fix detached limit.map calls",
+  "merged": true,
+  "repository": "sindresorhus/p-limit",
+  "number": 108
+}

@@ -7,30 +7,28 @@ const apiPort = 8042;
 const origin = "http://127.0.0.1:3042";
 const python = process.env.GRAPHSYNC_TEST_PYTHON;
 const backend = python ? `"${python}" -B -m uvicorn` : "uv run --offline --locked uvicorn";
-const events = process.env.GRAPHSYNC_TEST_LIVE === "events";
-const plans = process.env.GRAPHSYNC_TEST_LIVE === "plans";
-const graph = process.env.GRAPHSYNC_TEST_LIVE === "graph";
-const github = process.env.GRAPHSYNC_TEST_LIVE === "github";
-const skills = process.env.GRAPHSYNC_TEST_LIVE === "skills";
-const operators = process.env.GRAPHSYNC_TEST_LIVE === "operators";
-const knowledge = process.env.GRAPHSYNC_TEST_LIVE === "knowledge";
-const verification = process.env.GRAPHSYNC_TEST_LIVE === "verification";
-const branches = process.env.GRAPHSYNC_TEST_LIVE === "branches";
-const workforce = process.env.GRAPHSYNC_TEST_LIVE === "workforce";
-const managed = process.env.GRAPHSYNC_TEST_LIVE === "managed";
-const live = managed || verification || branches || workforce || knowledge || operators || process.env.GRAPHSYNC_TEST_LIVE === "1" || events || plans || graph || github || skills;
+const suites = new Map<string, string[]>([
+  ["1", ["live-board"]], ["events", ["event-stream"]], ["github", ["github-import"]],
+  ["integration", ["operators", "knowledge", "capabilities", "branches"]],
+]);
+for (const name of [
+  "plans", "graph", "skills", "operators", "knowledge", "verification", "branches", "workforce",
+  "managed", "studio", "chat", "capabilities", "living", "e2e", "security",
+]) suites.set(name, [name]);
+const mode = process.env.GRAPHSYNC_TEST_LIVE ?? "0";
+const live = suites.get(mode);
+if (!live && mode !== "0" && mode !== "") throw new Error("Unknown GRAPHSYNC_TEST_LIVE suite");
 const token = process.env.GRAPHSYNC_TEST_TOKEN ??= randomUUID();
 const apiEnvironment = {
   GRAPHSYNC_API_TOKEN: token,
   GRAPHSYNC_DB_PATH: join(tmpdir(), `graphsync-playwright-${randomUUID()}.sqlite3`),
+  ...(mode === "studio" ? { GRAPHSYNC_SKILL_ROOTS: join(tmpdir(), "graphsync-studio-skills") } : {}),
 };
 
 export default defineConfig({
   testDir: "./tests",
   metadata: { testDatabase: apiEnvironment.GRAPHSYNC_DB_PATH },
-  testMatch: managed ? "**/managed.spec.ts" : verification ? "**/verification.spec.ts" : branches ? "**/branches.spec.ts" : workforce ? "**/workforce.spec.ts" : knowledge ? "**/knowledge.spec.ts" : operators ? "**/operators.spec.ts" : github ? "**/github-import.spec.ts" : plans ? "**/plans.spec.ts" :
-    graph ? "**/graph.spec.ts" : skills ? "**/skills.spec.ts" : events ? "**/event-stream.spec.ts" :
-    live ? "**/live-board.spec.ts" : "**/workspace.spec.ts",
+  testMatch: (live ?? ["workspace"]).map(name => "**/" + name + ".spec.ts"),
   workers: 1,
   use: { baseURL: origin, viewport: { width: 1440, height: 900 }, colorScheme: "light" },
   webServer: [

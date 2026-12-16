@@ -80,3 +80,49 @@ class SkillSelections:
         fields = dict(row)
         fields["enabled"] = bool(fields["enabled"])
         return fields
+
+
+    def sources(self) -> tuple[dict, ...]:
+        rows = self._connection.execute(
+            "SELECT * FROM skill_sources WHERE project_id = ? ORDER BY location, id", (self._scope,),
+        )
+        return tuple(dict(row) for row in rows)
+
+    def add_source(self, fields: dict) -> None:
+        from .repositories import WriteConflict
+
+        if len(self.sources()) >= 8:
+            raise WriteConflict("A project can register up to eight external skill sources")
+        try:
+            self._connection.execute(
+                """INSERT INTO skill_sources (project_id,id,kind,location,branch,subfolder,revision,manifest,version)
+                   VALUES (:project_id,:id,:kind,:location,:branch,:subfolder,:revision,:manifest,1)""",
+                {**fields, "project_id": self._scope},
+            )
+        except sqlite3.IntegrityError:
+            raise WriteConflict("This skill source is already registered") from None
+
+    def refresh_source(self, source_id: str, revision: str, manifest: str, version: int) -> None:
+        from .repositories import WriteConflict
+
+        cursor = self._connection.execute(
+            """UPDATE skill_sources SET revision=?, manifest=?, version=version+1
+               WHERE project_id=? AND id=? AND version=?""",
+            (revision, manifest, self._scope, source_id, version),
+        )
+        if cursor.rowcount != 1:
+            raise WriteConflict("The source changed during refresh")
+
+    def remove_source(self, source_id: str, version: int) -> None:
+        from .repositories import WriteConflict
+
+        cursor = self._connection.execute(
+            "DELETE FROM skill_sources WHERE project_id=? AND id=? AND version=?",
+            (self._scope, source_id, version),
+        )
+        if cursor.rowcount != 1:
+            raise WriteConflict("The source changed before removal")
+        self._connection.execute(
+            "DELETE FROM project_skill_selections WHERE project_id=? AND path GLOB ?",
+            (self._scope, f"@skill-sources/{source_id}/*"),
+        )

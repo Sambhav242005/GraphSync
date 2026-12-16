@@ -72,6 +72,7 @@ test("reviews committed skills with versioned selection and local advisory fallb
     await expect(page.getByText("Credentials masked")).toBeVisible();
 
     await page.getByRole("textbox", { name: "Task purpose" }).fill("review alpha skill");
+    await page.getByRole("combobox", { name: "Decision provider" }).selectOption("rules");
     await page.getByRole("button", { name: "Rank enabled skills" }).click();
     const result = page.getByRole("status").filter({ hasText: "local-fallback" });
     await expect(result).toBeVisible();

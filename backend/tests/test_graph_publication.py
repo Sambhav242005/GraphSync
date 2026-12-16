@@ -76,7 +76,7 @@ class GraphPublicationTest(unittest.TestCase):
         return IndexGraphRequest(snapshot_id=snapshot.id, ref=snapshot.ref, commit_sha=snapshot.commit_sha)
 
     def test_structured_proposals_are_visible_without_becoming_approved_intent(self):
-        from app.knowledge.facts import FactService
+        from app.knowledge.decisions import FactService
         from app.knowledge.intake import KnowledgeIntake
         from app.knowledge.types import KnowledgeSubmission
         submission = KnowledgeIntake(self.database, self.project.id).ingest(KnowledgeSubmission(
@@ -91,7 +91,7 @@ class GraphPublicationTest(unittest.TestCase):
         self.assertEqual(view, service.get(self.project.id, self.request(self.main)))
 
     def test_intent_is_scoped_versioned_and_disputed_on_conflict(self):
-        from app.knowledge.facts import Decision, FactService
+        from app.knowledge.decisions import Decision, FactService
         facts = FactService(self.database)
         def approve(snapshot, text, **kwargs):
             return facts.decide(self.project.id, Decision(**self.request(snapshot).model_dump(),
@@ -128,7 +128,7 @@ class GraphPublicationTest(unittest.TestCase):
 
     def test_compare_returns_only_explicit_changes_to_contracts_and_intent(self):
         from app.knowledge.architecture import ArchitectureService, ArchitectureRequest
-        from app.knowledge.facts import Decision, FactService
+        from app.knowledge.decisions import Decision, FactService
         service = ArchitectureService(self.database)
         self.write(SOURCE, "def login(name): return name\n")
         self.git("commit", "-am", "New signature")

@@ -17,7 +17,7 @@ from app.db.records import LocalProposal
 from app.ingestion.git_source import GitSource
 from app.ingestion.indexer import _LANGUAGES
 from app.knowledge.edit_branch import _EditGit, _GitUnavailable, GraphEditCommitResult
-from app.knowledge.facts import record_check
+from app.knowledge.decisions import record_check
 from app.knowledge.source_edit import _syntax
 from app.projects.service import ProjectService
 from app.scheduler import Scheduler

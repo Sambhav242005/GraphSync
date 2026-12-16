@@ -7,7 +7,7 @@ from uuid import UUID
 
 from app.contracts.domain import Contract, Nonnegative, Snapshot, UtcTimestamp
 from app.db.contexts import Receipt
-from app.knowledge.facts import clean
+from app.knowledge.decisions import clean
 from app.projects.service import ProjectService
 
 from . import control

@@ -110,7 +110,7 @@ function MergeHistory({data}: {data: Overview}) {
   </section>;
 }
 
-function Comparison({diff, show, busy}: {diff: Schema["BranchComparison"]; show:(path:string) => void; busy:boolean}) {
+function Comparison({diff, show, busy}: {diff: NonNullable<Overview["comparison"]>; show:(path:string) => void; busy:boolean}) {
   return <>
     <div className="evidence-row unit-section">
       <h3>{diff.ahead} ahead · {diff.behind} behind</h3>

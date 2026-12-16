@@ -12,7 +12,7 @@ from app.contracts.ports import SemanticUnit
 from app.ingestion.indexer import StructuralIndexer, _parser_version
 from app.projects.service import ProjectError, ProjectService
 
-from .facts import clean, effective
+from .decisions import clean, effective
 from .graph import GraphService, LIMITS, _read
 from .graph_types import GraphView, IndexGraphRequest
 

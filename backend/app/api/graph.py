@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from app.api.projects import authenticate
 from app.contracts.domain import ApiError, BranchRef, CommitSha
 from app.knowledge.architecture import Architecture, ArchitectureRequest, ArchitectureService
-from app.knowledge.facts import Decision, Facts, FactService
+from app.knowledge.decisions import Decision, Facts, FactService
 from app.knowledge.graph import GraphService
 from app.knowledge.graph_types import GraphView, IndexGraphRequest
 from app.knowledge.overlay import GraphOverlayService, GraphOverlayUpdate, GraphOverlayView

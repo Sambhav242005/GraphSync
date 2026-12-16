@@ -109,7 +109,7 @@ function Session({ worker, snapshot }: { worker: Worker; snapshot: Snapshot }) {
     <div className="line-actions">
       <TaskLink snapshot={snapshot} worker={worker} />
       {worker.question && <Link href={"/projects/" + snapshot.project_id + "/decisions"}>Answer question</Link>}
-      {access && <Link href={"/projects/" + snapshot.project_id + "/capabilities"}>Permissions</Link>}
+      {access && <Link href={"/projects/" + snapshot.project_id + "/permissions"}>Permissions</Link>}
     </div>
   </article>;
 }

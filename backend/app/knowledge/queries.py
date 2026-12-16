@@ -13,7 +13,7 @@ from app.contracts.domain import Contract, Snapshot
 from app.projects.service import ProjectError
 
 from .architecture import ArchitectureService
-from .facts import effective
+from .decisions import effective
 from .graph_types import IndexGraphRequest
 
 TABLES = frozenset(("symbols", "links", "features", "facts"))

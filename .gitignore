@@ -1,13 +1,64 @@
-.venv/
+# Local workspace, account settings and secrets
 .graphsync/
 .env
 .env.*
 !.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+*.sqlite
+*.sqlite3
+*.db
+*.sqlite-*
+*.sqlite3-*
+*.db-wal
+*.db-shm
+*.db-journal
+
+# Python
+.venv/
 __pycache__/
 *.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Next.js and TypeScript
 node_modules/
 .next/
+frontend/out/
 next-env.d.ts
 *.tsbuildinfo
+.vercel/
+
+# Local builds, test reports and diagnostic output
+/build/
+/dist/
+/backend/build/
+/backend/dist/
+/graphsync.tar.gz
+/GraphSync-Windows-*.zip
+/GraphSync-Windows-*.zip.sha256
 test-results/
 playwright-report/
+blob-report/
+playwright/.cache/
+coverage/
+*.log
+*.log.*
+
+# Editor and OS files
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json.example
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo

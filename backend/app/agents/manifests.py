@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from app.db.contexts import Receipt, now
 from app.knowledge.architecture import ArchitectureService
-from app.knowledge.facts import effective
+from app.knowledge.decisions import effective
 from app.projects.service import ProjectError
 
 from .context import safe_text

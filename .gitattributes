@@ -1,0 +1,13 @@
+# Normalize text in Git while keeping Windows launchers directly runnable.
+* text=auto
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.sh text eol=lf
+*.Dockerfile text eol=lf
+*.png binary
+*.jpg binary
+*.webp binary
+*.ico binary
+*.pptx binary
+*.pdf binary
+*.woff2 binary

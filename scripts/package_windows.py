@@ -165,7 +165,8 @@ def build():
     revision = git("rev-parse", "HEAD")
     sources = ["backend/app", "backend/pyproject.toml", "backend/uv.lock", "scripts/desktop.py",
                "Start GraphSync.cmd", "Stop GraphSync.cmd", "README.md", "THIRD_PARTY_NOTICES.md",
-               "dependencies.lock.yaml", "docs/WINDOWS.md"]
+               "dependencies.lock.yaml", "docs/WINDOWS.md", "docs/CODEX.md", "docs/INTEGRATIONS.md",
+               "docs/LOCAL_CLI.md", "docs/images/board.png"]
     if git("status", "--porcelain", "--", *sources, "frontend", "scripts/package_windows.py"):
         raise RuntimeError("Commit the release inputs so the ZIP matches its recorded revision")
     node = Path(shutil.which("node.exe"))

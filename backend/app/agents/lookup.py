@@ -7,7 +7,7 @@ from uuid import UUID
 
 from app.contracts.domain import Contract
 from app.knowledge.architecture import ArchitectureRequest, ArchitectureService
-from app.knowledge.facts import effective
+from app.knowledge.decisions import effective
 from app.projects.service import ProjectService
 
 from .local import Blocked

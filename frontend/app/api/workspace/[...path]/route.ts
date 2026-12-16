@@ -10,7 +10,34 @@ function fail(status: number, code: string, message: string) {
 }
 
 function routeFor(path: string[], method: string): string | null {
+  if (path.some(segment => !/^[a-zA-Z0-9_-]+$/.test(segment))) return null;
   const [group, projectId, resource, recordId, action, operation] = path;
+  if (method === "GET" && path.join("/") === "models/local") return "models/local";
+  if (group === "settings" && projectId === "models" && path.length === 2 &&
+      (method === "GET" || method === "POST" || method === "DELETE")) return "settings/models";
+  if (group === "settings" && projectId === "models" && resource === "test" &&
+      path.length === 3 && method === "POST") return "settings/models/test";
+  if (group === "chat" && path.length === 1 && method === "POST") return "chat";
+  if (group === "execution" && projectIdPattern.test(projectId)) {
+    if (path.length === 3 && (
+      (method === "GET" && ["checks", "status"].includes(resource)) ||
+      (method === "POST" && ["dispatch", "reconcile"].includes(resource))
+    )) return path.join("/");
+    if (!projectIdPattern.test(recordId)) return null;
+    if (resource === "candidates" && path.length === 5 && method === "POST" && action === "decide") {
+      return path.join("/");
+    }
+    if (resource !== "tasks") return null;
+    if (path.length === 5 && (
+      (method === "GET" && action === "checks") ||
+      (method === "POST" && ["cancel", "preview", "repair"].includes(action))
+    )) return path.join("/");
+    if (method === "POST" && path.length === 6 && (
+      (action === "checks" && ["run", "record"].includes(operation)) ||
+      (action === "merge" && ["prepare", "checks"].includes(operation))
+    )) return path.join("/");
+    return null;
+  }
   if (group !== "projects") return null;
   if (path.length === 1 && (method === "GET" || method === "POST")) return "projects";
   if (method === "POST" && path.length === 2 && projectId === "clone") return "projects/clone";
@@ -24,12 +51,28 @@ function routeFor(path: string[], method: string): string | null {
   if (method === "GET" && resource === "artifacts" && path.length === 4 && projectIdPattern.test(recordId)) {
     return "projects/" + projectId + "/artifacts/" + recordId;
   }
+  const tail = path.slice(2).join("/");
+  if (method === "GET" && [
+    "sql/views", "living/architecture", "living/history", "context/state",
+    "capabilities/catalog", "capabilities/audit", "capabilities/clarifications",
+  ].includes(tail)) return path.join("/");
+  if (method === "POST" && [
+    "sql/query", "living/compare", "living/retrieve",
+    "context/subscribe", "context/invalidate", "context/deliver", "context/ack",
+    "capabilities/manifest", "capabilities/triage",
+  ].includes(tail)) return path.join("/");
+  if (method === "POST" && /^capabilities\/clarifications\/[0-9a-f-]+\/answer$/i.test(tail)) return path.join("/");
+  if (resource === "changes" && method === "GET" && (path.length === 3 || (path.length === 4 && recordId === "detail"))) return path.join("/");
+  if (resource === "knowledge" && recordId === "map") {
+    if (method === "GET" && (path.length === 4 || (path.length === 5 && action === "history"))) return path.join("/");
+    if (method === "POST" && path.length === 5 && ["review", "refresh"].includes(action)) return path.join("/");
+  }
   if (resource === "knowledge" && recordId === "graph") {
     if (method === "GET" && path.length === 4) return `projects/${projectId}/knowledge/graph`;
     if (method === "GET" && path.length === 5 && action === "source") {
       return `projects/${projectId}/knowledge/graph/source`;
     }
-    if (method === "POST" && path.length === 5 && ["index", "search", "overlays", "architecture", "citation", "facts", "decide", "query"].includes(action)) {
+    if (method === "POST" && path.length === 5 && ["index", "search", "overlays", "architecture", "citation", "facts", "decide", "query", "ask", "compare"].includes(action)) {
       return `projects/${projectId}/knowledge/graph/${action}`;
     }
     if (method === "POST" && path.length === 6 && action === "edits" && (operation === "preview" || operation === "commit")) {
@@ -47,6 +90,8 @@ function routeFor(path: string[], method: string): string | null {
     return `projects/${projectId}/${resource}`;
   }
   if (resource === "skills") {
+    if (method === "POST" && recordId === "sources" &&
+        (path.length === 4 || (path.length === 5 && ["refresh", "remove"].includes(action)))) return path.join("/");
     if (method === "GET" && path.length === 3) return `projects/${projectId}/skills`;
     if (method === "GET" && path.length === 4 && recordId === "detail") {
       return `projects/${projectId}/skills/detail`;
@@ -80,7 +125,8 @@ async function forward(request: Request, context: Context) {
     return fail(403, "workspace_host_denied", "Workspace access requires an authorized application address.");
   }
   const origin = request.headers.get("origin");
-  const writes = request.method === "POST" || request.method === "PATCH";
+  const writes = request.method === "POST" || request.method === "PATCH" || request.method === "DELETE";
+  const hasBody = request.method === "POST" || request.method === "PATCH";
   if ((writes || origin !== null) && origin !== clientOrigin) {
     return fail(403, "workspace_origin_denied", "Workspace requests must come from the application origin.");
   }
@@ -107,7 +153,9 @@ async function forward(request: Request, context: Context) {
   const isGraphIndex = /\/knowledge\/graph\/(index|architecture|query)$/.test(endpoint);
   const isSkills = endpoint.includes("/skills");
   const isSkillDetail = endpoint.endsWith("/skills/detail");
-  const timeout = localWorker ? 280_000 : endpoint === "projects/clone" ? 100_000 : isGraphIndex ? 60_000 : 10_000;
+  const inference = /(^|\/)(ask|compare|chat|skills\/rank|living\/retrieve)$/.test(endpoint);
+  const mapBuild = endpoint.endsWith("/knowledge/map/refresh");
+  const timeout = localWorker ? 280_000 : inference || mapBuild ? 300_000 : endpoint.includes("/skills/sources") ? 100_000 : endpoint === "projects/clone" ? 100_000 : isGraphIndex ? 60_000 : 10_000;
   const headers = new Headers({
     Authorization: `Bearer ${token}`,
     Accept: isEvents ? "text/event-stream" : "application/json",
@@ -120,6 +168,21 @@ async function forward(request: Request, context: Context) {
     if (cursor) headers.set("Last-Event-ID", cursor);
   }
   const search = new URL(request.url).searchParams;
+  if (request.method === "GET" && (endpoint.includes("/changes") || endpoint.includes("/knowledge/map"))) {
+    for (const key of ["ref", "commit", "parent", "overlay", "generation", "item"]) {
+      const values = search.getAll(key);
+      if (values.length > 1 || (values[0]?.length ?? 0) > 1024) return fail(400, "invalid_scope", "Invalid revision selection.");
+      if (values.length) upstream.searchParams.set(key, values[0]);
+    }
+  }
+  if (request.method === "GET" && (endpoint.includes("/living/") || endpoint.includes("/sql/") ||
+      endpoint.includes("/context/") || endpoint.includes("/execution/"))) {
+    for (const key of ["snapshot", "ref", "commit", "session", "units", "subject", "status", "limit", "view", "task", "attempt", "role", "provider", "run_id"]) {
+      const values = search.getAll(key);
+      if (values.length > 1 || (values[0]?.length ?? 0) > 1024) return fail(400, "workspace_scope_required", "Invalid revision selection.");
+      if (values.length) upstream.searchParams.set(key, values[0]);
+    }
+  }
   if (isEvents || isGraph || isGraphSource || isOverlayRead ||
       (request.method === "GET" && (verification || artifact || isSkills || endpoint.endsWith("/tasks")))) {
     for (const key of ["snapshot", "ref", "commit"]) {
@@ -156,7 +219,7 @@ async function forward(request: Request, context: Context) {
     upstream.searchParams.set("path", values[0]);
   }
   let body: string | undefined;
-  if (writes) {
+  if (hasBody) {
     if (request.headers.get("content-type")?.split(";")[0].trim() !== "application/json") {
       return fail(415, "workspace_content_type", "Workspace writes require JSON.");
     }
@@ -173,7 +236,7 @@ async function forward(request: Request, context: Context) {
     const decoder = new TextDecoder();
     body = "";
     const isGraphDraft = endpoint.includes("/knowledge/graph/edits/") || endpoint.includes("/knowledge/graph/overlays");
-    const maxBytes = endpoint.split("/")[2] === "plans" ? 262_144 : isGraphDraft ? 65_536 : 16_384;
+    const maxBytes = endpoint === "chat" ? 262_144 : endpoint.split("/")[2] === "plans" ? 262_144 : isGraphDraft ? 65_536 : 16_384;
     let total = 0;
     for (let part = await stream.read(); !part.done; part = await stream.read()) {
       total += part.value.byteLength;
@@ -222,3 +285,4 @@ async function forward(request: Request, context: Context) {
 export const GET = forward;
 export const POST = forward;
 export const PATCH = forward;
+export const DELETE = forward;

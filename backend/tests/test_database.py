@@ -81,6 +81,43 @@ class DatabaseTest(unittest.TestCase):
                 "SELECT name FROM sqlite_master WHERE name = 'must_rollback'"
             ).fetchone())
 
+    def test_merge_preserves_legacy_main_and_desktop_databases(self):
+        # Both histories diverged after version 8. Exercise every overlapping
+        # version, including desktop 14 and the new main 14 with both tables.
+        histories = {
+            "main": MIGRATIONS[:14],
+            "desktop": MIGRATIONS[:8] + MIGRATIONS[13:19],
+        }
+        for name, history in histories.items():
+            for version in range(9, len(history) + 1):
+                with self.subTest(history=name, version=version):
+                    db = Database(self.path.with_name(f"{name}-{version}.sqlite3"))
+                    with patch("app.db.database.MIGRATIONS", history[:version]):
+                        db.migrate()
+                    project = Project(
+                        id=uuid4(), repo_root=str(db.path.parent), integration_ref=MAIN,
+                        goal="Retain project", policy_version=1,
+                    )
+                    with db.transaction(project.id) as repos:
+                        repos.projects.add(project)
+                        if name == "main":
+                            repos.connection.execute(
+                                "INSERT INTO knowledge_watches(project_id, ref, head) VALUES (?, ?, ?)",
+                                (str(project.id), MAIN, "a" * 40),
+                            )
+                    db.migrate()
+                    db.migrate()
+                    with db.read(project.id) as repos:
+                        self.assertEqual(repos.projects.get(), project)
+                        sql = repos.connection.execute
+                        self.assertEqual(sql("PRAGMA user_version").fetchone()[0], len(MIGRATIONS))
+                        self.assertFalse(sql("PRAGMA foreign_key_check").fetchall())
+                        self.assertEqual(sql("SELECT count(*) FROM knowledge_watches").fetchone()[0],
+                                         int(name == "main"))
+                        for table in ("local_proposals", "worker_queue", "verification_runs",
+                                      "context_manifests", "graph_facts"):
+                            self.assertEqual(sql(f"SELECT count(*) FROM {table}").fetchone()[0], 0)
+
     def test_roundtrips_run_task_attempt_policy_grant_and_usage(self):
         project = self.first
         run = Run(id=uuid4(), project_id=project, created_at=NOW, budgets={"requests": 2})

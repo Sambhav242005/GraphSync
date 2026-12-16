@@ -306,7 +306,7 @@ class Scheduler:
                     record = KnowledgeIntake(self._database, project_id).record(repos, KnowledgeSubmission(
                         snapshot_id=attempt.snapshot_id, ref=task.target_ref, kind="decision", task_id=task.id,
                         attempt_id=attempt.id, content=json.dumps(decision, ensure_ascii=False)))
-                    from app.knowledge.facts import record_clarification
+                    from app.knowledge.decisions import record_clarification
                     record_clarification(repos, record.evidence, task, attempt, decision)
                     evidence["decision_id"] = str(record.evidence.id)
                     saved.update(decision=decision, turn=saved["turn"] + 1, answered=True)

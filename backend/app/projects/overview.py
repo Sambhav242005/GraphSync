@@ -9,7 +9,7 @@ from app.agents.repository import eligible
 from app.contracts.domain import BranchRef, CommitSha, Contract, Nonnegative, RepoPath, Snapshot
 from app.db.merge_candidates import CandidateState
 from app.ingestion.git_source import GitSource, GitSourceError
-from app.knowledge.facts import clean
+from app.knowledge.decisions import clean
 from app.knowledge.graph_types import IndexGraphRequest
 
 from .service import ProjectError, ProjectService
@@ -62,7 +62,7 @@ class OutgoingCommit(Contract):
     timestamp: int
 
 
-class BranchComparison(Contract):
+class WorkspaceComparison(Contract):
     target: Snapshot
     ahead: Nonnegative
     behind: Nonnegative
@@ -85,7 +85,7 @@ class WorkspaceOverview(Contract):
     detached_count: Nonnegative
     queue: tuple[QueueEntry, ...]
     queue_truncated: bool
-    comparison: BranchComparison | None
+    comparison: WorkspaceComparison | None
 
 
 def _changes(git, before, after):
@@ -137,7 +137,7 @@ def _compare(git, scope, target, path):
         overlap = tuple(sorted(name for item in shared if eligible(name := item.decode(errors="replace")))[:100])
         hidden = len(overlap) != len(shared)
     selected = next((item for item in files if item.path == path), None)
-    return BranchComparison(
+    return WorkspaceComparison(
         target=target, ahead=ahead, behind=behind, common_base=base, overlap=overlap, overlap_truncated=hidden,
         files=files[:400], withheld=len(changes)-len(files), truncated=len(files) > 400,
         commits=tuple(OutgoingCommit(sha=sha, timestamp=stamp) for sha, stamp in git.outgoing(after, before)),

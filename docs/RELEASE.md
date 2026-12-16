@@ -1,12 +1,12 @@
 # GraphSync local Windows release
 
-The Windows x64 build is for one trusted user on a local machine. Follow the [Windows guide](WINDOWS.md) to start the board, register a repository and run a task. The [project guide](../README.md) describes the supported inputs and run limits.
+The Windows x64 build is for one trusted user on a local machine. Follow the [Windows guide](WINDOWS.md) to start the board, register a repository and run a task. The [Codex guide](CODEX.md) describes the supported inputs and run limits. This record describes the original ZIP. The merged source includes later changes.
 
 ## Build identity
 
 | Item | Value |
 | --- | --- |
-| Product branch | `codex/product` targeting `main`, integration pending |
+| Product branch | `codex/product` at packaging time |
 | Packaged revision | `9004e5a4a0e0c4dae19b754af61d7c72a6bba6b6` |
 | Local artifact | `.graphsync/release/GraphSync-Windows-x64-9004e5a4.zip` |
 | SHA-256 | `cf4f41fa2c328b27c296f676d5dbd135ede6033339e8a8f290d2576cbb740ba1` |

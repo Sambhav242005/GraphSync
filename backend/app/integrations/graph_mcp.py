@@ -13,6 +13,7 @@ from uuid import UUID
 from pydantic import Field, SecretStr, StringConstraints, ValidationError
 
 from ..contracts.domain import BranchRef, CommitSha, ContentHash, Contract, Snapshot
+from ..knowledge.ask_types import AskRequest, KnowledgeAnswer
 from ..knowledge.graph_types import GraphEdge, GraphNode, GraphView
 from ..knowledge.overlay import GraphOverlayView
 from ..knowledge.source_edit import MAX_REPLACEMENT_BYTES, GraphEditPreview, GraphEditPreviewRequest, GraphSourceView
@@ -23,6 +24,7 @@ _MAX_EDGE_SCANS = 2_000
 _DEPENDENCIES = {"call", "import", "export"}
 
 Query = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+Question = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)]
 Limit = Annotated[int, Field(ge=1, le=25, strict=True)]
 Depth = Annotated[int, Field(ge=1, le=3, strict=True)]
 Direction = Literal["incoming", "outgoing"]
@@ -82,6 +84,16 @@ class LocalGraphAPI:
             raise ValueError("The returned shadow graph is outside the requested editor session")
         return view
 
+    def ask(self, question: str) -> KnowledgeAnswer:
+        binding = self.binding
+        request = AskRequest(
+            snapshot_id=binding.snapshot_id, ref=binding.ref, commit_sha=binding.commit_sha, question=question,
+        )
+        answer = self._request(KnowledgeAnswer, suffix="/ask", body=request.model_dump_json(), timeout=180)
+        if answer.scope.id != binding.snapshot_id or answer.overlay_hash is not None:
+            raise ValueError("The answer is outside the bound committed revision")
+        return answer
+
     def preview(self, evidence_id: UUID, expected_content_hash: str, replacement: str) -> GraphEditPreview:
         try:
             length = len(replacement.encode("utf-8"))
@@ -99,8 +111,9 @@ class LocalGraphAPI:
             raise ValueError("The returned preview is outside the bound evidence")
         return preview
 
-    def _request[T: (GraphView, GraphSourceView, GraphEditPreview, GraphOverlayView)](
+    def _request[T: (GraphView, GraphSourceView, GraphEditPreview, GraphOverlayView, KnowledgeAnswer)](
         self, model: type[T], *, suffix: str = "", evidence_id: UUID | None = None, body: str | None = None,
+        timeout: int = 5,
     ) -> T:
         binding = self.binding
         path = f"/api/v1/projects/{binding.project_id}/knowledge/graph{suffix}"
@@ -114,7 +127,7 @@ class LocalGraphAPI:
             headers["Content-Type"] = "application/json"
         try:
             # Connect directly to IPv4 loopback. The client accepts neither redirects nor proxy settings.
-            with closing(HTTPConnection("127.0.0.1", binding.port, timeout=5)) as connection:
+            with closing(HTTPConnection("127.0.0.1", binding.port, timeout=timeout)) as connection:
                 connection.request("GET" if body is None else "POST", path, headers=headers,
                                    body=body.encode("utf-8") if body is not None else None)
                 with connection.getresponse() as response:
@@ -226,6 +239,9 @@ def build_server(binding: MCPBinding):
     annotations = ToolAnnotations(
         readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False,
     )
+    ask_annotations = ToolAnnotations(
+        readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False,
+    )
     server = MCPServer(
         "GraphSync", version="1.0.0", log_level="ERROR", subscriptions=False,
         instructions="Read evidence only from the operator-bound committed revision.",
@@ -269,6 +285,11 @@ def build_server(binding: MCPBinding):
         view = api.graph()
         node = _node(view, node_id)
         return {"scope": _scope(view), "direction": direction, **_steps(view, node.id, direction, depth, limit)}
+
+    @server.tool(annotations=ask_annotations)
+    def ask_knowledge(question: Question) -> KnowledgeAnswer:
+        """Answer a question from cited evidence at the bound committed revision."""
+        return api.ask(question)
 
     @server.tool(annotations=annotations)
     def read_source(evidence_id: UUID) -> GraphSourceView:

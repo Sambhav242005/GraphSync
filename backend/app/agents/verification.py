@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 from app.cognition.redaction import redact_excerpt
 from app.contracts.domain import ContentHash, Contract, Snapshot
 from app.db.verification import PreviewFrame, Step, VerificationRun
-from app.knowledge.facts import clean
+from app.knowledge.decisions import clean
 from app.projects.service import ProjectError, ProjectService
 
 from .local import Blocked

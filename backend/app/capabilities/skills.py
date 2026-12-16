@@ -12,10 +12,14 @@ import json
 from pathlib import Path
 import re
 from typing import Annotated, Callable, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from pydantic import Field, StringConstraints
 
+from app.capabilities.skill_sources import (
+    MAX_ENTRIES, MAX_SKILL_BYTES, MAX_TREE_BYTES, SkillSourceView, SourceFile, SourceManifest,
+    folder_roots, read_folder, read_github,
+)
 from app.cognition.decision import DecisionSelector
 from app.cognition.redaction import redact_excerpt
 from app.capabilities.policy import protect_path
@@ -30,10 +34,7 @@ from app.integrations.cloudflare import cloudflare_provider, probe_cloudflare
 from app.projects.service import ProjectError, ProjectService
 
 SKILL_ROOTS = (".claude/skills", ".codex/skills", ".agents/skills", ".opencode/skills", "skills")
-MAX_ENTRIES = 40
-MAX_SKILL_BYTES = 16_384
 MAX_DETAIL_BYTES = 8_192
-MAX_TREE_BYTES = 262_144
 MAX_RANK_CANDIDATES = 16
 _PROTECTED_PARTS = frozenset({
     ".git", ".graphsync", "node_modules", "vendor", ".venv", "__pycache__",
@@ -51,7 +52,7 @@ _LOCAL_STOP = frozenset(
 _NAME = re.compile(r"[^A-Za-z0-9 _./+-]")
 SkillId = Annotated[str, Field(pattern=r"^sk_[a-f0-9]{20}$")]
 Actor = Literal["owner", "operator"]
-ProviderSource = Literal["cloudflare", "local-fallback"]
+ProviderSource = Literal["cloudflare", "ollama", "local-fallback"]
 ProviderStateName = Literal["not_requested", "disabled", "unconfigured", "configured", "used", "abstained", "fallback", "invalid"]
 
 
@@ -61,10 +62,25 @@ class SkillScopeRequest(Contract):
     commit_sha: CommitSha
 
 
+class AddSkillSource(SkillScopeRequest):
+    kind: Literal["folder", "github"]
+    location: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)]
+    branch: Annotated[str, Field(max_length=200)] = ""
+    subfolder: Annotated[str, Field(max_length=256)] = ""
+
+
+class ChangeSkillSource(SkillScopeRequest):
+    source_id: UUID
+    expected_version: Positive
+
+
 class SkillEntry(Contract):
     id: SkillId
     path: RepoPath
     root: str
+    source_id: UUID | None = None
+    source_path: str
+    source_revision: str
     name: str
     purpose: str
     version: str
@@ -87,6 +103,8 @@ class ProviderState(Contract):
 class SkillListView(Contract):
     scope: Snapshot
     roots: tuple[str, ...]
+    sources: tuple[SkillSourceView, ...]
+    local_folders_enabled: bool
     entries: tuple[SkillEntry, ...]
     truncated: bool
     provider: ProviderState
@@ -119,6 +137,7 @@ class SkillRankRequest(SkillScopeRequest):
     purpose: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
     max_selected: Annotated[int, Field(strict=True, ge=1, le=8)] = 3
     hosted: bool = False
+    decision_provider: Literal['rules', 'ollama', 'cloudflare'] | None = None
 
 
 class SkillRankView(Contract):
@@ -145,6 +164,10 @@ class _Discovered:
     purpose: str
     version: str
     metadata_hash: str
+    source_id: UUID | None = None
+    source_path: str = ''
+    source_revision: str = ''
+    redacted: bool = False
 
 
 def _protected(path: str) -> bool:
@@ -224,9 +247,20 @@ def _discover(git: GitSource, ref: str, commit: str) -> tuple[tuple[_Discovered,
         ).hexdigest()
         found.append(_Discovered(
             path, root, entry.oid, blob, content_hash, name, purpose,
-            version or content_hash[:12], metadata_hash,
+            version or content_hash[:12], metadata_hash, source_revision=commit,
         ))
     return tuple(sorted(found, key=lambda item: item.path)), truncated
+
+
+def _external_file(source_id: str, revision: str, file: SourceFile, location: str) -> _Discovered:
+    name, purpose, version = _frontmatter(file.text)
+    name = name or Path(file.path).parent.name[:80] or Path(location).name[:80] or "skill"
+    metadata_hash = hashlib.sha256(json.dumps([name, purpose, version, file.content_hash]).encode()).hexdigest()
+    return _Discovered(
+        f"@skill-sources/{source_id}/{file.path}", location, revision, file.text.encode(), file.content_hash,
+        name, purpose, version or file.content_hash[:12], metadata_hash, UUID(source_id), file.path, revision,
+        file.redacted,
+    )
 
 
 def _entry(item: _Discovered, ref: str, selections: dict[str, SkillSelection]) -> SkillEntry:
@@ -234,7 +268,8 @@ def _entry(item: _Discovered, ref: str, selections: dict[str, SkillSelection]) -
     stale = selection is not None and selection.content_hash != item.content_hash
     return SkillEntry(
         id=f"sk_{hashlib.sha256(f'{ref}\0{item.path}\0{item.content_hash}'.encode('utf-8')).hexdigest()[:20]}",
-        path=item.path, root=item.root, name=item.name, purpose=item.purpose, version=item.version,
+        path=item.path, root=item.root, source_id=item.source_id, source_path=item.source_path or item.path,
+        source_revision=item.source_revision, name=item.name, purpose=item.purpose, version=item.version,
         content_hash=item.content_hash, metadata_hash=item.metadata_hash,
         enabled=bool(selection and selection.enabled and not stale), review_required=stale,
         selection_version=selection.version if selection else 0,
@@ -278,14 +313,84 @@ class SkillService:
             raise ProjectError("skill_discovery_unavailable", "The committed skills could not be read") from None
         return {item.path: item for item in items}, truncated
 
+    def _catalog(self, project: Project, request: SkillScopeRequest, rows: tuple[dict, ...]):
+        found, truncated = self._discover_at(self._git(project), request)
+        sources = []
+        for row in rows:
+            local = row["kind"] == "folder"
+            revision = row["revision"]
+            issue = None
+            try:
+                if local:
+                    revision, manifest = read_folder(row["location"])
+                else:
+                    manifest = SourceManifest.model_validate_json(row["manifest"])
+                truncated |= manifest.truncated
+                for file in manifest.files:
+                    item = _external_file(row["id"], revision, file, row["location"])
+                    found[item.path] = item
+            except ProjectError as error:
+                issue = str(error)
+            location = "Local folder" if local and not folder_roots() else row["location"]
+            sources.append(SkillSourceView(
+                id=row["id"], kind=row["kind"], location=location, branch=row["branch"],
+                subfolder=row["subfolder"], revision=revision, version=row["version"],
+                available=issue is None, issue=issue,
+            ))
+        return found, truncated, tuple(sources)
+
+    def add_source(self, project_id: UUID, request: AddSkillSource) -> SkillListView:
+        with self._database.read(project_id) as repos:
+            self._scope(repos, request)
+        location, branch = request.location, request.branch
+        if request.kind == "folder":
+            if branch or request.subfolder:
+                raise ProjectError("invalid_skill_folder", "Enter the absolute skill folder path.", status=422)
+            revision, _ = read_folder(location)
+            location = str(Path(location))
+            manifest = SourceManifest()
+        else:
+            location, branch, revision, manifest = read_github(location, branch, request.subfolder)
+        with self._database.transaction(project_id) as repos:
+            self._scope(repos, request)
+            repos.skill_selections.add_source({
+                "id": str(uuid4()), "kind": request.kind, "location": location, "branch": branch,
+                "subfolder": request.subfolder, "revision": revision, "manifest": manifest.model_dump_json(),
+            })
+        return self.list(project_id, request)
+
+    def change_source(self, project_id: UUID, request: ChangeSkillSource, *, remove: bool) -> SkillListView:
+        with self._database.read(project_id) as repos:
+            self._scope(repos, request)
+            row = next((s for s in repos.skill_selections.sources() if s["id"] == str(request.source_id)), None)
+        if row is None:
+            raise ProjectError("skill_source_not_found", "This skill source is unavailable.", status=404)
+        if row["version"] != request.expected_version:
+            raise WriteConflict("The registered skill source changed")
+        if not remove:
+            if row["kind"] == "github":
+                _, _, revision, manifest = read_github(row["location"], row["branch"], row["subfolder"])
+            else:
+                revision, _ = read_folder(row["location"])
+                manifest = SourceManifest()
+        with self._database.transaction(project_id) as repos:
+            self._scope(repos, request)
+            if remove:
+                repos.skill_selections.remove_source(row["id"], row["version"])
+            else:
+                repos.skill_selections.refresh_source(row["id"], revision, manifest.model_dump_json(), row["version"])
+        return self.list(project_id, request)
+
     def list(self, project_id: UUID, request: SkillScopeRequest) -> SkillListView:
         with self._database.read(project_id) as repos:
             project, snapshot = self._scope(repos, request)
             selections = repos.skill_selections.for_ref(request.ref)
-        discovered, truncated = self._discover_at(self._git(project), request)
+            rows = repos.skill_selections.sources()
+        discovered, truncated, sources = self._catalog(project, request, rows)
         entries = tuple(_entry(discovered[path], request.ref, selections) for path in sorted(discovered))
         return SkillListView(
-            scope=snapshot, roots=SKILL_ROOTS, entries=entries, truncated=truncated,
+            scope=snapshot, roots=SKILL_ROOTS, entries=entries, truncated=truncated, sources=sources,
+            local_folders_enabled=bool(folder_roots()),
             provider=ProviderState(source="local-fallback", state="not_requested"),
         )
 
@@ -293,7 +398,8 @@ class SkillService:
         with self._database.read(project_id) as repos:
             project, snapshot = self._scope(repos, request)
             selections = repos.skill_selections.for_ref(request.ref)
-        discovered, _ = self._discover_at(self._git(project), request)
+            rows = repos.skill_selections.sources()
+        discovered, _, _ = self._catalog(project, request, rows)
         item = discovered.get(path)
         if item is None:
             raise ProjectError("skill_not_found", "No regular skill file exists at that path", status=404)
@@ -301,14 +407,14 @@ class SkillService:
         redacted, ranges = redact_excerpt(excerpt)
         return SkillDetailView(
             scope=snapshot, entry=_entry(item, request.ref, selections), excerpt=redacted,
-            truncated=len(item.blob) > MAX_DETAIL_BYTES, redacted=bool(ranges),
+            truncated=len(item.blob) > MAX_DETAIL_BYTES, redacted=item.redacted or bool(ranges),
         )
 
     def select(self, project_id: UUID, request: SkillSelectionRequest) -> SkillSelectionView:
         now = datetime.now(timezone.utc)
         with self._database.transaction(project_id) as repos:
             project, snapshot = self._scope(repos, request)
-            discovered, _ = self._discover_at(self._git(project), request)
+            discovered, _, _ = self._catalog(project, request, repos.skill_selections.sources())
             item = discovered.get(request.path)
             if item is None:
                 raise ProjectError("skill_not_found", "No regular skill file exists at that path", status=404)
@@ -345,7 +451,8 @@ class SkillService:
         with self._database.read(project_id) as repos:
             project, snapshot = self._scope(repos, request)
             selections = repos.skill_selections.for_ref(request.ref)
-        discovered, _ = self._discover_at(self._git(project), request)
+            rows = repos.skill_selections.sources()
+        discovered, _, _ = self._catalog(project, request, rows)
         entries = tuple(_entry(discovered[path], request.ref, selections) for path in sorted(discovered))
         candidates = tuple(entry for entry in entries if entry.enabled)[:MAX_RANK_CANDIDATES]
         if not candidates:
@@ -362,8 +469,14 @@ class SkillService:
             separators=(",", ":"), ensure_ascii=False,
         )
         limits = ModelLimits(max_input_bytes=4_096, max_output_tokens=64, max_requests=1)
-        provider = self._decision_factory(limits) if request.hosted else None
-        max_selected = 1 if request.hosted else min(request.max_selected, len(candidates))
+        choice = request.decision_provider or ("cloudflare" if request.hosted else "rules")
+        provider = None
+        if choice == "ollama":
+            from app.integrations.ollama import OllamaDecisionModel
+            provider = OllamaDecisionModel()
+        elif choice == "cloudflare":
+            provider = self._decision_factory(limits)
+        max_selected = 1 if choice != "rules" else min(request.max_selected, len(candidates))
         selector = DecisionSelector(provider)
         decision = selector.select(DecisionRequest(
             purpose=purpose, context=context, candidate_ids=tuple(entry.id for entry in candidates),
@@ -377,7 +490,7 @@ class SkillService:
             selected = self._local_matches(purpose, candidates)[:max_selected]
         else:
             selected = tuple(value for value in decision.selected_ids if value in by_id)
-        source, state, model, calls, confidence, usage = self._provider_status(provider, decision, request.hosted)
+        source, state, model, calls, confidence, usage = self._provider_status(provider, decision, choice)
         if provider is None:
             reason = "local_match" if selected else "no_local_match"
         else:
@@ -411,16 +524,16 @@ class SkillService:
         return tuple(entry.id for _, entry in scored)
 
     @staticmethod
-    def _provider_status(provider: DecisionModel | None, decision: object, hosted: bool) -> tuple[
+    def _provider_status(provider: DecisionModel | None, decision: object, choice: str) -> tuple[
         ProviderSource, ProviderStateName, str | None, int, float | None, dict[str, float]
     ]:
-        if not hosted:
+        if choice == "rules":
             return "local-fallback", "not_requested", None, 0, None, {}
         if provider is None:
             probe = probe_cloudflare()
             state: ProviderStateName = "unconfigured" if "token" in probe.detail else "disabled"
             return "local-fallback", state, None, 0, None, {}
-        probe = getattr(provider, "probe", None)
+        probe = getattr(provider, "probe", None) if choice == "cloudflare" else None
         observed = probe() if callable(probe) else None
         health_state = getattr(observed, "state", None)
         state = "fallback" if decision.reason_code.startswith(("provider_", "input_limit", "invalid_")) else (
@@ -429,7 +542,7 @@ class SkillService:
         if health_state == "unavailable":
             state = "fallback"
         return (
-            "cloudflare", state, getattr(provider, "model_version", None),
+            "ollama" if choice == "ollama" else "cloudflare", state, decision.model_version or getattr(provider, "model_version", None),
             int(getattr(provider, "request_count", 0) or 0),
             getattr(provider, "last_confidence", None),
             dict(getattr(provider, "last_usage", {}) or {}),

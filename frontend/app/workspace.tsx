@@ -15,9 +15,16 @@ import { WorkerQueue } from "./worker-queue";
 import { PlanWorkbench } from "./plans";
 import { BoardChat, RoutingInfo } from "./board-chat";
 import { Graph } from "./graph";
+import { Studio } from "./studio";
+import { type StudioView, studioPages } from "@/lib/studio-pages";
 import { Skills } from "./skills";
 import { Permissions } from "./permissions";
 import { EvidenceWorkspace, evidencePages, type EvidencePage } from "./evidence-workspace";
+import { Settings } from "./settings";
+import { Chat } from "./chat";
+import { Living } from "./living";
+import { SqlPanel } from "./sql";
+import { Capabilities } from "./capabilities";
 
 const stages: { id: Stage; label: string }[] = [
   { id: "identify", label: "Identify" },
@@ -52,10 +59,11 @@ function describeProject(project: Project): WorkspaceProject {
 type ProjectResult = { projects: WorkspaceProject[]; selected?: WorkspaceProject } | { error: string };
 type SnapshotSelection = Pick<Snapshot, "id" | "ref">;
 
-export function Workspace({ fixtures, projectId, view = "board" }: {
+export function Workspace({ fixtures, projectId, view = "board", initialRef }: {
   fixtures?: FixtureProject[];
   projectId?: string;
-  view?: "board" | "plans" | "graph" | "skills" | "capabilities" | EvidencePage;
+  view?: "board" | "plans" | "graph" | "skills" | "settings" | "chat" | "living" | "sql" | "capabilities" | "permissions" | EvidencePage | StudioView;
+  initialRef?: string;
 }) {
   const router = useRouter();
   const mode: WorkspaceMode = fixtures ? "fixture" : "live";
@@ -64,7 +72,7 @@ export function Workspace({ fixtures, projectId, view = "board" }: {
   const [healthCheck, setHealthCheck] = useState(0);
   const [projectResult, setProjectResult] = useState<ProjectResult>();
   const [projectCheck, setProjectCheck] = useState(0);
-  const [scope, setScope] = useState<SnapshotSelection>();
+  const [scope, setScope] = useState<SnapshotSelection | undefined>(initialRef ? { id: "", ref: initialRef } : undefined);
   const planApi = useMemo(() => projectId && view === "plans" ? plansFor(projectId) : undefined, [projectId, view]);
 
   useEffect(() => {
@@ -85,7 +93,8 @@ export function Workspace({ fixtures, projectId, view = "board" }: {
         };
         if (selected) {
           try {
-            const linked = new URLSearchParams(window.location.search).get("branch");
+            const params = new URLSearchParams(window.location.search);
+            const linked = params.get("branch") ?? params.get("ref");
             const key = "graphsync-branch-" + selected.project.id;
             const ref = linked ?? sessionStorage.getItem(key);
             const match = selected.snapshots.find(item => item.ref === ref);
@@ -95,6 +104,7 @@ export function Workspace({ fixtures, projectId, view = "board" }: {
                 sessionStorage.setItem(key, match.ref);
                 const url = new URL(window.location.href);
                 url.searchParams.delete("branch");
+                url.searchParams.delete("ref");
                 window.history.replaceState(window.history.state, "", url);
               }
             }
@@ -170,7 +180,13 @@ export function Workspace({ fixtures, projectId, view = "board" }: {
             {Object.entries(evidencePages).map(([id, page]) => <option key={id} value={id}>{page.label}</option>)}
             <option value="graph">Knowledge graph</option>
             <option value="skills">Project skills</option>
-            <option value="capabilities">Permissions</option>
+            <option value="permissions">Permissions</option>
+            <option value="living">Living architecture</option>
+            <option value="sql">Read-only SQL</option>
+            {Object.entries(studioPages).map(([id, page]) => <option key={id} value={id}>{page.title}</option>)}
+            <option value="chat">Project chat</option>
+            <option value="settings">Settings</option>
+            <option value="capabilities">Capabilities</option>
           </select>}
           <nav aria-label="Main">
             <span className="nav-heading">Workspace</span>
@@ -187,10 +203,23 @@ export function Workspace({ fixtures, projectId, view = "board" }: {
                 aria-current={view === id ? "page" : undefined}>{page.label}</Link>)}
             {projectId && mode === "live" && <Link href={graphPath(projectId)}
               aria-current={view === "graph" ? "page" : undefined}>Knowledge graph</Link>}
+            {projectId && mode === "live" && <Link href={`/projects/${encodeURIComponent(projectId)}/living`}
+              aria-current={view === "living" ? "page" : undefined}>Living architecture</Link>}
+            {projectId && mode === "live" && <Link href={`/projects/${encodeURIComponent(projectId)}/sql`}
+              aria-current={view === "sql" ? "page" : undefined}>Read-only SQL</Link>}
+            {projectId && mode === "live" && Object.entries(studioPages).map(([slug, page]) =>
+              <Link key={slug} href={`/projects/${projectId}/${slug}${scope?.ref ? `?ref=${encodeURIComponent(scope.ref)}` : ""}`}
+                aria-current={view === slug ? "page" : undefined}>{page.title}</Link>)}
             {projectId && mode === "live" && <Link href={skillsPath(projectId)}
               aria-current={view === "skills" ? "page" : undefined}>Project skills</Link>}
-            {projectId && mode === "live" && <Link href={"/projects/" + encodeURIComponent(projectId) + "/capabilities"}
-              aria-current={view === "capabilities" ? "page" : undefined}>Permissions</Link>}
+            {projectId && mode === "live" && <Link href={"/projects/" + encodeURIComponent(projectId) + "/permissions"}
+              aria-current={view === "permissions" ? "page" : undefined}>Permissions</Link>}
+            {projectId && mode === "live" && <Link href={`/projects/${encodeURIComponent(projectId)}/chat`}
+              aria-current={view === "chat" ? "page" : undefined}>Project chat</Link>}
+            {projectId && mode === "live" && <Link href={`/projects/${encodeURIComponent(projectId)}/settings`}
+              aria-current={view === "settings" ? "page" : undefined}>Settings</Link>}
+            {projectId && mode === "live" && <Link href={`/projects/${encodeURIComponent(projectId)}/capabilities`}
+              aria-current={view === "capabilities" ? "page" : undefined}>Capabilities</Link>}
           </nav>
           <div className="connection" role="status">
             <span className="status-dot" data-health={health} aria-hidden="true" />
@@ -214,7 +243,7 @@ export function Workspace({ fixtures, projectId, view = "board" }: {
               mode={mode} scope={scope} view={view === "plans" ? "board" : view}
               onScopeChange={next => {
                 const url = new URL(window.location.href);
-                for (const key of ["task", "attempt", "candidate", "branch"]) url.searchParams.delete(key);
+                for (const key of ["task", "attempt", "candidate", "branch", "ref"]) url.searchParams.delete(key);
                 window.history.replaceState(window.history.state, "", url);
                 setScope(next);
                 try { sessionStorage.setItem("graphsync-branch-" + result.selected!.project.id, next.ref); }
@@ -345,16 +374,19 @@ function Board({ selected, projects, mode, scope, view, onScopeChange, onRefresh
   selected: WorkspaceProject;
   projects: WorkspaceProject[];
   mode: WorkspaceMode;
-  view: "board" | "graph" | "skills" | "capabilities" | EvidencePage;
+  view: "board" | "graph" | "skills" | "settings" | "chat" | "living" | "sql" | "capabilities" | "permissions" | EvidencePage | StudioView;
   scope?: SnapshotSelection;
   onScopeChange: (scope: SnapshotSelection) => void;
   onRefresh: () => void;
   onProjectChange: (id: string) => void;
 }) {
   const page = Object.hasOwn(evidencePages, view) ? view as EvidencePage : undefined;
-  const permissions = view === "capabilities";
+  const permissions = view === "permissions";
+  const studio = Object.hasOwn(studioPages, view) ? view as StudioView : undefined;
   const graph = view === "graph";
   const skills = view === "skills";
+  const settings = view === "settings";
+  const chat = view === "chat";
   const snapshot = selected.snapshots.find(({ id }) => id === scope?.id) ??
     selected.snapshots.find(({ ref }) => ref === (scope?.ref ?? selected.project.integration_ref)) ??
     selected.snapshots.find(({ ref }) => ref === selected.project.integration_ref) ?? selected.snapshots[0];
@@ -364,10 +396,18 @@ function Board({ selected, projects, mode, scope, view, onScopeChange, onRefresh
       <header className="page-heading board-heading">
         <div>
           <p className="breadcrumb"><Link href="/projects">Projects</Link><span aria-hidden="true">/</span>{selected.name}</p>
-          <h1>{page ? evidencePages[page].title : permissions ? "Permissions" : graph ? "Knowledge graph" : skills ? "Project skills" : "Task board"}</h1>
-          <p>{page ? evidencePages[page].description : permissions ? "Control Codex access across this project and inspect activity on the selected revision." : graph ? "Explore files, definitions, and relationships at the selected Git revision." :
-            skills ? "Review committed skill instructions and select which ones are enabled at this revision." :
-              "Track tasks for the selected branch and revision."}</p>
+          <h1>{page ? evidencePages[page].title : permissions ? "Permissions" : studio ? studioPages[studio].title : graph ? "Knowledge graph" : skills ? "Project skills" :
+            chat ? "Project chat" : settings ? "Settings" : view === "living" ? "Living architecture" :
+              view === "sql" ? "Read-only SQL" : view === "capabilities" ? "Capabilities and grants" : "Task board"}</h1>
+          <p>{page ? evidencePages[page].description : permissions ? "Control Codex access and inspect activity on this revision." :
+            studio ? studioPages[studio].description : graph ? "Explore files, definitions, and relationships at the selected Git revision." :
+            skills ? "Review skill sources and choose the instructions available on this branch." :
+              chat ? "Chat with an optional hosted model using tools scoped to this revision." :
+                settings ? "Configure an optional OpenAI-compatible model. Your key stays on the server." :
+                  view === "living" ? "Read the living architecture for this revision: system, feature and code evidence." :
+                    view === "sql" ? "Query allowlisted, project-scoped read-only views." :
+                      view === "capabilities" ? "Inspect the catalog, granted and exposed capabilities for one task." :
+                        "Track tasks for the selected branch and revision."}</p>
         </div>
         <span className="project-context"><span className="project-avatar" aria-hidden="true">{selected.initials}</span>
           <span title={selected.name}>{selected.name}</span>
@@ -401,10 +441,15 @@ function Board({ selected, projects, mode, scope, view, onScopeChange, onRefresh
       </div>
 
       {selected.checkoutDirty && <p className="checkout-note">The repository checkout has uncommitted changes.</p>}
-      {snapshot ? page ? <EvidenceWorkspace key={page + snapshot.id} page={page}
-        snapshot={snapshot} snapshots={selected.snapshots} inspect={onScopeChange} /> : permissions ? <Permissions key={snapshot.id} snapshot={snapshot} /> : graph ? <Graph key={snapshot.id} snapshot={snapshot} /> :
+      {settings ? <Settings /> : snapshot ? page ? <EvidenceWorkspace key={page + snapshot.id} page={page}
+        snapshot={snapshot} snapshots={selected.snapshots} inspect={onScopeChange} /> : permissions ? <Permissions key={snapshot.id} snapshot={snapshot} /> :
+        studio ? <Studio key={snapshot.id + studio} view={studio} snapshot={snapshot} onHeadChange={onRefresh} /> : graph ? <Graph key={snapshot.id} snapshot={snapshot} /> :
         skills ? <Skills key={snapshot.id} snapshot={snapshot} /> :
-          <SnapshotBoard key={snapshot.id} mode={mode} snapshot={snapshot} onReset={onRefresh} /> :
+          view === "living" ? <Living key={snapshot.id} snapshot={snapshot} snapshots={selected.snapshots} /> :
+            view === "sql" ? <SqlPanel key={snapshot.id} snapshot={snapshot} /> :
+              view === "capabilities" ? <Capabilities key={snapshot.id} projectId={snapshot.project_id} snapshot={snapshot} /> :
+                chat ? <Chat key={snapshot.id} snapshot={snapshot} /> :
+            <SnapshotBoard key={snapshot.id} mode={mode} snapshot={snapshot} onReset={onRefresh} /> :
         <div className="empty-panel"><h2>No branch snapshots</h2>
           <p>Refresh branches after the repository has a commit on its integration ref.</p>
         </div>}
@@ -661,6 +706,7 @@ function TaskInspector({ item, snapshot, live, pendingPeer, onUpdated, onConflic
       {task.planned_paths.length > 0 && <div><dt>Planned paths</dt><dd>{task.planned_paths.join(", ")}</dd></div>}
       {task.dependency_ids.length > 0 && <div><dt>Dependencies</dt><dd>{task.dependency_ids.join(", ")}</dd></div>}
     </dl>
+    {live && <Link className="scope-refresh" href={`/projects/${snapshot.project_id}/changes?ref=${encodeURIComponent(snapshot.ref)}&task=${task.id}`}>Open branch changes</Link>}
     {live && <TaskActions task={task} snapshot={snapshot} pendingPeer={pendingPeer} onUpdated={onUpdated} onConflict={onConflict} />}
   </section>;
 }

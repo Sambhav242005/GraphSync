@@ -261,7 +261,7 @@ class ProjectService:
                         repos.planning.add_branch_input(run.id, branch.ref, branch.id)
                         inputs[branch.ref] = branch
             created = register_tasks(repos, tasks)
-            from app.knowledge.facts import record_requirement
+            from app.knowledge.decisions import record_requirement
             for task in created:
                 if task.target_ref in inputs:
                     record_requirement(repos, inputs[task.target_ref], plan, task)

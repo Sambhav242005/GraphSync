@@ -18,12 +18,17 @@ MIGRATIONS = (
     MIGRATION_ROOT / "006_capability_audit.sql",
     MIGRATION_ROOT / "007_extraction_results.sql",
     MIGRATION_ROOT / "008_project_skills.sql",
-    MIGRATION_ROOT / "009_local_proposals.sql",
-    MIGRATION_ROOT / "010_task_harness.sql",
-    MIGRATION_ROOT / "011_workers.sql",
-    MIGRATION_ROOT / "012_architecture.sql",
-    MIGRATION_ROOT / "013_worker_contexts.sql",
-    MIGRATION_ROOT / "014_verification.sql",
+    MIGRATION_ROOT / "009_history.sql",
+    MIGRATION_ROOT / "010_skill_sources.sql",
+    MIGRATION_ROOT / "011_operator_settings.sql",
+    MIGRATION_ROOT / "012_facts.sql",
+    MIGRATION_ROOT / "013_context_manifests.sql",
+    MIGRATION_ROOT / "014_local_proposals.sql",
+    MIGRATION_ROOT / "015_task_harness.sql",
+    MIGRATION_ROOT / "016_workers.sql",
+    MIGRATION_ROOT / "017_architecture.sql",
+    MIGRATION_ROOT / "018_worker_contexts.sql",
+    MIGRATION_ROOT / "019_verification.sql",
 )
 
 
@@ -60,6 +65,19 @@ class Database:
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version > len(MIGRATIONS):
                 raise RuntimeError(f"Unsupported SQLite schema version: {version}")
+            # Before integration, versions 9–14 on the desktop branch started
+            # with local_proposals. Main used versions 9–13 for knowledge data.
+            # Backfill that block once without replaying completed desktop DDL.
+            if 9 <= version <= 14 and connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_proposals'"
+            ).fetchone() and not connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='knowledge_watches'"
+            ).fetchone():
+                for migration in MIGRATIONS[8:13]:
+                    for statement in _statements(migration):
+                        connection.execute(statement)
+                version += 5
+                connection.execute(f"PRAGMA user_version = {version}")
             for next_version, migration in enumerate(MIGRATIONS[version:], start=version + 1):
                 for statement in _statements(migration):
                     connection.execute(statement)

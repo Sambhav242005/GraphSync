@@ -384,7 +384,7 @@ class LocalReview(unittest.TestCase):
             commit_sha=self.scope.commit_sha, action=action, expected=expected, all_branches=all_branches))
 
     def test_approved_requirements_only_follow_their_pinned_branch(self):
-        from app.knowledge.facts import FactService
+        from app.knowledge.decisions import FactService
         service = FactService(self.db)
         for task in self.worker_plan():
             _, scope = operator.ready(self.db, self.project, task.id)
@@ -414,7 +414,7 @@ class LocalReview(unittest.TestCase):
         self.assertEqual(self.queue().items[0].status, "available")
 
     def test_worker_context_refreshes_after_a_scoped_decision_without_claiming_model_compliance(self):
-        from app.knowledge.facts import Decision, FactService
+        from app.knowledge.decisions import Decision, FactService
         task, = self.worker_plan(1)
         _, scope = operator.ready(self.db, self.project, task.id)
         facts = FactService(self.db)
@@ -469,7 +469,7 @@ class LocalReview(unittest.TestCase):
             self.assertEqual(repos.contexts.recent(self.scope.id), ())
 
     def test_recovered_response_uses_only_confirmed_delivery_and_new_requirements_block_stale_approval(self):
-        from app.knowledge.facts import FactService, Decision
+        from app.knowledge.decisions import FactService, Decision
         task, = self.worker_plan(1)
         _, scope = operator.ready(self.db, self.project, task.id)
         def disconnect(*args, session):
@@ -708,7 +708,7 @@ class LocalReview(unittest.TestCase):
         self.assertEqual(resume["turn"], 1)
         with self.db.read(self.project) as repos:
             self.assertIsNone(repos.workers.load(attempt))
-            from app.knowledge.facts import effective
+            from app.knowledge.decisions import effective
             self.assertFalse(any(f.predicate == "intent.clarification" for f in effective(repos, self.scope).facts))
             branch = repos.snapshots.get(repos.attempts.get(attempt).snapshot_id)
             answer, = (f for f in effective(repos, branch).facts if f.predicate == "intent.clarification")
@@ -1083,7 +1083,7 @@ class LocalReview(unittest.TestCase):
                 send("merge", **{**approval, key: value})
         self.assertEqual(self.git("rev-parse", target), scope.commit_sha)
         if stale:
-            from app.knowledge.facts import FactService, Decision
+            from app.knowledge.decisions import FactService, Decision
             FactService(db).decide(project.id, Decision(**scope.model_dump(), topic="Return type",
                                    text="Return a decimal."))
             with self.assertRaisesRegex(Blocked, "requirements changed"):
@@ -1148,7 +1148,7 @@ class LocalReview(unittest.TestCase):
         review = execute(self.db, self.project, self.task, HarnessCommand(**scope.model_dump(),
                          expected_version=result.version, action="review", harness="codex"))
         self.assertEqual(review.repairs, 2)
-        from app.knowledge.facts import FactService
+        from app.knowledge.decisions import FactService
         checks = [f for f in FactService(self.db).get(self.project, scope).facts if f.layer == "operational"]
         self.assertEqual([f.predicate for f in checks],
                          ["check.passed", "check.failed", "check.failed"])
@@ -1244,7 +1244,7 @@ class LocalReview(unittest.TestCase):
                                        [repository.Edit(path=path, before="", after="text")])
 
     def test_branch_question_reports_decisions_conflicts_failures_and_cited_static_hints(self):
-        from app.knowledge.facts import Decision, FactService
+        from app.knowledge.decisions import Decision, FactService
         _, scope = operator.ready(self.db, self.project, self.task)
         def ask(query, layer="auto"):
             return chat(self.db, self.project, Conversation(**scope.model_dump(), repository=True, layer=layer,

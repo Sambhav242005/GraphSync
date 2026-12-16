@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { indexGraph, readGraph } from "@/lib/client";
 import type { GraphEdge, GraphNode, GraphSnapshot, Snapshot } from "@/lib/workspace";
@@ -54,6 +55,7 @@ export function Graph({ snapshot }: { snapshot: Snapshot }) {
     <div className="kg-toolbar">
       <h2>Code structure</h2>
       <div className="kg-controls">
+        <Link className="kg-button" href={{ pathname: `/projects/${snapshot.project_id}/feature-map`, query: { ref: snapshot.ref } }}>Open feature map</Link>
         <button type="button" className="kg-button" disabled={!result} onClick={() => reload(false)}>Refresh graph</button>
         {!indexed && <button type="button" className="kg-button kg-primary" disabled={!result}
           onClick={() => reload(true)}>Index revision</button>}

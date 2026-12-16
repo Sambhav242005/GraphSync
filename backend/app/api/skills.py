@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from app.api.projects import authenticate
 from app.capabilities.skills import (
-    SkillDetailView, SkillListView, SkillRankRequest, SkillRankView, SkillScopeRequest,
+    AddSkillSource, ChangeSkillSource, SkillDetailView, SkillListView, SkillRankRequest, SkillRankView, SkillScopeRequest,
     SkillSelectionRequest, SkillSelectionView, SkillService,
 )
 from app.contracts.domain import ApiError, BranchRef, CommitSha
@@ -58,3 +58,18 @@ def select_skill(project_id: UUID, request: SkillSelectionRequest, service: Serv
 @router.post("/{project_id}/skills/rank")
 def rank_skills(project_id: UUID, request: SkillRankRequest, service: Service) -> SkillRankView:
     return service.rank(project_id, request)
+
+
+@router.post("/{project_id}/skills/sources")
+def add_source(project_id: UUID, request: AddSkillSource, service: Service) -> SkillListView:
+    return service.add_source(project_id, request)
+
+
+@router.post("/{project_id}/skills/sources/refresh")
+def refresh_source(project_id: UUID, request: ChangeSkillSource, service: Service) -> SkillListView:
+    return service.change_source(project_id, request, remove=False)
+
+
+@router.post("/{project_id}/skills/sources/remove")
+def remove_source(project_id: UUID, request: ChangeSkillSource, service: Service) -> SkillListView:
+    return service.change_source(project_id, request, remove=True)
