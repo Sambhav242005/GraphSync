@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { indexGraph, readGraph } from "@/lib/client";
 import type { GraphEdge, GraphNode, GraphSnapshot, Snapshot } from "@/lib/workspace";
+import { ProjectGraph } from "./project-graph";
 import { GraphMap, primaryGraphNode } from "./graph-map";
 import { GraphImpactPanel } from "./graph-impact-panel";
 import { GraphSource } from "./graph-source";
@@ -26,7 +27,7 @@ const resolutions: Record<GraphEdge["resolution"], string> = {
   observed: "Observed", heuristic: "Heuristic", unresolved: "Unresolved",
 };
 
-export function Graph({ snapshot }: { snapshot: Snapshot }) {
+export function Graph({ snapshot, projectName = "Project" }: { snapshot: Snapshot; projectName?: string }) {
   const [request, setRequest] = useState<GraphRequest>({ index: false });
   const [result, setResult] = useState<GraphResult>();
 
@@ -53,7 +54,7 @@ export function Graph({ snapshot }: { snapshot: Snapshot }) {
   const indexed = graph?.scope.state === "ready" || graph?.scope.state === "partial";
   return <section className="kg-view" aria-label="Structural knowledge graph">
     <div className="kg-toolbar">
-      <h2>Code structure</h2>
+      <h2>{projectName} overview</h2>
       <div className="kg-controls">
         <Link className="kg-button" href={{ pathname: `/projects/${snapshot.project_id}/feature-map`, query: { ref: snapshot.ref } }}>Open feature map</Link>
         <button type="button" className="kg-button" disabled={!result} onClick={() => reload(false)}>Refresh graph</button>
@@ -76,11 +77,12 @@ export function Graph({ snapshot }: { snapshot: Snapshot }) {
       <h2>Index unavailable</h2>
       <p>Refresh the branch selection or try indexing the selected commit again.</p>
     </div>}
-    {graph && indexed && <GraphExplorer graph={graph} />}
+    {graph && indexed && <GraphExplorer graph={graph} projectName={projectName} />}
   </section>;
 }
 
-function GraphExplorer({ graph }: { graph: GraphSnapshot }) {
+function GraphExplorer({ graph, projectName }: { graph: GraphSnapshot; projectName: string }) {
+  const inspector = useRef<HTMLElement>(null);
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<GraphNode["kind"] | "">("");
   const [shown, setShown] = useState(nodePageSize);
@@ -119,6 +121,12 @@ function GraphExplorer({ graph }: { graph: GraphSnapshot }) {
   const span = evidence?.span;
 
   return <>
+    {central && <ProjectGraph graph={graph} projectName={projectName} inspect={node => {
+      focusNode(node);
+      inspector.current?.focus({ preventScroll: true });
+      inspector.current?.scrollIntoView({ block: "start" });
+    }} />}
+    <h2>Code structure</h2>
     <div className="kg-summary" role="status">
       <span>{graph.nodes.length} {graph.nodes.length === 1 ? "node" : "nodes"}</span>
       <span>{graph.edges.length} {graph.edges.length === 1 ? "relationship" : "relationships"}</span>
@@ -184,7 +192,7 @@ function GraphExplorer({ graph }: { graph: GraphSnapshot }) {
               <p className="kg-no-relations">No indexed relationships for this node.</p>}
         </section>
 
-        <aside className="kg-panel kg-evidence" aria-label="Source evidence">
+        <aside ref={inspector} tabIndex={-1} className="kg-panel kg-evidence" aria-label="Source evidence">
           <div className="kg-panel-head"><h2>Source evidence</h2>
             {selectedEdge && <span className="kg-resolution" data-resolution={selectedEdge.resolution}>
               {resolutions[selectedEdge.resolution]}

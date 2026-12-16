@@ -130,10 +130,16 @@ main:focus { outline: none; }
 .snapshot-context code { color: var(--muted); font-size: 13px; }
 .ref-label { color: var(--accent-text); background: var(--tint); }
 .board-meta {
-  display: flex; align-items: center; justify-content: space-between;
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
   gap: 10px; color: var(--muted); margin: 24px 0 9px; font-size: 13px;
 }
+.board-graph-link { color: var(--accent-text); font-weight: 600; }
+.board-graph-link:hover { text-decoration: underline; }
 .board-meta strong { color: var(--text); }
+.stage-links { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.stage-links button { border: 1px solid var(--border); border-radius: 6px; min-height: 32px; padding: 4px 10px; color: var(--accent-text); background: var(--tint); }
+.column:focus-visible { outline-offset: -3px; }
+.board-empty button { margin-top: 12px; }
 .board-scroll { overflow-x: auto; padding-bottom: 5px; }
 .columns { display: grid; grid-template-columns: repeat(5, minmax(165px, 1fr)); align-items: stretch; gap: 10px; }
 .column {

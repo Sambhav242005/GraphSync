@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 from app.agents.context import instructions
 from app.agents.local import Blocked
 from app.agents.routing import Choice, route
+from app.integrations.ollama import ModelReply, ModelUnavailable
 
 FILES = (("math.js", "math.js"), ("theme.css", "theme.css"), ("math.test.js", "math.test.js"))
 SKILLS = {
@@ -85,6 +86,51 @@ class RoutingTests(TestCase):
         self.assertEqual(failure.trace.tools, ())
         self.assertNotIn("provider details", repr(failure))
         self.assertEqual(self.call.call_count, 1)
+
+    @patch("app.integrations.ollama.OllamaProvider.choice")
+    def test_ollama_chooses_only_phase_route_with_local_candidates(self, choice):
+        choice.return_value = ModelReply({"choice": "add_tests"}, "d1:latest", 1, 74, 0)
+        with patch.dict(os.environ, GRAPHSYNC_SYSTEM1="ollama"):
+            focus = route("work", "add tests for arithmetic", candidates=FILES, skills=SKILLS, allow_read=False)
+        choice.assert_called_once()
+        question, criteria = choice.call_args.args
+        self.assertEqual(question, "add tests for arithmetic")
+        self.assertEqual(set(criteria), {"implement", "debug", "refactor", "add_tests", "abstain"})
+        self.assertNotIn("math.js", str(criteria))
+        self.assertEqual(focus.trace.model, "d1:latest")
+        self.assertEqual(focus.trace.provider_tokens, 74)
+        self.assertEqual(focus.trace.route, "add_tests")
+        self.assertEqual(focus.trace.reason, "ollama_local_choice")
+        self.assertEqual(focus.trace.skill_source, "local")
+        self.assertEqual(focus.pins, {"skills/math/SKILL.md": "b"})
+        self.assertEqual(focus.context, tuple(path for path, _ in FILES))
+        self.assertEqual(focus.trace.tools, ())
+        self.session.assert_not_called()
+
+    @patch("app.integrations.ollama.OllamaProvider.choice")
+    def test_ollama_fallback_never_calls_codex_or_trusts_foreign_ids(self, choice):
+        with patch.dict(os.environ, GRAPHSYNC_SYSTEM1="ollama"):
+            self.assertEqual(route("chat", "password=do-not-share").trace.reason, "sensitive_input")
+            choice.assert_not_called()
+            for name in ("abstain", "read_source", "s0", "f0", "check_status"):
+                choice.return_value = ModelReply({"choice": name}, "d1:latest", 1, None, 0)
+                focus = route("work", "fix this", candidates=FILES, skills=SKILLS, allow_read=False)
+                self.assertEqual(focus.trace.mode, "fallback")
+                self.assertIsNone(focus.trace.provider_tokens)
+                self.assertEqual(focus.trace.tools, ())
+                self.assertFalse(focus.pins)
+                self.assertEqual(focus.trace.route, "debug")
+            choice.side_effect = ModelUnavailable("private provider details")
+            trace = route("repair", "build failed").trace
+            self.assertEqual(trace.reason, "ollama_provider_error")
+            self.assertEqual(trace.route, "fix_build")
+            self.assertNotIn("private", str(trace))
+            self.assertEqual(choice.call_count, 6)
+            with patch.dict(os.environ, GRAPHSYNC_OLLAMA_DECISION_MODEL="bad tag"):
+                self.assertEqual(route("work", "test").trace.reason, "ollama_provider_error")
+            self.assertEqual(choice.call_count, 6)
+        self.call.assert_not_called()
+        self.session.assert_not_called()
 
     def test_catalog_limit_before_provider(self):
         self.call.return_value = Choice(selected_ids=["implement"])

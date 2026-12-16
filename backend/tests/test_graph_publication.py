@@ -392,6 +392,41 @@ class GraphPublicationTest(unittest.TestCase):
         self.assertEqual(body["scope"]["id"], str(self.main.id))
         self.assertTrue(body["nodes"])
 
+    def test_workspace_projects_cited_units_from_cached_index_without_crossing_branches(self):
+        from app.knowledge.facts import FactsService, FactScope
+        from app.knowledge.retrieval import build_living_architecture
+        self.write("tests/behavior.test.js", 'test("filters tasks by date", () => {});\n')
+        self.git("add", "--all")
+        self.git("commit", "-m", "Add behavior coverage")
+        head = next(s for s in self.projects.branches(self.project.id).snapshots if s.ref == MAIN)
+        service = FactsService(self.database, self.projects)
+        project = self.project.id
+        scope = FactScope(snapshot_id=head.id, ref=head.ref, commit_sha=head.commit_sha)
+        request = self.request(head)
+        indexed = self.graph.index(project, request)
+        self.assertEqual(service.view(project, scope).state, "pending")
+        for _ in range(2):
+            self.assertEqual(self.graph.publish_workspace(project, request), indexed)
+            view = build_living_architecture(service, project, scope)
+            self.assertTrue(view.system.evidence)
+            self.assertEqual(len(view.code), len(indexed.nodes))
+            self.assertTrue(all(unit.evidence[0].path for unit in view.code))
+            self.assertEqual([(feature.title, feature.status) for feature in view.features],
+                             [("filters tasks by date", "inferred")])
+            self.assertEqual(view.features[0].evidence[0].path, "tests/behavior.test.js")
+        other = FactScope(ref=self.feature.ref, commit_sha=self.feature.commit_sha, snapshot_id=self.feature.id)
+        self.assertFalse(service.view(project, other).units)
+        second = self.graph.publish_workspace(project, self.request(self.feature))
+        other_view = build_living_architecture(service, project, other)
+        self.assertEqual(len(other_view.code), len(second.nodes))
+        self.assertTrue(all(unit.evidence[0].path for unit in other_view.code))
+        self.assertFalse({unit.id for unit in view.code} & {unit.id for unit in other_view.code})
+        self.assertFalse(other_view.features)
+        self.assertNotIn("branch_only", str(view))
+        self.assertIn("branch_only", str(other_view))
+        with self.assertRaises(ProjectError):
+            self.graph.publish_workspace(project, self.request(self.main))
+
     def test_authenticated_operator_decision_routes(self):
         with patch.dict(os.environ, {"GRAPHSYNC_API_TOKEN": TOKEN}), patch.object(
             app.state, "database", self.database, create=True,

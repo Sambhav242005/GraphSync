@@ -51,11 +51,19 @@ The local server uses the signed-in client's default model unless the operator s
 
 GraphSync stops before sending the task if the native client reports a different model or effort. Checkpoints retain the requested effort and confirmed model. Restore the original profile before resuming an interrupted task.
 
+## What the agent receives
+
+Task briefs, acceptance criteria, file inventories, source, approved skill excerpts and repair feedback use plain text. GraphSync sends raw code in delimited blocks, retains evidence IDs and keeps receipt digests locally. Codex still uses JSON-RPC for transport, typed tool arguments and a validated response schema. Code from a JSON file is preserved verbatim. A reduction in input size depends on the actual content.
+
+Open **View project graph** on the board for a project overview, then select a file or a test and choose **Inspect source**. Inferred feature names come from a matching local feature map when available. Test names describe expected behavior. **Verification** shows recorded outcomes. Completed cards stay on their target branch when another branch points to the same commit.
+
 ## System 1 routing
 
-Open **System 1** below a chat reply or in **Review checked changes** to see the route, model, selection method and elapsed time. The review keeps decisions for the initial implementation and each repair. Token totals appear only when Codex reports them.
+Open **System 1** below a chat reply or in **Review checked changes** to see the route, model, selection method and elapsed time. The review keeps decisions for the initial implementation and each repair. Routing token totals appear only when reported by the named provider. Local tokens do not consume Codex quota.
 
-The local board uses your existing Codex account for an additional low-effort classification request per chat message, repository attempt and repair. This consumes account quota and adds latency. The router picks a separate available model ending in `-mini` or `-luna` with low effort support. The default coding model handles answers and implementation. The router receives a bounded request, relevant skill names and descriptions, and task labels or eligible paths. Repair routing includes a short filtered diagnostic. Skill instructions and repository file bodies go only to the coding session.
+The desktop launcher defaults to `GRAPHSYNC_SYSTEM1=ollama` and `GRAPHSYNC_OLLAMA_DECISION_MODEL=d1:latest`. A compatible decision model must already be installed. GraphSync sends the bounded request or filtered diagnostic and the allowed route descriptions to the local Ollama decision endpoint. D1 picks one strategy. Deterministic ranking keeps up to eight relevant files or tasks and matches approved skills. If the local model is missing, offline, returns an invalid choice or abstains, the router uses local rules. It never retries through a cloud model. Your existing Codex account still handles chat answers, implementation and repairs.
+
+The standalone API retains its existing `GRAPHSYNC_SYSTEM1=codex` default. This mode uses a separate low-effort Codex classification request per chat message, repository attempt and repair. This consumes account quota. The router chooses an available model ending in `-mini` or `-luna` with low effort support. It receives limited skill descriptions and task labels or eligible paths. Only the coding session receives selected skill instructions and repository file bodies.
 
 The router can prioritize files, suggest a strategy and narrow the tools offered to Codex. It cannot switch your harness, approve an action or change test results. If the router fails, abstains or has no compatible model, GraphSync identifies the local fallback. Set `GRAPHSYNC_SYSTEM1=local` on the backend to use local rules for every decision. Cloudflare ranking in Project skills remains a separate opt-in action.
 

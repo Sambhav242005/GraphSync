@@ -213,7 +213,7 @@ async function forward(request: Request, context: Context) {
   if (isSkillDetail) {
     const values = search.getAll("path");
     if (values.length !== 1 || values[0].length > 512 || values[0].includes("..") ||
-        !/^[A-Za-z0-9._+/ -]+$/.test(values[0])) {
+        !/^(?:@skill-sources\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\/)?[A-Za-z0-9._+/ -]+$/.test(values[0])) {
       return fail(400, "workspace_skill_path_required", "Select a discovered skill path.");
     }
     upstream.searchParams.set("path", values[0]);

@@ -15,17 +15,20 @@ const labels = {
 const fallbackReasons: Record<string, string> = {
   provider_unconfigured: "local mode", provider_error: "model unavailable",
   provider_invalid: "invalid model response", invalid_selection: "invalid selection",
+  sensitive_input: "restricted input", no_match: "model abstained",
   codex_abstained: "model abstained", input_limit: "context limit",
 };
 
 export function RoutingInfo({ trace }: { trace: components["schemas"]["RoutingTrace"] }) {
-  const label = trace.mode === "model" ? trace.model : trace.mode === "local" ? "local evidence" : "local fallback";
+  const local = trace.reason.startsWith("ollama_");
+  const reason = trace.reason.replace(/^ollama_/, "");
+  const label = trace.mode === "model" ? (local ? "Local · " : "") + trace.model : trace.mode === "local" ? "local evidence" : "local fallback";
   const phase = trace.phase === "source" ? "Source lookup" : trace.phase === "chat" ? "Chat" : trace.phase === "repair" ? "Repair" : "Implementation";
   return <details className="routing-info">
     <summary>System 1 · {label} · {trace.route.replaceAll("_", " ")}</summary>
     <div>{phase} · {(trace.duration_ms / 1000).toFixed(2)} s</div>
-    {trace.provider_tokens != null && <div>Routing tokens reported by Codex · {trace.provider_tokens}</div>}
-    {trace.mode === "fallback" && <div>Used local rules · {fallbackReasons[trace.reason] || "no valid selection"}</div>}
+    {trace.provider_tokens != null && <div>Routing tokens reported by {local ? "local Ollama" : "Codex"} · {trace.provider_tokens}</div>}
+    {trace.mode === "fallback" && <div>Used local rules · {local && "Ollama · "}{fallbackReasons[reason] || "no valid selection"}</div>}
     <div>{trace.phase === "chat" ? "Tasks prioritized" : "Files prioritized"} · {trace.context_count}</div>
     {trace.skill_source && trace.phase !== "repair" && <div>Skill selection · {trace.skill_source === "local" ? "local rules" : trace.skill_source}</div>}
     {trace.phase === "work" && <div>Codex tools · {trace.tools.includes("read_source") ? "Read source" : "None"}</div>}
@@ -237,7 +240,7 @@ export function BoardChat({ snapshot, selected, refresh }: {
           Ask about code</label>
         {repository ? <small>Each question indexes this revision as needed and shares up to four source excerpts with Codex. Board actions are disabled.</small> : <>
         <small>This tab remembers 12 messages per revision. New chat clears them.</small>
-        <small>System 1 and chat use your Codex account for messages, task details and relevant enabled skills.</small>
+        <small>Codex receives your message, task details and relevant enabled skills. Open System 1 below a reply to see how it was routed.</small>
         {selected && <small>Selected · {selected.title} · {selected.execution_state}</small>}
         </>}
         <textarea aria-label="Message Codex" placeholder={repository ? "Ask a source question…" : "Message Codex…"} rows={2} ref={input} value={draft}

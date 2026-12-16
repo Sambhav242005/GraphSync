@@ -16,6 +16,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.cognition.redaction import redact_excerpt
 
+from .prompt_text import prompt_text
+
 
 MODELS = frozenset({"ministral-3:3b", "granite4.1:3b", "qwen3.5:2b"})
 
@@ -40,7 +42,7 @@ def prompt_for(model: str, title: str, acceptance: tuple[str, ...], source: str)
 
 
 def bounded_prompt(title, acceptance, source):
-    prompt = json.dumps(dict(task=title, acceptance=acceptance, definition=source), ensure_ascii=False)
+    prompt = prompt_text(dict(task=title, acceptance=acceptance, definition=source))
     if len(prompt.encode()) > 6000 or any(redact_excerpt(part)[1] for part in (title, *acceptance, source)):
         raise Blocked("Sensitive or oversized input")
     return prompt

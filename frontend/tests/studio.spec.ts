@@ -136,6 +136,10 @@ test("reviews branch changes, semantic history, answers and local models from li
     await expect(sourceRow).toContainText("Available");
     const discovered = page.getByRole("list", { name: "Discovered project skills" });
     await expect(discovered).toContainText("local studio skill");
+    await discovered.getByRole("button", { name: "Review", exact: true }).click();
+    await expect(page.getByLabel("Redacted skill excerpt")).toContainText("Local skill body");
+    await expect(discovered).toContainText("Disabled");
+    await discovered.getByRole("button", { name: "Close excerpt" }).click();
     await discovered.getByRole("button", { name: "Enable local studio skill" }).click();
     await expect(discovered.getByRole("listitem").filter({ hasText: "local studio skill" })).toContainText("Enabled");
 

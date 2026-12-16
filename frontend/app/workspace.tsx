@@ -391,6 +391,7 @@ function Board({ selected, projects, mode, scope, view, onScopeChange, onRefresh
     selected.snapshots.find(({ ref }) => ref === (scope?.ref ?? selected.project.integration_ref)) ??
     selected.snapshots.find(({ ref }) => ref === selected.project.integration_ref) ?? selected.snapshots[0];
   const isIntegration = snapshot?.ref === selected.project.integration_ref;
+  const integration = selected.snapshots.find(s => s.ref === selected.project.integration_ref && !s.overlay_hash);
   return (
     <>
       <header className="page-heading board-heading">
@@ -400,7 +401,7 @@ function Board({ selected, projects, mode, scope, view, onScopeChange, onRefresh
             chat ? "Project chat" : settings ? "Settings" : view === "living" ? "Living architecture" :
               view === "sql" ? "Read-only SQL" : view === "capabilities" ? "Capabilities and grants" : "Task board"}</h1>
           <p>{page ? evidencePages[page].description : permissions ? "Control Codex access and inspect activity on this revision." :
-            studio ? studioPages[studio].description : graph ? "Explore files, definitions, and relationships at the selected Git revision." :
+            studio ? studioPages[studio].description : graph ? "See how features connect to source files and tests for this revision." :
             skills ? "Review skill sources and choose the instructions available on this branch." :
               chat ? "Chat with an optional hosted model using tools scoped to this revision." :
                 settings ? "Configure an optional OpenAI-compatible model. Your key stays on the server." :
@@ -443,13 +444,14 @@ function Board({ selected, projects, mode, scope, view, onScopeChange, onRefresh
       {selected.checkoutDirty && <p className="checkout-note">The repository checkout has uncommitted changes.</p>}
       {settings ? <Settings /> : snapshot ? page ? <EvidenceWorkspace key={page + snapshot.id} page={page}
         snapshot={snapshot} snapshots={selected.snapshots} inspect={onScopeChange} /> : permissions ? <Permissions key={snapshot.id} snapshot={snapshot} /> :
-        studio ? <Studio key={snapshot.id + studio} view={studio} snapshot={snapshot} onHeadChange={onRefresh} /> : graph ? <Graph key={snapshot.id} snapshot={snapshot} /> :
+        studio ? <Studio key={snapshot.id + studio} view={studio} snapshot={snapshot} onHeadChange={onRefresh} /> : graph ? <Graph key={snapshot.id} snapshot={snapshot} projectName={selected.name} /> :
         skills ? <Skills key={snapshot.id} snapshot={snapshot} /> :
-          view === "living" ? <Living key={snapshot.id} snapshot={snapshot} snapshots={selected.snapshots} /> :
+          view === "living" ? <Living key={snapshot.id} snapshot={snapshot} /> :
             view === "sql" ? <SqlPanel key={snapshot.id} snapshot={snapshot} /> :
               view === "capabilities" ? <Capabilities key={snapshot.id} projectId={snapshot.project_id} snapshot={snapshot} /> :
                 chat ? <Chat key={snapshot.id} snapshot={snapshot} /> :
-            <SnapshotBoard key={snapshot.id} mode={mode} snapshot={snapshot} onReset={onRefresh} /> :
+            <SnapshotBoard key={snapshot.id} mode={mode} snapshot={snapshot} onReset={onRefresh}
+              openIntegration={!isIntegration && integration ? () => onScopeChange(integration) : undefined} /> :
         <div className="empty-panel"><h2>No branch snapshots</h2>
           <p>Refresh branches after the repository has a commit on its integration ref.</p>
         </div>}
@@ -463,7 +465,8 @@ const taskStates: Task["execution_state"][] = [
 
 type StreamState = "connecting" | "syncing" | "live" | "stale" | "unavailable";
 
-function SnapshotBoard({ snapshot, mode, onReset }: {
+function SnapshotBoard({ snapshot, mode, onReset, openIntegration }: {
+  openIntegration?: () => void;
   snapshot: Snapshot;
   mode: WorkspaceMode;
   onReset: () => void;
@@ -480,6 +483,15 @@ function SnapshotBoard({ snapshot, mode, onReset }: {
   const [streamState, setStreamState] = useState<StreamState>("connecting");
   const [readStale, setReadStale] = useState(false);
   const activeBoardRead = useRef<AbortController | null>(null);
+  const scroller = useRef<HTMLElement>(null);
+  const positioned = useRef(false);
+
+  useEffect(() => {
+    const board = scroller.current;
+    if (!board || positioned.current || !result || !("tasks" in result) || !result.tasks.length) return;
+    positioned.current = true;
+    if (result.tasks.every(({ task }) => task.stage === "done")) board.scrollLeft = board.scrollWidth;
+  }, [result]);
 
   useEffect(() => {
     if (mode !== "live") return;
@@ -606,17 +618,33 @@ function SnapshotBoard({ snapshot, mode, onReset }: {
       {mode === "live" && <WorkerQueue key={snapshot.id + runFilter} snapshot={snapshot} runId={runFilter} />}
       <div className="board-meta">
         <span role="status">{visible.length} {visible.length === 1 ? "task" : "tasks"}</span>
+        {visible.length > 0 && <div className="stage-links" role="group" aria-label="Jump to stage">
+          {stages.map(({ id, label }) => {
+            const count = visible.filter(({ task }) => task.stage === id).length;
+            return count > 0 && <button key={id} type="button" onClick={() => {
+              const column = scroller.current?.querySelector<HTMLElement>(`[data-column="${id}"]`);
+              column?.focus({ preventScroll: true });
+              column?.scrollIntoView({ block: "nearest", inline: "nearest" });
+            }}>{label} <strong>{count}</strong></button>;
+          })}
+        </div>}
+        {mode === "live" && <Link className="board-graph-link"
+          href={{ pathname: graphPath(snapshot.project_id), query: { ref: snapshot.ref } }}>View project graph</Link>}
         <span>Index <strong>{snapshot.state}</strong></span>
       </div>
       {mode === "live" && visible.length === 0 && <div className="empty-panel board-empty">
         <h2>{tasks.length ? "No matching tasks" : "No tasks on this branch"}</h2>
-        <p>{tasks.length ? "Change a filter to see more tasks." : "Tasks appear here when an approved plan starts a run for this branch."}</p>
+        <p>{tasks.length ? "Change a filter to see more tasks." : openIntegration
+          ? "Cards stay on their target branch, even when another branch has the same commit."
+          : "Start a run from an approved plan or create a task in chat."}</p>
+        {!tasks.length && openIntegration && <button className="scope-refresh" type="button"
+          onClick={openIntegration}>Open integration board</button>}
       </div>}
-      <section className="board-scroll" aria-label="Task stages" tabIndex={0}>
+      <section ref={scroller} className="board-scroll" aria-label="Task stages" tabIndex={0}>
         <div className="columns">
           {stages.map(({ id, label }) => {
             const items = visible.filter(({ task }) => task.stage === id);
-            return <section key={id} className="column" aria-label={label}>
+            return <section key={id} className="column" aria-label={label} data-column={id} tabIndex={-1}>
               <div className="column-heading"><span data-stage={id} aria-hidden="true" /><h2>{label}</h2><span>{items.length}</span></div>
               {items.length ? items.map((item) => (
                 <TaskCard key={item.task.id} item={item} selected={selected === item.task.id} mode={mode}

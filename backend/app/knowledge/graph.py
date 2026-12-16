@@ -8,6 +8,7 @@ from app.ingestion.indexer import StructuralIndexer
 from app.ingestion.models import IndexLimits, StructuralIndex
 from app.projects.service import ProjectError, ProjectService
 
+from .facts import FactsService
 from .graph_projection import project_index
 from .graph_types import GraphEdge, GraphNode, GraphView, IndexGraphRequest
 
@@ -114,6 +115,17 @@ class GraphService:
         with self._database.read(project_id) as repos:
             _, scope = self._scope(repos, requested)
             return _read(repos, scope)
+
+    def publish_workspace(self, project_id: UUID, requested: IndexGraphRequest) -> GraphView:
+        """Also populate Living architecture when an existing index predates this projection."""
+        graph = self.index(project_id, requested)
+        if graph.nodes:
+            with self._database.transaction(project_id) as repos:
+                project, current = self._scope(repos, requested)
+                if graph.scope != current:
+                    raise ProjectError("snapshot_changed", "The graph revision changed", status=409)
+                FactsService(self._database, self._projects).publish_index(repos, project, graph)
+        return graph
 
     def index(self, project_id: UUID, requested: IndexGraphRequest) -> GraphView:
         with self._database.read(project_id) as repos:

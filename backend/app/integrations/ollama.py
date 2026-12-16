@@ -133,7 +133,7 @@ class OllamaProvider:
         self._show(self.decision_tag, "decision")
         response = self._send("POST", "/v1/systemone", {
             "model": self.decision_tag, "state": redact_excerpt(question)[0], "questions": {
-                "route": {"type": "choice", "instructions": "Choose the best permitted source for the request.",
+                "route": {"type": "choice", "instructions": "Choose the option that best matches the request.",
                           "criteria": criteria},
             },
         }, 30)

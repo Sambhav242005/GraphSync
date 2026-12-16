@@ -10,6 +10,7 @@ from typing import Protocol
 
 from .session import CodexSession, DISABLED
 from .local import Blocked, Replacement, bounded_prompt, propose
+from .prompt_text import prompt_text
 
 
 class ProposalHarness(Protocol):
@@ -58,7 +59,7 @@ def _codex(cwd, env, prompt, response=Replacement):
 def codex_json(response, instructions, context, *, session=None):
     from app.cognition.redaction import redact_excerpt
 
-    body = json.dumps(context, ensure_ascii=False)
+    body = prompt_text(context)
     if len(body.encode()) > 180_000 or redact_excerpt(body)[1]:
         raise Blocked("Sensitive or oversized Codex context")
     env = {k: v for k, v in os.environ.items() if k.upper() in _ENV}

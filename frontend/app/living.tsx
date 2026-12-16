@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { request } from "@/lib/client";
+import { indexGraph, request } from "@/lib/client";
 import { projectIdPattern, shortRef, type Snapshot } from "@/lib/workspace";
 import { api, query, useResource } from "./studio-data";
 import "./living.css";
@@ -133,16 +133,21 @@ export function Living({ snapshot, snapshots = [], session = "operator" }: {
   const [answer, setAnswer] = useState<Answer>();
   const [answerError, setAnswerError] = useState("");
 
+  const [publishing, setPublishing] = useState(false);
+  const [publicationError, setPublicationError] = useState("");
+  const [publicationRevision, setPublicationRevision] = useState(0);
   const architectureUrl = query(api(fullSnapshot, "living/architecture"), scopeOf(selected));
-  const architectureResource = useResource<Architecture>(architectureUrl, 0, 0);
+  const architectureResource = useResource<Architecture>(architectureUrl, 0, publicationRevision);
   const architecture = architectureResource?.data;
+  const architectureState = architecture?.state === "ready" && fullSnapshot.state === "partial"
+    ? "partial" : architecture?.state ?? resourceState(architectureResource);
   const contextUrl = query(api(snapshot, "context/state"), { session, ref: selected.ref });
   const contextResource = useResource<ContextState>(contextUrl, 0, contextRevision);
   const context = contextResource?.data;
   const unitIds = useMemo(() => {
     if (!architecture) return "";
     return [architecture.system?.id, ...architecture.features.map((unit) => unit.id),
-      ...architecture.code.map((unit) => unit.id)].filter(Boolean).join(",");
+      ...architecture.code.map((unit) => unit.id)].filter(Boolean).slice(0, 12).join(",");
   }, [architecture]);
   const historyUrl = historyOpen && unitIds
     ? query(api(fullSnapshot, "living/history"), { ref: selected.ref, units: unitIds }) : undefined;
@@ -161,6 +166,7 @@ export function Living({ snapshot, snapshots = [], session = "operator" }: {
   function switchSnapshot(id: string) {
     const next = options.find((option) => option.id === id);
     setChosenId(id);
+    setPublicationError("");
     setCompareRef(next?.ref === snapshot.ref ? "refs/heads/feature" : snapshot.ref);
     setCompareCommit("");
     setSelectedUnit(undefined);
@@ -169,6 +175,20 @@ export function Living({ snapshot, snapshots = [], session = "operator" }: {
     setAnswer(undefined);
     setCompareError("");
     setAnswerError("");
+  }
+
+  async function publishIndex() {
+    setPublishing(true);
+    setPublicationError("");
+    try {
+      const graph = await indexGraph(fullSnapshot);
+      if (!graph.nodes.length) setPublicationError("No supported source was found at this revision.");
+      setPublicationRevision(value => value + 1);
+    } catch (error) {
+      setPublicationError((error as Error).message);
+    } finally {
+      setPublishing(false);
+    }
   }
 
   async function runCompare() {
@@ -226,14 +246,14 @@ export function Living({ snapshot, snapshots = [], session = "operator" }: {
         <p className="lv-caption">A readable view of one exact revision. Every statement links to source evidence.</p>
       </div>
       <div className="lv-controls">
-        <label>Branch snapshot
-          <select aria-label="Branch snapshot" value={chosenId}
+        {snapshots.length > 0 && <label>Branch snapshot
+          <select disabled={publishing} aria-label="Branch snapshot" value={chosenId}
             onChange={(event) => switchSnapshot(event.target.value)}>
             {options.map((option) => <option key={option.id} value={option.id}>
               {shortRef(option.ref)} · {short(option.commit_sha, 7)}
             </option>)}
           </select>
-        </label>
+        </label>}
         <button type="button" className="lv-button" aria-pressed={historyOpen}
           onClick={() => setHistoryOpen((value) => !value)}>History</button>
         <button type="button" className="lv-button" aria-pressed={compareOpen}
@@ -244,9 +264,7 @@ export function Living({ snapshot, snapshots = [], session = "operator" }: {
     <div className="lv-scope" role="status">
       <code>{shortRef(selected.ref)}</code>
       <code title={selected.commit_sha}>{short(selected.commit_sha, 12)}</code>
-      <span data-state={architecture?.state ?? resourceState(architectureResource)}>
-        {architecture?.state ?? resourceState(architectureResource)}
-      </span>
+      <span data-state={architectureState}>{architectureState}</span>
       {architecture?.generation ? <span>Overlay generation {architecture.generation}</span> : null}
     </div>
 
@@ -254,7 +272,12 @@ export function Living({ snapshot, snapshots = [], session = "operator" }: {
     {!architectureResource && <p className="lv-empty" role="status">Reading this revision’s architecture…</p>}
     {architecture && !units.length && <div className="lv-empty" role="status">
       <h3>Nothing published at this revision</h3>
-      <p>{architecture.coverage} No content from another branch is substituted.</p>
+      <p>{architecture.coverage}</p>
+      {!fullSnapshot.overlay_hash && fullSnapshot.state !== "unavailable" &&
+        <button className="lv-button" type="button" disabled={publishing} onClick={publishIndex}>
+          {publishing ? "Reading committed source…" : "Build from committed source"}
+        </button>}
+      {publicationError && <p role="alert" className="lv-error">{publicationError}</p>}
     </div>}
 
     {architecture && units.length > 0 && <>
@@ -391,7 +414,9 @@ export function Living({ snapshot, snapshots = [], session = "operator" }: {
       <h3>Next-turn context</h3>
       {contextError && <p className="lv-error" role="alert">{contextError}</p>}
       {!contextResource && <p role="status">Reading context state…</p>}
-      {contextResource?.error && <p role="alert">{contextResource.error}</p>}
+      {contextResource?.code === "subscription_not_found"
+        ? <p className="lv-caption">This session has no context subscription for this branch. You can still explore its source and evidence.</p>
+        : contextResource?.error && <p role="alert">{contextResource.error}</p>}
       {context && <>
         <div className="lv-context-state" role="status">
           <span data-state={context.subscription.state}>{context.subscription.state}</span>

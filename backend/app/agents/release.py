@@ -2,6 +2,7 @@
 
 from difflib import unified_diff
 import json
+import logging
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -10,9 +11,11 @@ from app.cognition.redaction import redact_excerpt
 from app.contracts.domain import ExecutionState, IntegrationState as Integration, Stage
 from app.contracts.ports import CommandResult, VerificationResult
 from app.ingestion.git_source import GitSource
+from app.knowledge.graph import GraphService
+from app.knowledge.graph_types import IndexGraphRequest
 from app.knowledge.intake import KnowledgeIntake
 from app.knowledge.types import KnowledgeSubmission
-from app.projects.service import _committed_snapshot
+from app.projects.service import ProjectService, _committed_snapshot
 from app.scheduler import Scheduler
 from app.workspace.merge import MergeApproval, MergeQueue
 
@@ -309,6 +312,16 @@ def publish(db, project, candidate_id, owned_ref, confirm, *, expected=None):
                 candidate = queue.publish(candidate.id, candidate.version, guard=guard)
         if candidate.state == "published":
             _transition(db, task, candidate, Integration.MERGED)
+            # Publication is already durable. A recoverable index failure must not retry the merge.
+            head = _committed_snapshot(project, owned_ref, candidate.candidate_sha)
+            try:
+                GraphService(db, ProjectService(db)).publish_workspace(project, IndexGraphRequest(
+                    snapshot_id=head.id, ref=head.ref, commit_sha=head.commit_sha,
+                ))
+            except Exception as error:
+                logging.getLogger(__name__).warning(
+                    "Index pending for merged snapshot %s (%s)", head.id, type(error).__name__,
+                )
         elif candidate.state == "stale":
             _transition(db, task, candidate, Integration.BLOCKED, candidate.reason)
         return candidate

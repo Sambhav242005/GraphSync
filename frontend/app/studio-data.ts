@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { request } from "@/lib/client";
+import { request, WorkspaceError } from "@/lib/client";
 import type { components } from "@/lib/api.generated";
 import type { Snapshot } from "@/lib/workspace";
 
@@ -26,7 +26,7 @@ export function query(path: string, params: Record<string, string | number | nul
   return path + "?" + search;
 }
 
-type Resource<T> = { url: string; data?: T; error?: string };
+type Resource<T> = { url: string; data?: T; error?: string; code?: string };
 
 export function useResource<T>(url?: string, interval = 0, revision = 0) {
   const [record, setRecord] = useState<Resource<T>>();
@@ -40,7 +40,8 @@ export function useResource<T>(url?: string, interval = 0, revision = 0) {
         const data = await request<T>(target, controller.signal);
         if (!controller.signal.aborted) setRecord({ url: target, data });
       } catch (error) {
-        if (!controller.signal.aborted) setRecord({ url: target, error: (error as Error).message });
+        if (!controller.signal.aborted) setRecord({ url: target, error: (error as Error).message,
+          code: error instanceof WorkspaceError ? error.code : undefined });
       } finally {
         if (interval && !controller.signal.aborted) timer = setTimeout(read, interval);
       }

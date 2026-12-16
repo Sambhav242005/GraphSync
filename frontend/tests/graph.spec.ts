@@ -63,6 +63,12 @@ test("indexes real branch snapshots and opens their structural evidence", async 
 
     const nodeList = page.getByRole("list", { name: "Graph nodes" });
     const sourceEvidence = page.getByRole("complementary", { name: "Source evidence" });
+    const overview = page.getByRole("region", { name: "Project overview" });
+    await expect(overview.getByRole("combobox", { name: "Explore a source file" })).toContainText("stock.py");
+    await overview.getByRole("button", { name: /inventory_summary/ }).click();
+    await overview.getByRole("button", { name: "Inspect source", exact: true }).click();
+    await expect(sourceEvidence).toBeFocused();
+    await expect(sourceEvidence).toContainText("inventory_summary");
     const integrationStock = nodeList.getByRole("button", { name: /integration_stock/ });
     const warehouseStock = nodeList.getByRole("button", { name: /warehouse_stock/ });
     const map = page.getByRole("region", { name: "Repository map" });

@@ -565,7 +565,7 @@ class FactsService:
             except (OSError, ValueError, GitSourceError):
                 pass
         state = "stale" if any(unit.status == UnitState.STALE for unit in units) else "ready"
-        return FactsView(scope=scope, facts=facts, units=units, state=state)
+        return FactsView(scope=scope, facts=facts, units=units, state=state if facts or units else "pending")
 
     def publish(
         self, project_id: UUID, scope: FactScope, facts: Iterable[GraphFact] = (),
@@ -631,7 +631,7 @@ class FactsService:
         facts = self._structural(project_id, scope)
         code_ids = {fact.id for fact in facts if fact.layer == FactLayer.STRUCTURAL}
         units: list[SemanticUnit] = [self._code_unit(scope, fact) for fact in facts]
-        units.extend(self._from_maps(project_id, scope, code_ids))
+        units.extend(self._from_maps(project_id, scope, facts))
         units.append(self._system_unit(project, scope, facts, units))
         calls: list[ExtractionCall] = []
         provider = self._provider_factory()
@@ -663,11 +663,20 @@ class FactsService:
                 snapshot_id=scope.identity(project_id), ref=scope.ref, commit_sha=scope.commit_sha,
             ),
         )
+        facts = self._node_facts(project_id, scope, graph)
+        if facts:
+            self.publish(project_id, scope, facts, ())
+        return facts
+
+    @staticmethod
+    def _node_facts(project_id: UUID, scope: FactScope, graph) -> tuple[GraphFact, ...]:
         facts = []
+        # A symbol ID is intentionally stable across branches. Its observation belongs to one revision.
+        revision = scope.identity(project_id)
         for node in graph.nodes:
             assert node.evidence is not None
             facts.append(GraphFact(
-                id=node.id, project_id=project_id,
+                id=uuid5(revision, f"structure.node:{node.id}"), project_id=project_id,
                 ref=scope.ref, commit_sha=scope.commit_sha,
                 overlay_hash=scope.overlay_hash, overlay_generation=scope.overlay_generation,
                 layer=FactLayer.STRUCTURAL, subject_id=str(node.id), predicate="structure.node",
@@ -676,29 +685,78 @@ class FactsService:
                 source_hash=node.evidence.content_hash, evidence_ids=(node.evidence.id,),
                 dependency_ids=("path:" + node.path,),
             ))
-        if facts:
-            self.publish(project_id, scope, facts, ())
         return tuple(facts)
+
+    def publish_index(self, repos, project: Project, graph) -> None:
+        """Materialize cited units alongside the validated committed graph. Never move an overlay watch."""
+        snapshot = graph.scope
+        scope = FactScope(ref=snapshot.ref, commit_sha=snapshot.commit_sha, snapshot_id=snapshot.id)
+        self._check_scope(project, scope)
+        if snapshot.overlay_hash or snapshot.project_id != project.id:
+            raise ProjectError("snapshot_changed", "Choose a committed snapshot", status=409)
+        store = FactsStore(repos.connection, project.id)
+        prior = store.effective_units(scope)
+        if not graph.nodes or any(unit.kind != UnitKind.SYSTEM for unit in prior):
+            return
+        facts = self._node_facts(project.id, scope, graph)
+        units = [self._code_unit(scope, fact) for fact in facts]
+        # Named test cases describe intended behavior. Their presence does not assert a passing check.
+        for fact in facts:
+            if fact.value["kind"] != "test" or not fact.value["name"].strip():
+                continue
+            units.append(SemanticUnit(
+                id=uuid5(fact.id, "semantic-unit:behavior"), project_id=project.id,
+                ref=scope.ref, commit_sha=scope.commit_sha, kind=UnitKind.FEATURE,
+                title=fact.value["name"][:160], status=UnitState.INFERRED,
+                summary=f"Expected behavior inferred from a test in {fact.span.path}."[:900],
+                evidence_ids=(fact.id,), dependency_ids=fact.dependency_ids,
+            ))
+        # Keep an inferred feature description separate from the observed system inventory.
+        files = [fact for fact in facts if fact.value["kind"] == "file"]
+        system = self._system_unit(project, scope, tuple(files) or facts, [])
+        tests = sum(fact.value["kind"] == "test" for fact in facts)
+        summary = (f"{project.goal} The index covers {len(files)} source files and {tests} tests."
+                   + (" Some source exceeded the index limits." if graph.truncated else ""))
+        if prior:
+            # Earlier indices could publish just the overview and leave its citations dangling.
+            previous = next((unit for unit in prior if unit.id == system.id), None)
+            if not previous or previous.status != UnitState.OBSERVED or previous.model_tag:
+                return
+            version = previous.version + 1
+            system = system.model_copy(update={
+                "version": version, "supersedes_id": _version_marker(system.id, version),
+            })
+        units.append(system.model_copy(update={"summary": summary[:900]}))
+        written_facts = store.add_facts(scope, facts)
+        written_units = store.add_units(scope, units)
+        if written_facts or written_units:
+            repos.events.append("knowledge.fact.changed", {
+                "facts": len(written_facts), "units": len(written_units),
+                "commit": scope.commit_sha, "overlay": None, "generation": 0,
+            }, ref=scope.ref)
 
     def _code_unit(self, scope: FactScope, fact: GraphFact) -> SemanticUnit:
         name = fact.value.get("name", fact.subject_id) if isinstance(fact.value, dict) else fact.subject_id
         path = fact.span.path if fact.span else ""
+        kind = fact.value.get("kind", "definition") if isinstance(fact.value, dict) else "definition"
         return SemanticUnit(
             id=uuid5(fact.id, "semantic-unit:code"), project_id=fact.project_id,
             ref=scope.ref, commit_sha=scope.commit_sha, overlay_hash=scope.overlay_hash,
             overlay_generation=scope.overlay_generation, kind=UnitKind.CODE,
-            title=f"Code: {name}", summary=f"Observed definition {name} in {path}.",
+            title=f"Code: {name}"[:160], summary=f"Observed {kind} {name} in {path}."[:900],
             flow=(), evidence_ids=(fact.id,), dependency_ids=fact.dependency_ids,
             status=UnitState.OBSERVED,
         )
 
-    def _from_maps(self, project_id: UUID, scope: FactScope, code_ids: set[UUID]) -> tuple[SemanticUnit, ...]:
+    def _from_maps(self, project_id: UUID, scope: FactScope, facts: tuple[GraphFact, ...]) -> tuple[SemanticUnit, ...]:
         with self._database.read(project_id) as repos:
             view = SemanticStore(repos.connection, project_id).read(
                 scope.ref, scope.commit_sha, scope.overlay_hash, scope.overlay_generation or 0,
             )
         if view is None:
             return ()
+        code_ids = {str(fact.id): fact.id for fact in facts}
+        code_ids.update({fact.subject_id: fact.id for fact in facts if fact.predicate == "structure.node"})
         units = []
         for item in view.items:
             kind = UnitKind.FEATURE if item.kind == "feature" else UnitKind.CODE if item.kind == "code" else None
@@ -725,17 +783,14 @@ class FactsService:
         return tuple(units)
 
     @staticmethod
-    def _evidence_for(item: MapItem, code_ids: set[UUID]) -> tuple[UUID, ...]:
+    def _evidence_for(item: MapItem, code_ids: dict[str, UUID]) -> tuple[UUID, ...]:
         candidates = [item.source, item.target, item.id]
         found: list[UUID] = []
         for candidate in candidates:
             if not candidate:
                 continue
-            try:
-                value = UUID(candidate)
-            except ValueError:
-                continue
-            if value in code_ids and value not in found:
+            value = code_ids.get(candidate)
+            if value and value not in found:
                 found.append(value)
         return tuple(found)
 

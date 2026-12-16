@@ -1547,6 +1547,12 @@ class LocalReview(unittest.TestCase):
         with db.read(project) as repos:
             self.assertEqual(repos.tasks.get(task).stage, "done")
 
+        from app.knowledge.facts import FactsService, FactScope
+        current = FactScope(ref=target, commit_sha=result.candidate_sha)
+        published = FactsService(db).view(project, current)
+        self.assertTrue(published.facts and published.units)
+        self.assertTrue(all(unit.commit_sha == result.candidate_sha for unit in published.units))
+
     def test_full_check_failure_blocks_candidate(self):
         checks = self.mock_checks()
         checks.return_value = {"exit_code": 1, "stdout": "", "stderr": "failure"}

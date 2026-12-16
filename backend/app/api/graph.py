@@ -54,7 +54,7 @@ def get_graph(
 
 @router.post("/{project_id}/knowledge/graph/index")
 def index_graph(project_id: UUID, request: IndexGraphRequest, service: Service) -> GraphView:
-    return service.index(project_id, request)
+    return service.publish_workspace(project_id, request)
 
 
 @router.post("/{project_id}/knowledge/graph/query")

@@ -106,6 +106,8 @@ def launch(open_browser):
     if STOP.exists():
         return
     discover_codex()
+    os.environ.setdefault("GRAPHSYNC_SYSTEM1", "ollama")
+    os.environ.setdefault("GRAPHSYNC_OLLAMA_DECISION_MODEL", "d1:latest")
     os.environ["GRAPHSYNC_API_TOKEN"] = env["GRAPHSYNC_API_TOKEN"] = secrets.token_hex(32)
     os.chdir(BACKEND)
     sys.path.insert(0, str(BACKEND))
