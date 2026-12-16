@@ -45,6 +45,12 @@ In **Project skills**, enable a committed `SKILL.md` on the selected branch. Sys
 
 **Evidence & SQL** answers questions about requirements, checks and static behavior locally. Source questions use signed-in Codex. A question cannot modify the board. Expand **Available tables** for the four read-only projections, or use the example query. Results are capped at 100 rows and 64 KiB.
 
+## Choose a coding model
+
+The local server uses the signed-in client's default model unless the operator sets GRAPHSYNC_CODEX_MODEL in the server process environment. Set GRAPHSYNC_CODEX_EFFORT to request a specific reasoning effort. For example, use gpt-6.1-sol and low when the account offers that combination. Restart the local launcher to apply changes. This affects board chat and repository sessions for that server. It leaves the global Codex configuration and System 1 routing unchanged.
+
+GraphSync stops before sending the task if the native client reports a different model or effort. Checkpoints retain the requested effort and confirmed model. Restore the original profile before resuming an interrupted task.
+
 ## System 1 routing
 
 Open **System 1** below a chat reply or in **Review checked changes** to see the route, model, selection method and elapsed time. The review keeps decisions for the initial implementation and each repair. Token totals appear only when Codex reports them.

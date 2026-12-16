@@ -33,7 +33,7 @@ from .local import Blocked, local_docker, _run_check
 from .manifests import Changed, IntentConflict, Manifest, review_current
 from .verification import InvalidCheckpoint, Trace, VerificationService, recovery_hash
 from .workflow import approved_lineage, ready
-from .session import CodexSession, Disconnected
+from .session import CodexSession, Disconnected, coding_model
 from .project_checks import MANIFESTS, CheckFailed, SetupBlocked, project_suite
 
 MAX_TURNS = 9
@@ -353,7 +353,7 @@ def generate(db, task, scope, attempt, root, version, session):
         accepted = bool(pending and session.turn_id)
         access.check(accepted=accepted)
         payload = dict(grant=str(access.grant.id), policy=version, base=scope.commit_sha, version=task.version, prompt=digest(PROMPT),
-                       identity=session.identity, model=session.model, thread=session.thread_id,
+                       identity=session.identity, model=session.model, effort=session.effort, thread=session.thread_id,
                        turn_id=session.turn_id, pending=pending, pins=pins, skills=digest(skills),
                        routing=routing, turn=turn, resumes=resumes, decision=decision, reads=session.reads, tokens=session.total_tokens,
                        changes={p: v for p, v in working.items() if original.get(p) != v},
@@ -493,7 +493,7 @@ def generate(db, task, scope, attempt, root, version, session):
                   policy=version, skills={p: s["hash"] for p, s in skills.items()}, tests=tests, checks=checks,
                   files=sorted(changes), content=digest(changes), turns=turn+1, repairs=len(failures),
                   session=session.thread_id, source_reads=session.reads, routing=routing,
-                  coding_tokens=session.total_tokens, coding_model=session.model, resumes=resumes)
+                  coding_tokens=session.total_tokens, coding_model=session.model, coding_effort=session.effort, resumes=resumes)
     record = record_check(db, project, scope, task, attempt, report)
     return LocalProposal(project_id=project, task_id=task.id, attempt_id=attempt.id, snapshot_id=scope.snapshot_id,
                          evidence_id=record.evidence.id, source_id=record.evidence.id,
@@ -530,7 +530,8 @@ def start(db, task, scope, background, *, ticket=None):
             root = repos.projects.get().repo_root
         scheduler = Scheduler(db)
         reserved, attempt = scheduler.reserve_attempt(project, task.id, scope.snapshot_id, expected_version=task.version,
-                                                       provider=PROVIDER, model=ACCOUNT_MODELS["codex"], ticket=ticket)
+                                                       provider=PROVIDER, model=coding_model() or ACCOUNT_MODELS["codex"],
+                                                       ticket=ticket)
         running = scheduler.record_attempt(project, task.id, attempt.id, State.RUNNING, expected_version=reserved.version)
         control.reserve(running)
     if background is not None:

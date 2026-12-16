@@ -129,6 +129,13 @@ class _Server:
         self.close()
 
 
+def coding_model():
+    name = os.getenv("GRAPHSYNC_CODEX_MODEL", "").strip()
+    if name and not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,95}", name):
+        raise Blocked("Invalid local Codex model name.")
+    return name
+
+
 class CodexSession(ExitStack):
     """Open lazily after checking the prompt. Never share a thread across attempts."""
 
@@ -142,6 +149,7 @@ class CodexSession(ExitStack):
         self.replayed = False
         self.identity = None
         self.model = None
+        self.effort = "low" if routing else None
         self.thread_id = None
         self.read_source = None
         self.reads = 0
@@ -177,6 +185,25 @@ class CodexSession(ExitStack):
                                      and any(e["reasoningEffort"] == "low" for e in m["supportedReasoningEfforts"])), None)
             if not options["model"] or self.read_source:
                 raise Blocked("No compatible restricted decision model")
+        else:
+            # Only the local operator can choose a coding profile. Repository
+            # content and model replies never supply configuration options.
+            requested = coding_model()
+            effort = os.getenv("GRAPHSYNC_CODEX_EFFORT", "").strip()
+            if effort and effort not in {"minimal", "low", "medium", "high", "xhigh", "max", "ultra"}:
+                raise Blocked("Invalid local Codex reasoning effort.")
+            if self.resume:
+                if requested and requested != self.resume["model"]:
+                    raise Blocked("The configured Codex model differs from the interrupted session.")
+                if effort and effort != self.resume.get("effort"):
+                    raise Blocked("The configured reasoning effort differs from the interrupted session.")
+                requested = self.resume["model"]
+                effort = self.resume.get("effort")
+            if requested:
+                options["model"] = requested
+            if effort:
+                self.effort = effort
+                options["config"] = {"model_reasoning_effort": effort}
         if self.persist:
             if self.routing or not account.get("email"):
                 raise Blocked("Cannot establish the Codex account for durable execution.")
@@ -187,7 +214,7 @@ class CodexSession(ExitStack):
             if not self.persist or self.identity != self.resume["identity"]:
                 raise Blocked("The saved Codex account changed. Retry using the original account.")
             result = server.request("thread/resume", dict(
-                **params, threadId=self.resume["thread"], model=self.resume["model"], excludeTurns=True))
+                **params, threadId=self.resume["thread"], excludeTurns=True))
         else:
             result = server.request("thread/start", dict(
                 **params, ephemeral=not self.persist, environments=[],
@@ -197,8 +224,10 @@ class CodexSession(ExitStack):
                 or result.get("instructionSources")):
             raise Blocked("Codex did not confirm restricted session settings.")
         self.model = result["model"]
-        if self.routing and self.model != options["model"]:
-            raise Blocked("Codex changed the requested decision model")
+        if "model" in options and self.model != options["model"]:
+            raise Blocked("Codex changed the requested model.")
+        if not self.routing and self.effort and result.get("reasoningEffort") != self.effort:
+            raise Blocked("Codex did not confirm the requested reasoning effort.")
         self.thread_id = str(UUID(result["thread"]["id"]))
         self.server = server
         if self.resume:
@@ -232,7 +261,7 @@ class CodexSession(ExitStack):
         if self.persist:
             self.persist(False)
         result = self.server.request("turn/start", dict(
-            **({"effort": "low"} if self.routing else {}),
+            **({"effort": self.effort} if self.effort else {}),
             threadId=self.thread_id, input=[dict(type="text", text=body)], outputSchema=schema,
         ))
         turn_id = self.turn_id = result["turn"]["id"]

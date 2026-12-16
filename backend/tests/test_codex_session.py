@@ -64,6 +64,37 @@ class SessionTests(unittest.TestCase):
             self.assertEqual(client.request.call_args.args[0], "model/list" if default else "thread/start")
         self.assertEqual(client.request.call_args.args[1]["dynamicTools"], [])
 
+    @patch.dict("os.environ", GRAPHSYNC_CODEX_MODEL="gpt-6.1-sol", GRAPHSYNC_CODEX_EFFORT="low")
+    @patch("app.agents.session.shutil.which", return_value="codex")
+    @patch("app.agents.session._Server")
+    def test_explicit_coding_profile_is_confirmed_and_bound_to_turns(self, server, _):
+        client = server.return_value.__enter__.return_value
+        thread = str(uuid4())
+        config = dict(features=dict.fromkeys(DISABLED, False), web_search="disabled")
+        for model, effort in (("other", "low"), ("gpt-6.1-sol", "medium"), ("gpt-6.1-sol", "low")):
+            client.request.side_effect = [
+                {"config": config}, {"account": {"type": "chatgpt"}},
+                dict(sandbox=dict(type="readOnly", networkAccess=False), approvalPolicy="never",
+                     thread={"id": thread}, modelProvider="openai", model=model, reasoningEffort=effort),
+                {"turn": {"id": "a"}},
+            ]
+            client.receive.side_effect = [
+                dict(method="item/completed", params=dict(threadId=thread, turnId="a",
+                     item=dict(type="agentMessage", text="ok"))),
+                dict(method="turn/completed", params=dict(threadId=thread, turn=dict(id="a", status="completed"))),
+            ]
+            with CodexSession() as session:
+                if model != "gpt-6.1-sol" or effort != "low":
+                    with self.assertRaises(Blocked):
+                        session.start({}, "profile")
+                    self.assertEqual(client.request.call_args.args[0], "thread/start")
+                    continue
+                self.assertEqual(session.turn({}, "profile", "body", {}), "ok")
+                params = client.request.call_args_list[-2].args[1]
+                self.assertEqual(params["model"], model)
+                self.assertEqual(params["config"]["model_reasoning_effort"], "low")
+                self.assertEqual(client.request.call_args.args[1]["effort"], "low")
+
     def test_usage_only_from_the_current_turn(self):
         self.assertIsNone(self.session.total_tokens)
         self.turn(self.event("thread/tokenUsage/updated", turnId="one", tokenUsage={"total": {"totalTokens": 127}}),
