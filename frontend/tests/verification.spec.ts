@@ -89,6 +89,12 @@ test("runs actual checks, inspects responsive captures and reports the exact fai
     await page.getByLabel("Compare with a committed preview").selectOption(head.id);
     await expect(page.getByRole("img",{name:/preview of main/})).toBeVisible();
     await expect(page.getByRole("img",{name:/preview of earlier/})).toBeVisible();
+    await expect(page.getByText(/pixels changed/)).toBeVisible();
+    await expect(page.getByLabel("Changed pixels")).toBeVisible();
+    await page.getByLabel("Compare with a committed preview").selectOption("");
+    await expect(page.getByText(/pixels changed/)).toHaveCount(0);
+    await page.getByLabel("Compare with a committed preview").selectOption(head.id);
+    await expect(page.getByText(/pixels changed/)).toBeVisible();
     await shot("verification-comparison");
     await page.getByLabel("Branch snapshot").selectOption(broken.id);
     await expect(page.getByText("No checks recorded at this revision.")).toBeVisible();

@@ -51,6 +51,8 @@ class Trace:
         self.remaining = 1024 * 1024
         self.inputs = None
         self.frames: list[PreviewFrame] = []
+        self.baseline_sha = None
+        self.baseline_frames: list[PreviewFrame] = []
 
     def add(self, label, kind, code, output="", *, duration_ms=None, image=None, output_sha256=None,
             truncated=False, redacted=False):
@@ -100,12 +102,14 @@ class VerificationService:
                 raise Blocked("The check no longer belongs to this snapshot.")
             task = repos.tasks.get(attempt.task_id) if attempt else None
             steps, frames = tuple(trace.steps), tuple(trace.frames)
+            baseline_sha, baseline_frames = trace.baseline_sha, tuple(trace.baseline_frames)
             if reused_from:
                 original = repos.verification.get(reused_from)
                 if (not original or original.phase != "proposal" or original.state != "passed"
                         or original.attempt_id != attempt_id or original.inputs != inputs or steps or trace.files):
                     raise Blocked("No matching prior verification for these inputs.")
                 steps, frames = original.steps, original.frames
+                baseline_sha, baseline_frames = original.baseline_sha, original.baseline_frames
             checks = [step for step in steps if step.kind != "preview"]
             if any(step.exit_code not in (0, None) for step in checks):
                 state = "failed"
@@ -126,7 +130,8 @@ class VerificationService:
                 task_id=task.id if task else None, title=clean(task.title) if task else None, attempt_id=attempt_id,
                 turn=turn, phase=phase, state=state, created_at=datetime.now(timezone.utc), inputs=inputs,
                 reused_from=reused_from, steps=steps, problem=clean(problem)[:400] if problem else None,
-                frames=frames, recovery_hash=recovery_hash(recovery) if saved else None,
+                frames=frames, baseline_sha=baseline_sha, baseline_frames=baseline_frames,
+                recovery_hash=recovery_hash(recovery) if saved else None,
             )
             repos.verification.add(result, trace.files)
             if saved:

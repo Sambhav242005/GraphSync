@@ -388,3 +388,17 @@ def project_suite(root, sha, changes, progress, *, trace=None):
             return run_project(files, plan, image, docker, trace=trace)
     except (OSError, subprocess.SubprocessError):
         raise SetupBlocked("Docker setup or project execution was unavailable or timed out.") from None
+
+
+def preview_only(files, trace, progress):
+    """Render a supported revision without running the test suite a second time."""
+    plan = discover(files)
+    if not plan.preview:
+        return
+    plan.commands = [job for job in plan.commands if job[1] == "build"]
+    progress("Capturing browser evidence")
+    try:
+        with local_docker() as docker:
+            run_project(files, plan, provision(docker, plan), docker, trace=trace, preview_only=True)
+    except (OSError, subprocess.SubprocessError, CheckFailed):
+        raise SetupBlocked("Could not build the browser evidence safely.") from None

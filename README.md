@@ -39,6 +39,14 @@ GraphSync never pushes task changes to a remote automatically. A passing test al
 
 **Chat with Codex** on the board can propose task changes for your confirmation. The separate **Project chat** page uses an optional OpenAI-compatible provider configured under **Settings**. See [integrations](docs/INTEGRATIONS.md) for local model features, skill sources and MCP.
 
+## Reviewing task evidence
+
+Open **Verification**, select the task run and use **Show log** for the actual test output. **Revision and evidence hashes** identifies the commit, checked inputs, record and available output hashes. A proposal describes edits on top of its base. A matching input fingerprint allows the committed branch to reuse that evidence. A run marked **Captured** only has preview evidence.
+
+For supported single-root web projects, new repository tasks require desktop, tablet and mobile captures with no reported page or request errors. GraphSync pairs them with the committed task base when that base has a supported page. New sites have no earlier screen. The comparison highlights changed pixels in orange at the same screen size. For earlier runs, select another verified commit under **Compare with a committed preview**. Page-load images alone cannot verify a keyboard shortcut or a save action. Include a runnable interaction test in the acceptance criteria.
+
+Codex retains unchanged file contents across repair turns. A mismatched edit rejects the whole batch. GraphSync reports its number, path, match count and a short source excerpt when a unique nearby anchor is available. Repeating an identical rejected batch on unchanged files stops the attempt. When a check fails after applying edits, the next turn receives changed source and the sanitized diagnostic.
+
 ## Execution limits and privacy
 
 - Supported checks cover Node.js with npm and Python with uv or pinned wheel requirements. GraphSync prepares public dependencies, then runs supported builds and tests offline in Docker. Private registries, npm workspaces and tests requiring external services need separate support.

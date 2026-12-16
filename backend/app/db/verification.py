@@ -46,6 +46,8 @@ class VerificationRun(Contract):
     steps: tuple[Step, ...]
     problem: str | None = None
     frames: tuple[PreviewFrame, ...] = ()
+    baseline_sha: CommitSha | None = None
+    baseline_frames: tuple[PreviewFrame, ...] = ()
 
 
 class VerificationRecords:
@@ -87,7 +89,7 @@ class VerificationRecords:
         return tuple(VerificationRun.model_validate_json(row[0]) for row in rows)
 
     def artifact(self, run, artifact_id):
-        kind = "png" if any(f.id == artifact_id for f in run.frames) else "log"
+        kind = "png" if any(f.id == artifact_id for f in (*run.frames, *run.baseline_frames)) else "log"
         if kind == "log" and not any(step.artifact_id == artifact_id for step in run.steps):
             return None
         row = self.db.execute("""SELECT data, digest FROM verification_artifacts

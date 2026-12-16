@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { verification, verificationArtifact } from "@/lib/client";
 import type { components } from "@/lib/api.generated";
 import { projectIdPattern, shortRef, type Snapshot } from "@/lib/workspace";
@@ -18,8 +18,8 @@ const states = {passed:"Passed", failed:"Failed", blocked:"Blocked", captured:"C
 const name = (item: RecordItem) => [phases[item.phase], item.turn && "Turn " + item.turn,
   item.title, new Date(item.created_at).toLocaleString()].filter(Boolean).join(" · ");
 
-function Artifact({ view, item, id, candidate, device }: {
-  view:View; item:RecordItem; id:string; candidate?:string; device?:Device;
+function Artifact({ view, item, id, candidate, device, label }: {
+  view:View; item:RecordItem; id:string; candidate?:string; device?:Device; label?:string;
 }) {
   const [result, setResult] = useState<Schema["VerificationArtifact"]>();
   const [error, setError] = useState("");
@@ -37,7 +37,7 @@ function Artifact({ view, item, id, candidate, device }: {
   if (!result || result.id !== id) return <p role="status">Loading {device ? "capture" : "log"}…</p>;
   if (device) return <div className="ver-image">
     <img src={"data:image/png;base64," + result.content}
-      alt={devices[device] + " preview of " + shortRef(view.revision.ref) + " at " + item.commit_sha.slice(0,10)}
+      alt={devices[device] + " preview of " + label}
       onError={() => setError("Unable to display the recorded image.")} />
   </div>;
   return <pre tabIndex={0} className="check-log" aria-label="Command output">{result.content}</pre>;
@@ -86,13 +86,18 @@ function Commands({view, item, candidate}: {view:View; item:RecordItem; candidat
   </section>;
 }
 
-function Frame({ view, item, device, candidate }: {view:View; item:RecordItem; device:Device; candidate?:string}) {
-  const frame = item.frames.find(f => f.device === device);
+function Frame({view, item, device, candidate, baseline, caption}: {
+  view:View; item:RecordItem; device:Device; candidate?:string; baseline?:boolean; caption:string;
+}) {
+  const frame = (baseline ? item.baseline_frames : item.frames).find(f => f.device === device);
+  const label = baseline ? "task base · " + item.baseline_sha?.slice(0,10) :
+    shortRef(view.revision.ref) + " · " + item.commit_sha.slice(0,10);
   return <div className="capture-frame">
-    <div className="evidence-row"><h3>{shortRef(view.revision.ref)} · {item.commit_sha.slice(0,8)}</h3>
+    <div className="evidence-row"><h3>{caption}</h3><code title={label}>{baseline ? item.baseline_sha?.slice(0,10) :
+        item.commit_sha.slice(0,10) + " · " + shortRef(view.revision.ref)}</code>
       {frame && <small>{frame.width} × {frame.height}</small>}</div>
     {frame ? <>
-      <Artifact key={frame.id} view={view} item={item} id={frame.id} candidate={candidate} device={device} />
+      <Artifact key={frame.id} view={view} item={item} id={frame.id} candidate={candidate} device={device} label={label} />
       <small>Page errors · {frame.page_errors} &nbsp; Request errors · {frame.request_errors}</small>
     </> : <p className="empty-notice">No {devices[device].toLowerCase()} capture for this check.</p>}
   </div>;
@@ -111,15 +116,61 @@ function Compare({snapshot, device}: {snapshot:Snapshot; device:Device}) {
   const item = other?.runs.find(r => r.phase !== "proposal" && r.frames.length);
   if (error) return <p role="alert">{error}</p>;
   if (!other) return <p role="status">Loading comparison…</p>;
-  return item ? <Frame view={other} item={item} device={device}/> :
+  return item ? <Frame view={other} item={item} device={device} caption="Comparison"/> :
     <p>No recorded preview for this commit. Select it above to run checks.</p>;
+}
+
+function Difference({children}: {children:React.ReactNode}) {
+  const pair = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [message, report] = useState("");
+  function compare() {
+    const images = pair.current?.querySelectorAll("img");
+    const output = canvas.current;
+    if (!output || images?.length !== 2 || !images[0].naturalWidth || !images[1].naturalWidth) return;
+    const [before, after] = [images[0], images[1]];
+    const w = before.naturalWidth, h = before.naturalHeight;
+    const ctx = output.getContext("2d", {willReadFrequently:true});
+    if (!ctx || after.naturalWidth !== w || after.naturalHeight !== h) {
+      report("Comparison unavailable. Use matching screen sizes and a browser with canvas support.");
+      return;
+    }
+    output.width = w;
+    output.height = h;
+    ctx.drawImage(before, 0, 0);
+    const a = ctx.getImageData(0, 0, w, h).data;
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(after, 0, 0);
+    const mask = ctx.getImageData(0, 0, w, h), b = mask.data;
+    let changed = 0;
+    for (let i = 0; i < b.length; i += 4) {
+      const diff = a[i] !== b[i] || a[i+1] !== b[i+1] || a[i+2] !== b[i+2] || a[i+3] !== b[i+3];
+      if (diff) changed++;
+      b[i] = diff ? 244 : 27;
+      b[i+1] = diff ? 142 : 33;
+      b[i+2] = diff ? 50 : 49;
+      b[i+3] = 255;
+    }
+    ctx.putImageData(mask, 0, 0);
+    output.hidden = false;
+    report(changed === 0 ? "No visible difference at this size." :
+      changed.toLocaleString() + " of " + (w*h).toLocaleString() + " pixels changed (" +
+      (100*changed/(w*h)).toFixed(2) + "%). Orange marks every changed pixel.");
+  }
+  return <>
+    <div className="ver-pair" ref={pair} onLoadCapture={compare}>{children}</div>
+    <div className="ver-diff">
+      <p role="status">{message}</p>
+      <canvas hidden ref={canvas} aria-label="Changed pixels" />
+    </div>
+  </>;
 }
 
 function Captures({view, item, snapshots, candidate}: {
   view:View; item:RecordItem; snapshots:Snapshot[]; candidate?:string;
 }) {
   const [device, choose] = useState<Device>("desktop");
-  const [other, compare] = useState("");
+  const [other, compare] = useState(item.baseline_sha ? "baseline" : "");
   const selection = snapshots.find(s => s.id === other);
   return <section className="evidence-pane">
     <div className="evidence-row">
@@ -131,15 +182,22 @@ function Captures({view, item, snapshots, candidate}: {
     </div>
     {item.frames.length ? <>
       <p>Captured by Chromium in the isolated project container.</p>
-      <Frame view={view} item={item} device={device} candidate={candidate} />
+      <p>These images show page load. Verify interactions separately.</p>
       <label className="unit-section">Compare with a committed preview
         <select value={other} onChange={e => compare(e.target.value)}>
+          {item.baseline_sha && <option value="baseline">Task base · {item.baseline_sha.slice(0,8)}</option>}
           <option value="">No comparison</option>
           {snapshots.filter(s => s.id !== view.revision.id || item.phase === "proposal").map(s =>
             <option key={s.id} value={s.id}>{shortRef(s.ref)} · {s.commit_sha.slice(0,8)}</option>)}
         </select>
       </label>
-      {selection && <Compare key={selection.id} snapshot={selection} device={device} />}
+      <Difference key={device + other}>
+        {other === "baseline" && <Frame view={view} item={item} candidate={candidate} device={device}
+          baseline caption="Before" />}
+        {selection && <Compare snapshot={selection} device={device} />}
+        <Frame view={view} item={item} device={device} candidate={candidate}
+          caption={item.phase === "proposal" ? "Proposed changes" : other === "baseline" ? "After" : "Selected run"} />
+      </Difference>
     </> : <p className="empty-notice">
       {item.state === "failed" ? "Checks failed before a preview could be captured." :
         item.steps.some(s => s.kind === "preview") ? "The page could not be captured safely." :

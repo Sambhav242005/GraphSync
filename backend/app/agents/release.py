@@ -58,7 +58,7 @@ def _report(db, project, snapshot, attempt_id, root, test):
         attempt = _owned(repos, attempt_id)
         proposal = repos.local_proposals.get(attempt_id)
     if attempt.provider == "codex-repository":
-        from .repository import inventory, check as check_repository, digest
+        from .repository import inventory, check as check_repository, digest, visual_evidence
         _, files = inventory(root, snapshot.commit_sha)
         changes = json.loads(proposal.replacement)
         if digest(changes) != proposal.content_hash or any(files.get(p) != v for p, v in changes.items()):
@@ -87,6 +87,8 @@ def _report(db, project, snapshot, attempt_id, root, test):
                 tests, checks = report["tests"], report["checks"]
             else:
                 tests, checks = check_repository(files, changes, root=root, sha=snapshot.commit_sha, trace=trace)
+                if checks:
+                    visual_evidence(db, project, proposal.snapshot_id, root, files, trace, lambda _: None)
             if not checks:
                 raise Blocked("No supported test suite found. Manual verification is required.")
         except Blocked as error:

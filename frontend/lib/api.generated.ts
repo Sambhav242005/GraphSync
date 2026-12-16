@@ -6140,6 +6140,13 @@ export interface components {
              * @default []
              */
             frames: components["schemas"]["PreviewFrame"][];
+            /** Baseline Sha */
+            baseline_sha?: string | null;
+            /**
+             * Baseline Frames
+             * @default []
+             */
+            baseline_frames: components["schemas"]["PreviewFrame"][];
         };
         /** VersionRequest */
         VersionRequest: {

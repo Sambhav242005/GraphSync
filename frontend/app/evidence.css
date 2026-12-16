@@ -204,7 +204,16 @@
   border-radius: 7px; max-height: 350px; background: var(--surface); overflow-wrap: anywhere; }
 .check-list details p { font-size: 13px; margin-top: 12px; }
 .check-list details code { display: block; color: var(--text); }
-.capture-frame { margin-top: 16px; }
+.capture-frame { margin-top: 16px; min-width: 0; }
+.capture-frame code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px;
+  width: 100%; }
+.capture-frame > .evidence-row { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px; }
+.capture-frame > .evidence-row code { grid-column: 1/-1; grid-row: 2; }
+.ver-pair { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,260px),1fr)); gap: 12px; }
+.ver-diff canvas { max-width: 100%; max-height: 50vh; border-radius: 6px; }
+.ver-diff { text-align: center; }
+.ver-diff p:not(:empty) { margin: 18px auto 12px; font-size: 14px; color: var(--text); }
+.ver-diff p:empty { margin: 0; }
 .ver-image { display: flex; justify-content: center; padding: 10px; margin: 9px 0; border: 1px solid var(--border);
   border-radius: 9px; background: var(--surface); }
 .ver-image img { display: block; max-width: 100%; max-height: 65vh; object-fit: contain;

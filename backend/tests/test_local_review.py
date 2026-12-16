@@ -1128,6 +1128,92 @@ class LocalReview(unittest.TestCase):
         with self.assertRaisesRegex(Blocked, "outside approved merges"):
             send("repository")
 
+    def test_rejected_batch_keeps_source_and_sends_only_exact_diagnostic(self):
+        task = self.select_harness(Job(self.task, PATH, "add", TEST), "codex")
+        _, scope = operator.ready(self.db, self.project, self.task)
+        def turn(old):
+            return repository.Turn(reads=[], edits=[
+                repository.Edit(path="new-function.js", before="", after="exports.value = 1;"),
+                repository.Edit(path=PATH, before=old, after="return a + b;")])
+        with patch.object(repository, "codex_json", side_effect=[
+                turn("return a - b}"), turn("return a - b;")]) as model, \
+                patch.object(repository, "project_suite", return_value=(
+                    ["npm test"], [{"exit_code": 0, "step": "npm test"}])) as suite:
+            result = repository.start(self.db, task, scope, None)
+        self.assertEqual(result.execution_state, "paused", result.blocker)
+        suite.assert_called_once()
+        retry = model.call_args_list[1].args[-1]
+        self.assertEqual(retry["files"], {})
+        self.assertIn("Edit 2 in math.js: before matched 0", retry["feedback"])
+        self.assertIn("return a - b;", retry["feedback"])
+        self.assertIn("No changes applied", retry["feedback"])
+        self.assertEqual(repository.turn_files({"x": "old", "y": "new"}, ["x", "y"],
+                                               {"x": "old", "y": "old"}), {"y": "new"})
+
+    @unittest.skipUnless(os.getenv("GRAPHSYNC_PREVIEW_SMOKE") == "1", "Requires local Docker and Chromium")
+    def test_static_task_records_actual_tests_and_paired_frames(self):
+        (self.root / "index.html").write_text("<!doctype html><h1>Before</h1>")
+        self.git("add", "index.html")
+        self.git("commit", "-m", "Initial web page")
+        task_id = uuid4()
+        plan = self.service.create_plan(self.project, PlanDraft(requirements="Math UI", tasks=(TaskDraft(
+            id=task_id, title="Correct the sum and heading", acceptance=("Display the result",),
+            harness="codex", planned_paths=(PATH, "index.html")),)))
+        approved = self.service.approve_plan(self.project, plan.id, plan.version)
+        self.service.start_run(self.project, RunRequest(plan_id=plan.id, expected_version=approved.version), "ui")
+        task, scope = operator.ready(self.db, self.project, task_id)
+        self.assertEqual(scope.commit_sha, self.git("rev-parse", "HEAD"))
+        reply = repository.Turn(reads=[], edits=[
+            repository.Edit(path=PATH, before="a - b", after="a + b"),
+            repository.Edit(path="index.html", before="Before", after="After")])
+        with patch.object(repository, "codex_json", return_value=reply) as model:
+            result = repository.start(self.db, task, scope, None)
+        self.assertEqual(result.execution_state, "paused", result.blocker)
+        model.assert_called_once()
+        with self.db.read(self.project) as repos:
+            run, = repos.verification.recent(repos.snapshots.get(scope.snapshot_id))
+            self.assertEqual((run.phase, run.state, run.baseline_sha), ("proposal", "passed", scope.commit_sha))
+            self.assertEqual([(s.kind, s.exit_code) for s in run.steps], [("test", 0), ("preview", 0)])
+            self.assertIn(b"pass", repos.verification.artifact(run, run.steps[0].artifact_id)[1])
+            self.assertEqual(len(run.frames), 3)
+            for a, b in zip(run.baseline_frames, run.frames, strict=True):
+                self.assertEqual((a.device, a.width, a.height), (b.device, b.width, b.height))
+                self.assertNotEqual(repos.verification.artifact(run, a.id)[2],
+                                    repos.verification.artifact(run, b.id)[2])
+            with self.assertRaises(repository.SetupBlocked):
+                repository.require_frames(run.frames[:-1])
+            with self.assertRaises(repository.SetupBlocked):
+                repository.require_frames([f.model_copy(update={"page_errors": 1}) for f in run.frames])
+
+    def test_identical_rejection_stops_before_another_paid_turn(self):
+        task = self.select_harness(Job(self.task, PATH, "add", TEST), "codex")
+        _, scope = operator.ready(self.db, self.project, self.task)
+        reply = repository.Turn(reads=[], edits=[
+            repository.Edit(path=PATH, before="return a - b}", after="return a + b;")])
+        with patch.object(repository, "codex_json", return_value=reply) as model, \
+                patch.object(repository, "project_suite") as suite:
+            result = repository.start(self.db, task, scope, None)
+        self.assertEqual(result.execution_state, "failed")
+        self.assertIn("Repeated rejected edit", result.blocker)
+        self.assertEqual(model.call_count, 2)
+        suite.assert_not_called()
+
+    def test_empty_repository_disables_source_tool(self):
+        task = self.select_harness(Job(self.task, PATH, "add", TEST), "codex")
+        _, scope = operator.ready(self.db, self.project, self.task)
+        def create(schema, prompt, context, *, session):
+            self.assertIsNone(session.read_source)
+            self.assertIn("Empty repository", context["source_limit"])
+            self.assertFalse(context["inventory"])
+            return repository.Turn(reads=[], edits=[repository.Edit(path=PATH, before="", after=SOURCE)])
+        with patch.object(repository, "inventory", return_value=(set(), {})), \
+                patch.object(repository, "codex_json", side_effect=create) as model, \
+                patch.object(repository, "project_suite", return_value=(
+                    ["npm test"], [{"exit_code": 0, "step": "npm test"}])):
+            result = repository.start(self.db, task, scope, None)
+        self.assertEqual(result.execution_state, "paused", result.blocker)
+        model.assert_called_once()
+
     def test_repository_repair_uses_last_candidate_and_redacted_failure(self):
         task = self.select_harness(Job(self.task, PATH, "add", TEST), "codex")
         _, scope = operator.ready(self.db, self.project, self.task)
