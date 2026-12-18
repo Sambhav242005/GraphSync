@@ -102,6 +102,25 @@ class PromptTextTest(TestCase):
         self.assertIn("test_a.py:30", compact)
         self.assertEqual(compact_failure(output[20:]), output[20:])
 
+    def test_worker_uses_plain_response_but_still_requires_complete_typed_edits(self):
+        from app.agents.repository import WorkerTurn
+
+        session = Mock()
+        context = {"task": "Fix the sum"}
+        valid = dict(reads=[], question="", edits=[dict(path="sum.py", before="a-b", after="a+b")])
+        session.turn.return_value = json.dumps(valid)
+        reply = codex_json(WorkerTurn, "rules", context, session=session)
+        self.assertEqual(reply.edits[0].after, "a+b")
+        self.assertIsNone(session.turn.call_args.args[-1])
+        for invalid in ("some text", json.dumps({**valid, "edits": [{"path": "sum.py"}]}),
+                        json.dumps({**valid, "shell": "command"})):
+            session.turn.return_value = invalid
+            with self.assertRaises(Blocked):
+                codex_json(WorkerTurn, "rules", context, session=session)
+        with self.assertRaises(Blocked):
+            codex_json(Replacement, "rules", context, session=session)
+        self.assertEqual(session.turn.call_args.args[-1], Replacement.model_json_schema())
+
     def test_limits_and_reply_validation(self):
         session = Mock()
         for text in ("password=do-not-send", "x" * 180001):

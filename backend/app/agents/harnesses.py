@@ -68,7 +68,10 @@ def codex_json(response, instructions, context, *, session=None):
             with CodexSession() as chat:
                 raw = chat.turn(env, instructions, body, response.model_json_schema())
         else:
-            raw = session.turn(env, instructions, body, response.model_json_schema())
+            # Keep the native conversation in the ordinary text response mode for
+            # repository workers. All replies still pass the same local contract.
+            schema = None if getattr(response, "plain_response", False) else response.model_json_schema()
+            raw = session.turn(env, instructions, body, schema)
         return response.model_validate_json(raw)
     except Blocked:
         raise

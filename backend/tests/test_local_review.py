@@ -1296,6 +1296,20 @@ class LocalReview(unittest.TestCase):
         self.assertEqual(model.call_count, 2)
         suite.assert_not_called()
 
+    def test_identical_restricted_batch_stops_without_echoing_secrets(self):
+        task = self.select_harness(Job(self.task, PATH, "add", TEST), "codex")
+        _, scope = operator.ready(self.db, self.project, task.id)
+        reply = repository.Turn(reads=[], edits=[
+            repository.Edit(path=PATH, before="a - b", after="password=hidden-value")])
+        with patch.object(repository, "codex_json", return_value=reply) as model, patch.object(
+                repository, "project_suite") as suite:
+            result = repository.start(self.db, task, scope, None)
+        self.assertEqual(result.execution_state, "failed")
+        self.assertIn("Repeated rejected edit", result.blocker)
+        self.assertNotIn("hidden-value", str(model.call_args.args))
+        self.assertEqual(model.call_count, 2)
+        suite.assert_not_called()
+
     def test_empty_repository_disables_source_tool(self):
         task = self.select_harness(Job(self.task, PATH, "add", TEST), "codex")
         _, scope = operator.ready(self.db, self.project, self.task)
@@ -1402,6 +1416,8 @@ class LocalReview(unittest.TestCase):
         self.assertFalse(resume["pending"])
         self.assertTrue(context["continuation"])
         self.assertFalse(context["files"])
+        self.assertEqual(context["knowledge"]["changed"], [])
+        self.assertEqual(context["knowledge"]["removed"], [])
         self.assertNotIn("acceptance", context)
         self.assertIn("expected sum", context["feedback"])
         self.assertNotIn("do-not-share", str(context))

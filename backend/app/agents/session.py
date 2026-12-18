@@ -334,7 +334,8 @@ class CodexSession(ExitStack):
         first_turn = self.turn_id is None and self.resume is None
         result = self.server.request("turn/start", dict(
             **({"effort": self.effort} if self.effort else {}),
-            threadId=self.thread_id, input=[dict(type="text", text=body)], outputSchema=schema,
+            threadId=self.thread_id, environments=[], input=[dict(type="text", text=body)],
+            **({"outputSchema": schema} if schema is not None else {}),
         ))
         turn_id = self.turn_id = result["turn"]["id"]
         if self.persist:

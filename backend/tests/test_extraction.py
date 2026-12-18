@@ -127,6 +127,14 @@ class ExtractorTests(TestCase):
         self.assertEqual(EvidenceExtractor().review(req).reason_code, "provider_unconfigured")
         provider.extract.assert_not_called()
 
+    def test_predicate_compares_a_symbol_without_exposing_literals(self):
+        source = "assert [v for token, v in result if token == Kind.Name] == []"
+        self.assertEqual(redact_excerpt(source), (source, ()))
+        for line in ("token = Kind.Name", "token==abc", "token = = Kind.Name", "if token == 'secret':",
+                     "if token == Kind.Name-suffix:", "password=abc", "if token == Kind.Name: password='secret'",
+                     "if token == Kind.ghp_abcdefghij123456789012345678901:"):
+            self.assertTrue(redact_excerpt(line)[1], line)
+
     def test_redacted_values_never_enter_local_candidate_output(self):
         text = '{"password":"mask this","status":"failed"}\nowner=ghp_abcdefghij123456789012345678901'
         req = request(text, allowed=("password", "status", "owner"))

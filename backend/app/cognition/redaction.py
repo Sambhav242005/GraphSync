@@ -28,6 +28,9 @@ def sensitive_field(key: str) -> bool:
     return normalized.endswith(_SENSITIVE_SUFFIXES)
 
 
+_SYMBOL_COMPARISON = re.compile(r"=[ \t]*[A-Z]\w*(?:\.[A-Za-z_]\w*)+[ \t]*(?:[]),:]|$)", re.M)
+
+
 def redact_excerpt(text: str) -> tuple[str, tuple[tuple[int, int], ...]]:
     ranges = [match.span() for pattern in (_SECRETS, _PRIVATE_KEY) for match in pattern.finditer(text)]
     ranges.extend(match.span(1) for pattern in (_AUTH, _URI) for match in pattern.finditer(text))
@@ -35,6 +38,13 @@ def redact_excerpt(text: str) -> tuple[str, tuple[tuple[int, int], ...]]:
         if not sensitive_field(field["key"]):
             continue
         start = field.end()
+        # A predicate comparing a variable with a qualified symbol (for
+        # example, "if token == Kind.Name") does not assign a credential.
+        # Keep masking literals, malformed assignments and secret patterns.
+        if (text[start:start + 1] == "=" and text[start-1] == "="
+                and re.search(r"\b(?:if|elif|while|assert|and|or)[ \t]+$", text[max(0, field.start()-32):field.start()])
+                and _SYMBOL_COMPARISON.match(text, start)):
+            continue
         while start < len(text) and text[start] in "\r\n \t":
             start += 1
         quoted = _QUOTED.match(text, start)

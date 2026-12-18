@@ -85,6 +85,13 @@ class Manifest:
                     break
             revision = _hash([str(scope.id), scope.graph_revision, str(self.grant.id), sorted(entries), skills])
             prior = set(previous.items) if previous else set()
+            # A new grant starts its own receipt chain. Diff only against the
+            # returned context of this exact, authenticated predecessor turn.
+            if not previous and saved and saved.get("followup"):
+                earlier = repos.contexts.last_accepted(saved["followup"])
+                if (earlier and earlier.status == "returned" and earlier.task_id == task.id
+                        and earlier.snapshot_id == scope.id and earlier.provider_turn == _hash(saved["turn_id"])):
+                    prior = set(earlier.items)
             # An interrupted first submission can resume before any response. Always
             # provide the complete current context again when resending a pending turn.
             full = bool(saved and saved.get("pending"))

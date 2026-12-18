@@ -42,6 +42,7 @@ class SessionTests(unittest.TestCase):
             )
             self.assertEqual(reply, "answer")
             self.assertEqual(self.server.request.call_args.args[1]["threadId"], self.session.thread_id)
+            self.assertEqual(self.server.request.call_args.args[1]["environments"], [])
         self.assertEqual(self.session.reads, 2)
         self.assertEqual(self.server.send.call_args.args[0], {"id": 7, "result": {
             "success": True, "contentItems": [{"type": "inputText", "text": "bounded file"}]}})

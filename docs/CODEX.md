@@ -89,6 +89,10 @@ Codex may propose up to 24 changed files. Replacements must match uniquely insid
 
 ### Routing and cache accounting
 
+Repository workers use Codex's ordinary text response mode. GraphSync describes the edit fields in words, then parses the returned JSON locally against the complete WorkerTurn contract. Malformed or unexpected fields block the proposal. Routing and other structured requests retain their native response schema. Every worker turn explicitly disables the default environment, including on resume.
+
+A resumed follow-up computes the knowledge delta against the matching returned turn on the same task and snapshot. A fresh grant still gets its own receipt chain. Missing or mismatched prior evidence keeps the full context. Cache reuse should be measured from successive provider readings. Compare each request's incremental cached input with the preceding request's input. Tool calls can produce several readings inside a single turn, so a whole-thread cache percentage alone can obscure a missed prefix.
+
 Local System 1 uses the work title and the relevant behavior requirements. A clear implementation request with a separate testing checklist excludes the tests-only route. The full acceptance criteria still go to the coding model. The worker puts approved advisory skills and selected excerpts in deterministic path order before task-specific instructions and diagnostics. This keeps identical source blocks reusable without adding padding or sharing a task history.
 
 Before starting or resuming a thread, GraphSync checks the effective Codex skill catalog for its isolated working directory. If any host skill is enabled, it restarts the child process with all listed host skills disabled and verifies again. An unverified catalog blocks the request. This leaves account settings untouched. Project skills still require explicit approval through GraphSync. Previously saved sessions can already contain older instructions.

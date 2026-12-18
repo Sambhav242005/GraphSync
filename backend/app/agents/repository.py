@@ -9,6 +9,7 @@ import re
 from tempfile import TemporaryDirectory
 from threading import Lock
 from time import time
+from typing import ClassVar
 from uuid import uuid4, uuid5
 
 from app.capabilities.read_source import ReadSourceArgs
@@ -58,7 +59,8 @@ PROMPT = """Implement the task on the pinned revision. The task follows any sour
 Use supplied excerpts first. Only request missing listed paths via read_source or reads with no edits. Retain task, criteria, skills and source between turns. Omitted lines are not editable. Submit edits together with reads empty. Copy short unique exact before strings including whitespace. Empty before creates a new file only.
 A rejected batch applies nothing. Correct and resubmit the batch. After failed checks your prior edits are applied exactly unless stated otherwise. Repair that candidate with minimal edits. Request a listed excerpt if needed.
 Keep question empty unless behavior is ambiguous after inspection or the user requires a decision. Ask one concise product question alone, never for secrets, commands or access. An operator_decision clarifies behavior only. Never ask again after it.
-Do not add secrets or modify existing tests, automation, manifests, locks or runner configuration. Add runnable regression tests asserting changed behavior. The controller verifies checks and web previews. Visual changes require matched before/after views when possible and tests for interactions. Never claim completion from your output."""
+Do not add secrets or modify existing tests, automation, manifests, locks or runner configuration. Add runnable regression tests asserting changed behavior. The controller verifies checks and web previews. Visual changes require matched before/after views when possible and tests for interactions. Never claim completion from your output.
+Return just one JSON object with reads (array of paths), edits (array of objects with path, before and after strings) and question (string). Include all fields, using empty arrays and an empty string when unused. No markdown."""
 
 
 class Edit(Contract):
@@ -73,6 +75,7 @@ class Turn(Contract):
 
 
 class WorkerTurn(Turn):
+    plain_response: ClassVar[bool] = True
     question: str
 
 
@@ -700,18 +703,18 @@ def generate(db, task, scope, attempt, root, version, session):
             failure = dict(turn=turn+1, reason=str(error), candidate=digest(working), routing=routing[-1])
             if isinstance(error, CheckFailed):
                 failure.update(output_sha256=error.log_hash, exit_code=error.code)
-            if isinstance(error, EditMismatch):
+            if working is prior:
                 failure["rejected_batch"] = digest([e.model_dump() for e in reply.edits])
             failures.append(failure)
             record_check(db, project, scope, task, attempt,
                          dict(kind="repository_failure", attempt=str(attempt.id), **failure))
             if turn == MAX_TURNS - 1 or len(failures) > MAX_REPAIRS:
                 raise Blocked(f"Repair budget exhausted. {error}") from None
+            # Stop any identical rejected batch, including restricted content.
+            if (working is prior and len(failures) > 1 and failures[-2]["candidate"] == failure["candidate"]
+                    and failures[-2].get("rejected_batch") == failure["rejected_batch"]):
+                raise Blocked(f"Repeated rejected edit. {error}") from None
             if isinstance(error, EditMismatch):
-                # Do not spend the remaining budget replaying the same rejected edit.
-                if (len(failures) > 1 and failures[-2]["candidate"] == failure["candidate"]
-                        and failures[-2].get("rejected_batch") == failure["rejected_batch"]):
-                    raise Blocked(f"Repeated rejected edit. {error}") from None
                 feedback = error.feedback
                 requested = []
                 continue
