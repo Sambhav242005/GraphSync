@@ -220,3 +220,20 @@ def route(phase, purpose, *, skills=None, candidates=(), allow_read=True, local_
                          duration_ms=result.duration_ms, context_count=len(context), tools=tools,
                          skill_source=skill_source, provider_tokens=provider.total_tokens if provider else None)
     return Focus(trace, {p: skills[p].content_hash for p in picks}, tuple(context))
+
+
+def choose_symbol(purpose, candidates):
+    """Rank allowlisted definitions locally. Never delegate this choice to a cloud fallback."""
+    labels = {f"f{i}": {"label": label[:160]} for i, label in enumerate(candidates[:12])}
+    if not labels or os.getenv("GRAPHSYNC_SYSTEM1") != "ollama":
+        return 0, {"reason": "deterministic"}
+    request = DecisionRequest(purpose=purpose[:1200], context=json.dumps(labels, ensure_ascii=False),
+                              candidate_ids=tuple(labels), max_selected=1, limits=LIMITS)
+    if not safe_text(request.model_dump_json()):
+        return 0, {"reason": "sensitive_input"}
+    provider = LocalDecision()
+    result = DecisionSelector(provider).select(request)
+    selected = result.selected_ids[0] if result.mode == "model" and len(result.selected_ids) == 1 else None
+    return (tuple(labels).index(selected) if selected in labels else 0,
+            dict(reason=result.reason_code, model=result.model_version, choice=selected,
+                 provider_tokens=provider.total_tokens, duration_ms=result.duration_ms))

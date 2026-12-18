@@ -321,6 +321,27 @@ class LocalReview(unittest.TestCase):
             self.assertFalse(repos.workers.queue())
             self.assertEqual(len(repos.attempts.for_task(key)), 1)
 
+    def test_scoped_graph_turn_has_no_extra_tool_or_unrelated_source(self):
+        # Both files define the same function. Only the selected excerpt may appear.
+        key = uuid4()
+        plan = self.service.create_plan(self.project, PlanDraft(requirements="Math", tasks=(TaskDraft(
+            id=key, title="Fix calculate", acceptance=("Correct subtraction",), harness="codex"),)))
+        approved = self.service.approve_plan(self.project, plan.id, plan.version)
+        self.service.start_run(self.project, RunRequest(plan_id=plan.id, expected_version=approved.version), "scope")
+        task, scope = operator.ready(self.db, self.project, key)
+        with patch.object(repository.retrieval, "select", return_value=({PATH: [[1, 1]]}, {})), \
+                patch.object(repository, "codex_json", return_value=repository.Turn(reads=["extra.js"], edits=[])) as model:
+            result = repository.start(self.db, task, scope, None)
+        model.assert_called_once()
+        context = model.call_args.args[2]
+        self.assertIsNone(model.call_args.kwargs["session"].read_source)
+        self.assertEqual(context["inventory"], [PATH])
+        self.assertEqual(list(context["files"]), [PATH])
+        self.assertEqual(context["files"][PATH].splitlines(), SOURCE.splitlines()[:1])
+        self.assertEqual(context["spans"], {PATH: [[1, 1]]})
+        self.assertEqual(result.execution_state, "failed")
+        self.assertIn("path denied", result.blocker.lower())
+
     def test_repository_without_paths_and_multi_file_review(self):
         job = Job(uuid4(), PATH, "add", TEST)
         plan = self.service.create_plan(self.project, PlanDraft(requirements="Math", tasks=(TaskDraft(
@@ -1223,8 +1244,9 @@ class LocalReview(unittest.TestCase):
         self.assertIn("Edit 2 in math.js: before matched 0", retry["feedback"])
         self.assertIn("return a - b;", retry["feedback"])
         self.assertIn("No changes applied", retry["feedback"])
-        self.assertEqual(repository.turn_files({"x": "old", "y": "new"}, ["x", "y"],
-                                               {"x": "old", "y": "old"}), {"y": "new"})
+        shown, _ = repository.retrieval.excerpts({"x": "old", "y": "new"}, ["x", "y"],
+                                                  {"x": "old", "y": "old"}, {}, "")
+        self.assertEqual(shown, {"y": "new"})
 
     @unittest.skipUnless(os.getenv("GRAPHSYNC_PREVIEW_SMOKE") == "1", "Requires local Docker and Chromium")
     def test_static_task_records_actual_tests_and_paired_frames(self):

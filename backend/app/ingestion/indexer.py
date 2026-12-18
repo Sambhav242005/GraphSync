@@ -57,6 +57,7 @@ class StructuralIndexer:
 
     def index(
         self, snapshot: Snapshot, paths: tuple[RepoPath, ...] = (), *, previous: StructuralIndex | None = None,
+        eligible_paths: frozenset[str] | None = None, max_records: int | None = None,
     ) -> StructuralIndex:
         """Index the snapshot, optionally reusing trusted observations from the same branch."""
         self._validate_snapshot(snapshot)
@@ -81,10 +82,12 @@ class StructuralIndexer:
             if _excluded(PurePosixPath(path)):
                 excluded_paths += 1
                 continue
-            discovered.append((path, entry))
+            if eligible_paths is None or path in eligible_paths:
+                discovered.append((path, entry))
 
         pending: dict[str, tuple[TreeEntry, Language]] = {}
         files = {}
+        record_count = 0
         bytes_remaining = self._limits.max_total_bytes
         scanned = discovered[:self._limits.max_files]
         for path, entry in scanned:
@@ -106,12 +109,18 @@ class StructuralIndexer:
                     and len(cached.records) <= self._limits.max_records_per_file
                 ):
                     files[path] = cached
+                    record_count += len(cached.records)
+                    if max_records is not None and record_count > max_records:
+                        raise ValueError("Structural record budget exhausted")
                 else:
                     pending[path] = (entry, language)
 
         blobs = self._source.blobs(entry for entry, _ in pending.values())
         for path, (entry, language) in pending.items():
             files[path] = self._parse(path, entry, language, blobs[entry.oid])
+            record_count += len(files[path].records)
+            if max_records is not None and record_count > max_records:
+                raise ValueError("Structural record budget exhausted")
         indexed_files = tuple(files[path] for path, _ in scanned)
         return StructuralIndex(
             snapshot_id=snapshot.id,

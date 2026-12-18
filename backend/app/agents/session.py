@@ -20,7 +20,7 @@ from .local import Blocked
 DISABLED = ("shell_tool", "unified_exec", "shell_snapshot", "multi_agent", "apps", "plugins", "hooks",
             "computer_use", "image_generation", "view_image", "browser_use", "code_mode", "code_mode_only",
             "config_tools", "memories", "goals")
-READ_TOOL = dict(type="function", name="read_source", description="Read a listed file in the current candidate.",
+READ_TOOL = dict(type="function", name="read_source", description="Read the selected excerpt of a missing listed file.",
                  inputSchema={"type": "object", "properties": {"path": {"type": "string"}},
                               "additionalProperties": False, "required": ["path"]})
 
@@ -251,6 +251,14 @@ class CodexSession(ExitStack):
 
     def turn(self, env, instructions, body, schema):
         checkpoint()
+        if self.persist and self.restored is None:
+            # One UTF-8 byte per token is a conservative ceiling for supplied text.
+            # Provider-added context and output are accounted separately by the server.
+            size = len((instructions + body + json.dumps(schema)).encode())
+            if self.read_source:
+                size += len(json.dumps(READ_TOOL).encode())
+            if size > 32_768 or (self.total_tokens or 0) >= 64_000:
+                raise Blocked("Codex worker input or session budget exhausted.")
         if self.thread_id is None:
             self.start(env, instructions)
         checkpoint()

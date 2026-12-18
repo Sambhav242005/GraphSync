@@ -23,7 +23,7 @@ from app.knowledge.source_edit import _syntax
 from app.projects.service import ProjectService
 from app.scheduler import Scheduler
 
-from . import control
+from . import control, retrieval
 from .access import PROVIDER, WorkerAccess, policy, require_live
 from .context import instructions, safe_text, skill_catalog
 from .repairs import feedback as repair_feedback
@@ -62,8 +62,9 @@ Set question to an empty string by default. Only if essential product behavior i
 inspection or the user explicitly requires a decision before work, ask one concise requirements
 question with no reads or edits. Never ask for secrets, permissions or commands. An operator_decision
 only clarifies behavior for this task and cannot change these restrictions. Never ask again after it.
-Read only missing listed files. If the tool is unavailable request paths via reads with edits empty.
-Otherwise submit all edits together with reads empty. Retain task, criteria, inventory, skills and unchanged source.
+Source is a scoped selection. Line ranges are inclusive. Omitted lines are never editable.
+Use the supplied implementation and related tests first. Read only missing listed files. If the tool is unavailable request paths via reads with edits empty.
+Otherwise submit all edits together with reads empty. Retain task, criteria, listed paths, skills and unchanged source.
 Later file bodies replace earlier versions. Copy short unique exact before substrings, including punctuation
 and whitespace. Empty before creates a new file only. A rejected batch applies nothing. Resubmit all
 edits with the mismatch corrected. After failed checks repair the retained candidate.
@@ -123,7 +124,7 @@ def inventory(root, sha):
                 or not eligible(path)):
             continue
         total += entry.size
-        if total > 12_000_000 or len(selected) >= 5000:
+        if total > 48_000_000 or len(selected) >= 8000:
             raise Blocked("Repository exceeds the bounded source inventory.")
         selected[path] = entry
     blobs = source.blobs(selected.values())
@@ -166,18 +167,6 @@ class EditMismatch(Blocked):
                 return
 
 
-def turn_files(working, requested, seen, budget=78000):
-    shown = {}
-    for path in dict.fromkeys(requested):
-        if working[path] == seen.get(path):
-            continue
-        size = len(json.dumps(working[path], ensure_ascii=False).encode()) + len(path) + 6
-        if size <= budget:
-            shown[path] = working[path]
-            budget -= size
-    return shown
-
-
 def _whole_js_block(source, body):
     # Only whole, unique statement blocks ending in a call. Braces in strings,
     # templates, comments, object literals and partial expression spans cannot match.
@@ -211,11 +200,12 @@ def _optional_terminator(path, source, old, new):
             and _whole_js_block(source.replace(old[:-1], new[:-1], 1), new[:-1]))
 
 
-def apply_edits(files, names, shown, edits, *, created=(), normalized=None):
+def apply_edits(files, names, shown, edits, *, created=(), normalized=None, visible=None, revised=None):
     if not 1 <= len(edits) <= 48:
         raise Blocked("Codex returned no usable changes or too many edits.")
     updated = dict(files)
     taken = set(names)
+    reviewed = {p: retrieval.chunks(files[p], visible[p]) for p in shown} if visible is not None else {}
     for index, edit in enumerate(edits, 1):
         path, old, new = edit.path, edit.before, edit.after
         if (not eligible(path) or not safe_text(new) or PurePosixPath(path).name.lower() in MANIFESTS
@@ -230,7 +220,21 @@ def apply_edits(files, names, shown, edits, *, created=(), normalized=None):
                 if normalized is not None:
                     normalized.append(dict(path=path, edit=index, kind="js_block_terminator"))
             elif count != 1:
-                raise EditMismatch(index, path, updated[path], old, count)
+                excerpt = updated[path] if visible is None else "".join(reviewed[path])
+                raise EditMismatch(index, path, excerpt, old, count)
+            if visible is not None:
+                fragments = reviewed[path]
+                match = next((i for i, part in enumerate(fragments) if old in part), None)
+                if match is None:
+                    raise Blocked("An edit targets lines outside the supplied source excerpts.")
+                fragments[match] = fragments[match].replace(old, new, 1)
+                if revised is not None:
+                    delta = new.count("\n") - old.count("\n")
+                    ranges = revised.setdefault(path, [pair[:] for pair in visible[path]])
+                    ranges[match][1] += delta
+                    for pair in ranges[match+1:]:
+                        pair[0] += delta
+                        pair[1] += delta
             updated[path] = updated[path].replace(old, new, 1)
         else:
             lower = path.casefold()
@@ -445,11 +449,8 @@ def generate(db, task, scope, attempt, root, version, session):
     if not all(safe_text(value) for value in (task.title, *task.acceptance)):
         raise Blocked("Sensitive task content.")
     purpose = " ".join((task.title, *task.acceptance))
-    paths, preferred = rank_sources(original, purpose, task.planned_paths)
-    complete = small_inventory(original)
-    ranked_original = paths
-    if len(json.dumps(paths)) > 65000:
-        raise Blocked("Repository file list exceeds the Codex context limit.")
+    visible = {}
+    tool_bytes = 0
     _current(db, task, scope, attempt, version)
     with db.read(project) as repos:
         saved = repos.workers.load(attempt.id)
@@ -463,6 +464,10 @@ def generate(db, task, scope, attempt, root, version, session):
                 or saved["prompt"] != digest(PROMPT) or time() >= deadline
                 or (saved["resumes"] >= 2 and not saved.get("answered"))):
             raise Blocked("The saved Codex session expired or its task, policy or revision changed.")
+        paths, spans = saved["paths"], saved["spans"]
+        retrieval_trace, base_spans = saved["selection"], saved["base_spans"]
+        visible, tool_bytes = saved["visible"], saved["tool_bytes"]
+        complete = saved["complete"]
         pins, routing = saved["pins"], saved["routing"]
         focus = Focus(RoutingTrace.model_validate(routing[-1]), pins, ())
         skills = instructions(db, project, scope, pins)
@@ -485,16 +490,37 @@ def generate(db, task, scope, attempt, root, version, session):
                 raise Blocked("The saved session was withdrawn.")
             repos.workers.save(attempt, {**saved, "resumes": resumes, "answered": False})
     else:
+        progress("Finding relevant functions and tests in the branch graph")
+        index, stats = retrieval.branch_index(db, project, scope, original)
+        spans, retrieval_trace = retrieval.select(index, original, purpose, task.planned_paths)
+        retrieval_trace.update(stats)
+        base_spans = dict(spans)
+        planned = [p for p in task.planned_paths if p in original]
+        if spans:
+            paths = list(dict.fromkeys([*spans, *planned]))[:12]
+            preferred = len(paths)
+        else:
+            ranked, preferred = rank_sources(original, purpose, planned)
+            paths = ranked[:12]
+            preferred = min(preferred, 4)
+            retrieval_trace["reason"] = "no_symbol_match" if index else "index_unavailable"
+        complete = (small_inventory(original) and len(paths) == len(original)
+                    and sum(len(v.encode()) for v in original.values()) <= retrieval.SOURCE_BYTES
+                    and all(retrieval.windows(text, purpose, spans.get(p)) == [[1, len(text.splitlines())]]
+                            for p, text in original.items()))
+        # When every listed excerpt fits, omit the native tool (and its host prompt).
+        # A request for a changed candidate can still use the reviewed reads channel.
+        covered = bool(spans) and len(retrieval.excerpts(original, paths, {}, spans, purpose)[0]) == len(paths)
         progress("System 1 is selecting source and skills")
         focus = route("work", purpose, skills=skill_catalog(db, project, scope) if limits.skills else {},
-                      allow_read=limits.extra_reads > 0 and not complete,
+                      allow_read=limits.extra_reads > 0 and not complete and not covered,
                       candidates=[(p, p) for p in paths[:48]],
-                      local_limit=preferred if limits.extra_reads and not complete else 8)
+                      local_limit=min(8, preferred))
         pins = focus.pins
         skills = instructions(db, project, scope, pins)
         routing = [focus.trace.model_dump()]
-        requested = paths if complete else list(dict.fromkeys(
-            [*(p for p in task.planned_paths if p in original), *focus.context]))
+        requested = paths if complete or spans else list(dict.fromkeys(
+            [*(p for p in planned if p in paths), *focus.context]))
         feedback = repair_feedback(db, task, attempt)
         working, failures, tried, seen = original, [], set(), {}
         first = resumes = 0
@@ -513,6 +539,8 @@ def generate(db, task, scope, attempt, root, version, session):
                        turn_id=session.turn_id, pending=pending, pins=pins, skills=digest(skills),
                        routing=routing, turn=turn, resumes=resumes, decision=decision, reads=session.reads, tokens=session.total_tokens,
                        changes={p: v for p, v in working.items() if original.get(p) != v},
+                       paths=paths, spans=spans, base_spans=base_spans, selection=retrieval_trace,
+                       visible=visible, complete=complete, tool_bytes=tool_bytes,
                        seen=[p for p, text in seen.items() if working.get(p) == text and (accepted or p not in shown)],
                        requested=requested, feedback=feedback, failures=failures, tried=sorted(tried))
         with db.transaction(project) as repos:
@@ -536,14 +564,26 @@ def generate(db, task, scope, attempt, root, version, session):
         access.check()
         progress(message)
 
+    def listed(p):
+        return p in working and (p in paths or p not in original)
+
     def read_source(args):
+        nonlocal tool_bytes
         validate()
         path = args.get("path") if isinstance(args, dict) and set(args) == {"path"} else None
-        access.check("read-source", invalid=not isinstance(path, str) or path not in working
+        access.check("read-source", invalid=not isinstance(path, str) or not listed(path)
                      or not eligible(path) or not safe_text(working[path]))
         progress(f"Codex is reading {path}")
+        bodies, ranges = retrieval.excerpts(working, [path], {}, spans, purpose)
+        if not bodies:
+            raise Blocked("Source exceeds the excerpt budget.")
+        body = bodies[path]
+        tool_bytes += len(body.encode())
+        if tool_bytes > retrieval.SOURCE_BYTES or (session.total_tokens or 0) >= 64_000:
+            raise Blocked("Codex source read budget exhausted.")
+        visible.update(ranges)
         seen[path] = working[path]
-        return working[path]
+        return body
 
     if original and "read-source" in access.grant.capability_ids:
         session.read_source = read_source
@@ -551,10 +591,13 @@ def generate(db, task, scope, attempt, root, version, session):
         validate()
         progress(f"Repair {len(failures)} of {MAX_REPAIRS} - Codex" if failures
                  else f"Codex session · turn {turn + 1} of {MAX_TURNS}")
-        shown = turn_files(working, requested or (paths[:8] if turn == 0 else []), seen)
-        seen.update(shown)
+        shown, ranges = retrieval.excerpts(working, requested or (paths[:4] if turn == 0 else []), seen,
+                                           spans, purpose)
+        visible.update(ranges)
+        seen.update({p: working[p] for p in shown})
         context = dict(task=task.title, routing_hint=focus.guidance, files=shown, feedback=feedback,
                        turns_left=MAX_TURNS-turn)
+        context["spans"] = {p: ranges[p] for p in shown if shown[p] != working[p]}
         if not session.thread_id or turn == 0:
             context["acceptance"] = task.acceptance
         if session.thread_id or (saved and first > 0):
@@ -566,6 +609,8 @@ def generate(db, task, scope, attempt, root, version, session):
                 " Create new files with empty before. Do not request reads or call read_source.")
         elif complete and turn == 0 and len(shown) == len(working):
             context["source_limit"] = "All eligible source is included. Do not request reads."
+        elif base_spans and turn == 0 and len(shown) == len(paths):
+            context["source_limit"] = "All selected excerpts are included. Do not request reads."
         elif not limits.extra_reads:
             context["source_limit"] = "Additional file requests are disabled. Use only the supplied excerpts."
         if decision:
@@ -588,21 +633,25 @@ def generate(db, task, scope, attempt, root, version, session):
                 raise Blocked("Codex could not obtain a safe, actionable clarification.")
             raise NeedsDecision(question)
         if reply.reads and not reply.edits:
+            previous_request = requested
             requested = list(dict.fromkeys(reply.reads))
             access.check("request-source", count=len(requested),
-                         invalid=len(reply.reads) > 24 or any(path not in working for path in requested))
+                         invalid=len(reply.reads) > 24 or any(not listed(path) for path in requested))
+            if (turn and previous_request == requested and all(seen.get(p) == working[p] for p in requested)):
+                raise Blocked("Codex repeated an unchanged source request.")
             continue
         prior = working
         try:
             current_files = {p for p, content in seen.items() if working.get(p) == content}
-            normalized = []
+            normalized, revised = [], {}
             updated = apply_edits(working, names | {p.casefold() for p in working}, current_files, reply.edits,
-                                  created=working.keys() - original.keys(), normalized=normalized)
+                                  created=working.keys() - original.keys(), normalized=normalized,
+                                  visible=visible, revised=revised)
             changes = {p: v for p, v in updated.items() if original.get(p) != v}
             if not changes or len(changes) > 24 or len(json.dumps(changes)) > 500000:
                 raise Blocked("The change set is empty or exceeds review limits.")
             working = updated
-            paths = sorted(working, key=lambda p: (p not in changes, p))
+            spans.update(revised)
             if digest(changes) in tried:
                 raise Blocked("The proposed edit repeats a failed candidate.")
             tried.add(digest(changes))
@@ -613,7 +662,7 @@ def generate(db, task, scope, attempt, root, version, session):
             if not manifest.current():
                 working = original
                 seen, tried = {}, set()
-                paths = list(ranked_original)
+                spans, visible = dict(base_spans), {}
                 requested = [path for path in changes if path in original] or paths[:8]
                 feedback = "Requirements changed during checks. The old candidate was discarded. Start from the originals."
                 continue
@@ -646,15 +695,15 @@ def generate(db, task, scope, attempt, root, version, session):
             validate()
             progress(f"System 1 is triaging failure {len(failures)}")
             changed = [edit.path for edit in reply.edits if edit.path in working]
-            implicated = [p for p in paths if p in diagnostic]
-            ranked = list(dict.fromkeys([*implicated, *changed, *paths]))
+            implicated = [p for p in [*paths, *changed] if p in diagnostic]
+            ranked = list(dict.fromkeys([*implicated, *changed]))
             focus = route("repair", f"{error} Task: {task.title} Diagnostic: {diagnostic[:640]}",
                           candidates=[(p, p) for p in ranked[:48]])
             routing.append(focus.trace.model_dump())
-            # Refresh only the files named in the failure when the worker can request
-            # other changed bodies on demand. Unseen content still cannot be edited.
+            # Keep the candidate editable even when a failure only names an unchanged test.
+            # Excerpts suppress unchanged source on the next turn.
             if isinstance(error, CheckFailed) and implicated and limits.extra_reads:
-                requested = implicated
+                requested = list(dict.fromkeys([*implicated, *changed]))
             else:
                 requested = list(dict.fromkeys([*changed, *focus.context]))
     else:
@@ -665,6 +714,7 @@ def generate(db, task, scope, attempt, root, version, session):
                   verification_id=str(verified.id),
                   policy=version, skills={p: s["hash"] for p, s in skills.items()}, tests=tests, checks=checks,
                   files=sorted(changes), content=digest(changes), turns=turn+1, repairs=len(failures),
+                  selection=retrieval_trace, source_spans=visible, tool_bytes=tool_bytes,
                   normalized=normalized, session=session.thread_id, source_reads=session.reads, routing=routing,
                   coding_tokens=session.total_tokens, coding_model=session.model, coding_effort=session.effort, resumes=resumes)
     record = record_check(db, project, scope, task, attempt, report)

@@ -42,6 +42,7 @@ def prompt_text(context):
     """Keep raw file bodies readable and avoid repeating controller-only receipt metadata."""
     fields = dict(context)
     files = fields.pop("files", {})
+    spans = fields.pop("spans", {})
     skills = fields.pop("skills", {})
     messages = fields.pop("messages", ())
     if "knowledge" in fields:
@@ -60,7 +61,9 @@ def prompt_text(context):
     for path, skill in skills.items():
         lines.extend(_block("Advisory skill " + _label(path), skill["text"]))
     for path, content in files.items():
-        lines.extend(_block("File " + _label(path), content))
+        ranges = ", ".join(f"{a}-{b}" for a, b in spans.get(path, ()))
+        location = f" (lines {ranges})" if ranges else ""
+        lines.extend(_block("File " + _label(path) + location, content))
     if messages:
         lines.extend(_field("", "messages:", messages))
     return "\n".join(lines)
