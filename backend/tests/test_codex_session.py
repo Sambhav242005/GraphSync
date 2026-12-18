@@ -50,6 +50,7 @@ class SessionTests(unittest.TestCase):
     @patch("app.agents.session._Server")
     def test_routing_rejects_default_or_substituted_models(self, server, _):
         client = server.return_value.__enter__.return_value
+        client.host_skills.return_value = ()
         config = dict(features=dict.fromkeys((*DISABLED, "code_mode_host"), False), web_search="disabled")
         for default in (True, False):
             client.request.side_effect = [
@@ -69,6 +70,7 @@ class SessionTests(unittest.TestCase):
     @patch("app.agents.session._Server")
     def test_explicit_coding_profile_is_confirmed_and_bound_to_turns(self, server, _):
         client = server.return_value.__enter__.return_value
+        client.host_skills.return_value = ()
         thread = str(uuid4())
         config = dict(features=dict.fromkeys(DISABLED, False), web_search="disabled")
         for model, effort in (("other", "low"), ("gpt-6.1-sol", "medium"), ("gpt-6.1-sol", "low")):
@@ -106,6 +108,20 @@ class SessionTests(unittest.TestCase):
                   self.event("turn/completed", turn=dict(id="one", status="completed")))
         self.assertIsNone(self.session.total_tokens)
 
+    def test_first_turn_counters_exclude_all_repair_hits(self):
+        def complete(inputs, cached):
+            usage = dict(inputTokens=inputs, cachedInputTokens=cached, outputTokens=10, totalTokens=inputs+10)
+            self.turn(self.event("thread/tokenUsage/updated", turnId="one", tokenUsage={"total": usage}),
+                      self.event("item/completed", turnId="one", item=dict(type="agentMessage", text="answer")),
+                      self.event("turn/completed", turn=dict(id="one", status="completed")))
+        complete(1200, 0)
+        complete(2600, 1152)
+        self.assertEqual(self.session.first_turn_usage["cached_input_tokens"], 0)
+        self.assertEqual(self.session.usage["cached_input_tokens"], 1152)
+        self.session.first_turn_usage = None  # An older checkpoint did not record first-turn usage.
+        complete(3900, 2048)
+        self.assertIsNone(self.session.first_turn_usage)
+
     def test_capabilities_are_not_granted_by_requests(self):
         for event in (self.tool(tool="shell"), self.tool(turnId="other"), self.tool(namespace="host"),
                       dict(self.tool(), method="item/commandExecution/requestApproval"),
@@ -129,6 +145,7 @@ class SessionTests(unittest.TestCase):
     @patch("app.agents.session._Server")
     def test_resume_denies_account_thread_and_turn_mismatch(self, server, _):
         client = server.return_value.__enter__.return_value
+        client.host_skills.return_value = ()
         config = dict(features=dict.fromkeys((*DISABLED, "code_mode_host"), False), web_search="disabled")
         thread = str(uuid4())
         identity = sha256(b"example@example.invalid").hexdigest()
@@ -150,6 +167,38 @@ class SessionTests(unittest.TestCase):
             if mismatch == "account":
                 self.assertEqual(client.request.call_args.args[0], "account/read")
 
+    def test_host_catalog_is_scoped_and_disabled_without_config_writes(self):
+        import tomllib
+        from app.agents.session import _skill_override
+        server = _Server.__new__(_Server)
+        paths = [r'C:\a b\SKILL.md', '/d/"x"/SKILL.md']
+        entry = dict(cwd="work", errors=[], skills=[dict(path=p, enabled=i == 0) for i, p in enumerate(paths)])
+        server.request = Mock(return_value={"data": [entry]})
+        result = server.host_skills("work")
+        config = tomllib.loads(_skill_override(result))["skills"]["config"]
+        self.assertEqual(config, [dict(path=p, enabled=False) for p in sorted(paths)])
+        server.request.assert_called_once_with("skills/list", dict(cwds=["work"], forceReload=True))
+        entry["skills"][0]["enabled"] = False
+        self.assertEqual(server.host_skills("work"), ())
+        for change in [dict(cwd="wrong"), dict(errors=[{}]), dict(errors=None), dict(skills=[{"path": "bad\n"}])]:
+            server.request.return_value = {"data": [dict(entry, **change)]}
+            with self.assertRaisesRegex(Blocked, "isolation"):
+                server.host_skills("work")
+        with self.assertRaisesRegex(Blocked, "limit"):
+            _skill_override(["a"*25000])
+
+    @patch("app.agents.session.shutil.which", return_value="codex")
+    @patch("app.agents.session._Server")
+    def test_refuse_persistent_host_skill_before_sending_prompt(self, server, _):
+        client = server.return_value.__enter__.return_value
+        client.request.return_value = {"config": dict(features=dict.fromkeys(DISABLED, False), web_search="disabled")}
+        client.host_skills.return_value = ("host/SKILL.md",)
+        with self.assertRaisesRegex(Blocked, "isolate host skills"):
+            self.session.start({}, "instructions")
+        self.assertEqual(server.call_count, 2)
+        self.assertEqual(server.call_args.kwargs["skill_paths"], ("host/SKILL.md",))
+        self.assertTrue(all(call.args[0] == "config/read" for call in client.request.call_args_list))
+
     def test_deadline_applies_even_to_busy_servers(self):
         server = _Server.__new__(_Server)
         server.messages = queue.Queue()
@@ -161,6 +210,7 @@ class SessionTests(unittest.TestCase):
     @patch("app.agents.session._Server")
     def test_refuse_active_mcp_or_shell_before_thread(self, server, _):
         client = server.return_value.__enter__.return_value
+        client.host_skills.return_value = ()
         for config in (
             dict(mcp_servers={"custom": {"enabled": True}}),
             dict(features={**dict.fromkeys(DISABLED, False), "shell_tool": True}, web_search="disabled"),
@@ -174,6 +224,7 @@ class SessionTests(unittest.TestCase):
     @patch("app.agents.session._Server")
     def test_refuse_network_enabled_sandbox(self, server, _):
         client = server.return_value.__enter__.return_value
+        client.host_skills.return_value = ()
         client.request.side_effect = [
             {"config": dict(features=dict.fromkeys(DISABLED, False), web_search="disabled")},
             {"account": {"type": "chatgpt"}},

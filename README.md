@@ -47,6 +47,8 @@ For supported single-root web projects, new repository tasks require desktop, ta
 
 With local System 1 enabled, GraphSync ranks candidate definitions on the pinned branch and asks the local model to select a symbol. The worker uses graph edges, imports and test calls to collect related code. Codex receives a short path list and line ranges. If the model abstains, deterministic scoring takes over. If no symbol matches, GraphSync selects bounded text excerpts. See [repository execution limits](docs/CODEX.md#repository-execution-limits) for disclosure limits and supported languages.
 
+GraphSync verifies that the worker process has no enabled host skills before opening a Codex thread. Approved project skills and selected excerpts come first in the prompt. Each task keeps its own history. Verification receipts separate first-turn and cumulative usage so you can check cache hits.
+
 On the same Codex thread, repairs reuse reviewed excerpts and exact applied edits. GraphSync sends compact failure details and preserves the verification log separately. An unmatched edit rejects the whole batch. One JavaScript exception preserves an omitted final semicolon when both sides of an edit include it and Tree-sitter confirms the unique, complete block ends with a call before and after the change. The resulting diff still goes through tests and review. GraphSync reports its number, path, match count and a short source excerpt when a unique nearby anchor is available. Repeating an identical rejected batch on unchanged files stops the attempt. The worker can request a source refresh within its grant. See [routing and cache accounting](docs/CODEX.md#routing-and-cache-accounting).
 
 ## Execution limits and privacy

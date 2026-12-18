@@ -59,6 +59,21 @@ class PromptTextTest(TestCase):
         self.assertIn("Expected 2\nReceived 1", body)
         self.assertTrue(bounded_prompt("Fix", ("Check",), "def f(): pass").startswith("task: Fix"))
 
+    def test_cross_session_prefix_contains_only_selected_sources_and_approved_skills(self):
+        base = dict(skills={"reviewed": {"text": "Approved content"}}, turns_left=9)
+        a = prompt_text(dict(base, task="First", routing_hint="Code", files={"z.py": "run()", "a.py": "load()"},
+                             knowledge={"snapshot": "old"}))
+        b = prompt_text(dict(base, task="Second", files={"a.py": "load()", "z.py": "run()"},
+                             routing_hint="Debug", knowledge={"snapshot": "new"}))
+        self.assertEqual(a.split("task:")[0], b.split("task:")[0])
+        self.assertIn("Approved content", a.split("task:")[0])
+        self.assertIn("run()", b.split("task:")[0])
+        c = prompt_text(dict(task="Third", routing_hint="Code", turns_left=9, files={"a.py": "load()"}))
+        self.assertNotIn("Approved content", c)
+        self.assertNotIn("run()", c)
+        self.assertNotIn("old", b)
+        self.assertNotIn("First", b)
+
     def test_stable_worker_prefix_and_delta(self):
         data = dict(task="Implement", turns_left=9, routing_hint="Code", files={"main.py": "def run(): pass"})
         first = prompt_text(dict(data, knowledge={"snapshot": "one"}))

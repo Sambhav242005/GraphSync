@@ -4,6 +4,7 @@ from contextlib import ExitStack
 from hashlib import sha256
 import json
 import os
+from pathlib import Path
 import queue
 import re
 import shutil
@@ -29,12 +30,21 @@ class Disconnected(Blocked):
     """The local App Server stopped while handling a turn."""
 
 
+def _skill_override(paths):
+    # Per-process TOML only. Never call skills/config/write or change the account.
+    items = ["{path=" + json.dumps(path, ensure_ascii=False) + ",enabled=false}" for path in sorted(paths)]
+    override = "skills.config=[" + ",".join(items) + "]"
+    if len(override.encode()) > 24_000:
+        raise Blocked("The local skill catalog exceeds the Codex isolation limit.")
+    return override
+
+
 class _Server:
-    def __init__(self, executable, cwd, env, servers=(), *, disabled=DISABLED):
+    def __init__(self, executable, cwd, env, servers=(), *, disabled=DISABLED, skill_paths=()):
         flags = [item for feature in disabled for item in ("--disable", feature)]
-        # Best effort only. The client can still inject host skill metadata.
-        # Reviewed project skill text is supplied separately by GraphSync.
         flags.extend(["-c", "features.skip_host_skill_discovery=true"])
+        if skill_paths:
+            flags.extend(["-c", _skill_override(skill_paths)])
         for name in servers:
             if not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
                 raise Blocked("Cannot isolate configured Codex tools")
@@ -98,6 +108,27 @@ class _Server:
                 if "error" in message:
                     raise Blocked("Codex rejected the session request")
                 return message["result"]
+
+    def host_skills(self, cwd):
+        """Verify the effective catalog for the exact temporary session directory."""
+        try:
+            result = self.request("skills/list", dict(cwds=[cwd], forceReload=True))
+            entry, = result["data"]
+            if Path(entry["cwd"]) != Path(cwd) or entry["errors"] != [] or not isinstance(entry["skills"], list):
+                raise ValueError
+            paths = set()
+            enabled = False
+            for skill in entry["skills"]:
+                path = skill["path"]
+                if (not isinstance(path, str) or not path or any(ord(c) < 32 or ord(c) == 127 for c in path)
+                        or type(skill["enabled"]) is not bool):
+                    raise ValueError
+                # Overriding the array must also keep already-disabled skills disabled.
+                paths.add(path)
+                enabled |= skill["enabled"]
+            return tuple(sorted(paths)) if enabled else ()
+        except (KeyError, TypeError, ValueError, Blocked):
+            raise Blocked("Cannot verify Codex host skill isolation.") from None
 
     def initialize(self):
         self.request("initialize", {"capabilities": {"experimentalApi": True},
@@ -169,26 +200,39 @@ class CodexSession(ExitStack):
         self.reads = 0
         self.total_tokens = None
         self.usage = None
+        self.first_turn_usage = None
 
     def start(self, env, instructions):
         executable = shutil.which("codex.exe" if os.name == "nt" else "codex")
         if not executable:
             raise Blocked("Install the native Codex client and sign in with ChatGPT.")
         cwd = self.enter_context(TemporaryDirectory())
-        servers = ()
+        servers, skill_paths = (), ()
         no_tools = self.routing or (self.persist is not None and self.read_source is None)
         disabled = (*DISABLED, "code_mode_host") if no_tools else DISABLED
-        for _ in range(2):
-            server = self.enter_context(_Server(executable, cwd, env, servers, disabled=disabled))
+        for _ in range(3):
+            server = self.enter_context(_Server(executable, cwd, env, servers, disabled=disabled,
+                                                skill_paths=skill_paths))
             config = server.request("config/read", {})["config"]
-            servers = [name for name, spec in (config.get("mcp_servers") or {}).items()
-                       if spec.get("enabled") is not False]
-            if not servers:
-                break
+            active = [name for name, spec in (config.get("mcp_servers") or {}).items()
+                      if spec.get("enabled") is not False]
+            if active:
+                if servers:
+                    raise Blocked("Codex could not isolate MCP servers.")
+                servers = active
+            else:
+                if config["web_search"] != "disabled" or any(
+                        config["features"].get(key) is not False for key in disabled):
+                    raise Blocked("Codex could not isolate the session. Check the installed client version.")
+                catalog = server.host_skills(cwd)
+                if not catalog:
+                    break
+                if skill_paths:
+                    raise Blocked("Codex could not isolate host skills.")
+                skill_paths = catalog
             server.close()
-        if servers or config["web_search"] != "disabled" or any(
-                config["features"].get(key) is not False for key in disabled):
-            raise Blocked("Codex could not isolate the session. Check the installed client version.")
+        else:
+            raise Blocked("Codex could not isolate the session.")
         account = server.request("account/read", {}).get("account")
         if not account or account.get("type") != "chatgpt":
             raise Blocked("Sign in to Codex with ChatGPT on this computer")
@@ -285,6 +329,7 @@ class CodexSession(ExitStack):
         self.usage = None
         if self.persist:
             self.persist(False)
+        first_turn = self.turn_id is None and self.resume is None
         result = self.server.request("turn/start", dict(
             **({"effort": self.effort} if self.effort else {}),
             threadId=self.thread_id, input=[dict(type="text", text=body)], outputSchema=schema,
@@ -329,6 +374,9 @@ class CodexSession(ExitStack):
                 limit = 1024 if self.routing else 65536
                 if not isinstance(answer, str) or len(answer.encode()) > limit:
                     raise Blocked("Codex returned no usable proposal")
+                # Missing initial counters must stay unknown even if a repair reports usage.
+                if first_turn:
+                    self.first_turn_usage = self.usage
                 if self.persist:
                     self.persist(True)
                 return answer

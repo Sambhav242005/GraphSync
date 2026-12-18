@@ -66,21 +66,18 @@ def prompt_text(context):
             fields.pop("knowledge")
         else:
             fields["knowledge"] = knowledge
-    # Put stable task inputs before volatile snapshot IDs, decisions and
-    # diagnostics. Never pad the prefix or share a thread between tasks.
+    # Put the reusable part first across independent tasks. Include only the
+    # approved skills and exact excerpts already selected for this request.
     worker = "routing_hint" in fields and "turns_left" in fields
-    tail = {}
-    if worker:
-        tail = {k: fields.pop(k) for k in ("turns_left", "knowledge", "operator_decision", "feedback")
-                if k in fields}
-    lines = list(_lines(fields))
-    for path, skill in skills.items():
-        lines.extend(_block("Advisory skill " + _label(path), skill["text"]))
-    for path, content in files.items():
+    lines = [] if worker else list(_lines(fields))
+    for path in sorted(skills) if worker else skills:
+        lines.extend(_block("Advisory skill " + _label(path), skills[path]["text"]))
+    for path in sorted(files) if worker else files:
         ranges = ", ".join(f"{a}-{b}" for a, b in spans.get(path, ()))
         location = f" (lines {ranges})" if ranges else ""
-        lines.extend(_block("File " + _label(path) + location, content))
-    lines.extend(_lines(tail))
+        lines.extend(_block("File " + _label(path) + location, files[path]))
+    if worker:
+        lines.extend(_lines(fields))
     if messages:
         lines.extend(_field("", "messages:", messages))
     return "\n".join(lines)
