@@ -853,6 +853,7 @@ function HarnessPanel({ task, snapshot, ready, review, pendingPeer, pending, set
   const [response, setResponse] = useState<HarnessResponse>();
   const [answer, setAnswer] = useState("");
   const [autoRepair, setAutoRepair] = useState(true);
+  const [failure, setFailure] = useState("");
   const asking = task.execution_state === "paused" && task.blocker === "Codex needs clarification";
   const [index, setIndex] = useState(0);
   const [error, setError] = useState("");
@@ -872,6 +873,9 @@ function HarnessPanel({ task, snapshot, ready, review, pendingPeer, pending, set
         ...(action === "run" && { target }),
         ...((action === "answer" || action === "dismiss") && { attempt_id: current?.attempt_id }),
         ...(action === "answer" && { answer }),
+        ...(action === "repair" && review && {
+          preview_hash: current?.preview_hash, repair_feedback: failure.trim(),
+        }),
         ...(["verify", "candidate", "merge", "repair"].includes(action) && { attempt_id: current?.attempt_id }),
         ...(task.harness === "codex" && ["approve", "verify", "candidate"].includes(action) &&
           { repair_on_failure: autoRepair }),
@@ -884,6 +888,7 @@ function HarnessPanel({ task, snapshot, ready, review, pendingPeer, pending, set
       setResponse(result);
       if (action === "answer" || action === "dismiss") setAnswer("");
       if (action === "stop") setWorker("stopping");
+      if (action === "repair" || action === "review") setFailure("");
       if (action !== "review" && action !== "options") onUpdated(result.task);
     } catch (reason) {
       setError((reason as Error).message);
@@ -1017,6 +1022,20 @@ function HarnessPanel({ task, snapshot, ready, review, pendingPeer, pending, set
       {automatic && current.attempt_id && <Link href={"/projects/" + task.project_id + "/verification?attempt=" +
         current.attempt_id + "&branch=" + encodeURIComponent(snapshot.ref)}>Inspect checks and preview</Link>}
       <pre tabIndex={0} aria-label="Proposed changes">{current.patch}</pre>
+      {automatic && current.repair_until && current.repair_until * 1000 > Date.now() && <details>
+        <summary>Report a failed check</summary>
+        <div className="run-options clarification">
+          <label>What failed?
+            <textarea value={failure} rows={3} maxLength={2000} disabled={pending}
+              placeholder="Describe the failure or paste a short, redacted test error."
+              onChange={event => setFailure(event.target.value)} />
+          </label>
+          <span>Uses one task attempt. Codex resumes this proposal and runs the checks again before review.</span>
+          <button type="button" disabled={pending || !failure.trim()} onClick={() => void send("repair")}>
+            Repair in the same session
+          </button>
+        </div>
+      </details>}
       {repairOption}
       <div className="task-action-row">
         <button type="button" disabled={pending} onClick={() => void send("approve")}>Commit to new branch</button>

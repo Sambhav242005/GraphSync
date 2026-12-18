@@ -149,7 +149,7 @@ class SessionTests(unittest.TestCase):
         config = dict(features=dict.fromkeys((*DISABLED, "code_mode_host"), False), web_search="disabled")
         thread = str(uuid4())
         identity = sha256(b"example@example.invalid").hexdigest()
-        for mismatch in ("account", "thread", "turn", "active", "model"):
+        for mismatch in ("account", "thread", "turn", "active", "model", "interrupted_review"):
             client.request.side_effect = [
                 {"config": config}, {"account": dict(type="chatgpt", email="example@example.invalid")},
                 dict(sandbox=dict(type="readOnly", networkAccess=False), approvalPolicy="never",
@@ -160,7 +160,8 @@ class SessionTests(unittest.TestCase):
             ]
             with CodexSession() as session, self.assertRaises(Blocked):
                 session.persist = Mock()
-                session.resume = dict(thread=thread, model="test", turn_id="t", pending=True,
+                session.resume = dict(thread=thread, model="test", turn_id="t", pending=mismatch != "interrupted_review",
+                                      followup=mismatch == "interrupted_review",
                                       identity="other" if mismatch == "account" else identity)
                 session.turn({}, "instructions", "body", {})
             self.assertNotIn(client.request.call_args.args[0], ("thread/start", "turn/start"))

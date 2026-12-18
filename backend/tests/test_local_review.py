@@ -1328,6 +1328,84 @@ class LocalReview(unittest.TestCase):
         self.assertEqual(set(model.call_args.args[2]["files"]), {PATH})
         self.assertIn("a * b", model.call_args.args[2]["files"][PATH])
 
+    def test_followup_resumes_checked_candidate_on_one_ticket(self):
+        self._followup(False)
+
+    def test_failed_branch_check_resumes_original_thread(self):
+        self._followup(True)
+
+    def _followup(self, branch):
+        task = self.select_harness(Job(self.task, PATH, "add", TEST), "codex")
+        _, scope = operator.ready(self.db, self.project, task.id)
+        thread, first_turn = str(uuid4()), str(uuid4())
+        seen = []
+
+        def send(action, version, **fields):
+            return execute(self.db, self.project, task.id, HarnessCommand(**scope.model_dump(),
+                expected_version=version, action=action, harness="codex", **fields))
+
+        def submit(schema, prompt, context, *, session):
+            seen.append((context, session.resume))
+            session.model, session.identity = "coding", "account"
+            session.thread_id = session.resume["thread"] if session.resume else thread
+            session.turn_id = first_turn if len(seen) == 1 else str(uuid4())
+            session.persist(True)
+            before, after = ("a - b", "a * b") if len(seen) == 1 else ("a * b", "a + b")
+            return repository.Turn(reads=[], edits=[repository.Edit(path=PATH, before=before, after=after)])
+
+        pool = WorkerPool(self.db)
+        self.addCleanup(pool.close)
+        checks = [{"exit_code": 0}]
+        if branch:
+            checks.append({"exit_code": 1, "stdout": "expected sum", "stderr": "password=do-not-share"})
+        checks.append({"exit_code": 0})
+        with patch.object(repository, "codex_json", side_effect=submit), patch.object(
+                repository, "local_docker"), patch.object(repository, "_run_check", side_effect=checks):
+            result = repository.start(self.db, task, scope, None)
+            self.assertEqual(result.execution_state, "paused", result.blocker)
+            review = send("review", result.version)
+            self.assertIsNotNone(review.repair_until)
+            with self.db.read(self.project) as repos:
+                self.assertFalse(repos.workers.has_work())
+                self.assertIsNone(repos.workers.load(review.attempt_id))
+                self.assertNotIn("changes", repos.workers.load(review.attempt_id, review=True))
+            ref = dict(attempt_id=review.attempt_id, preview_hash=review.preview_hash)
+            if branch:
+                queued = send("approve", result.version, repair_on_failure=True, **ref)
+            else:
+                with patch("app.agents.repairs.time", return_value=review.repair_until + 1), self.assertRaises(Blocked):
+                    send("repair", result.version, repair_feedback="expected sum", **ref)
+                for note, preview in [("password=do-not-share", review.preview_hash), ("expected sum", "wrong")]:
+                    with self.assertRaises(Blocked):
+                        send("repair", result.version, repair_feedback=note, preview_hash=preview,
+                             attempt_id=review.attempt_id)
+                queued = send("repair", result.version, repair_feedback="expected sum", **ref)
+            self.assertEqual(queued.task.execution_state, "ready", queued.repair_notice)
+            with self.assertRaises(Blocked):
+                send("repair", queued.task.version, repair_feedback="expected sum", **ref)
+            pool.tick()
+            job, = pool.jobs.values()
+            job.result(timeout=30)
+        with self.db.read(self.project) as repos:
+            current = repos.tasks.get(task.id)
+            self.assertEqual(current.execution_state, "paused", current.blocker)
+            latest = repos.attempts.latest(task.id)
+            self.assertNotEqual(latest.id, review.attempt_id)
+            self.assertEqual(latest.session_id, thread)
+            self.assertNotEqual(repos.grants.for_attempt(latest.id)[0].id,
+                                repos.grants.for_attempt(review.attempt_id)[0].id)
+            self.assertFalse(repos.workers.has_work())
+            self.assertIn("a + b", repos.local_proposals.get(latest.id).replacement)
+        self.assertEqual(len(seen), 2)
+        context, resume = seen[1]
+        self.assertEqual(resume["turn_id"], first_turn)
+        self.assertFalse(resume["pending"])
+        self.assertTrue(context["continuation"])
+        self.assertFalse(context["files"])
+        self.assertNotIn("acceptance", context)
+        self.assertIn("expected sum", context["feedback"])
+        self.assertNotIn("do-not-share", str(context))
+
     def test_thread_repairs_authored_candidate_without_source_replay(self):
         task = self.select_harness(Job(self.task, PATH, "add", TEST), "codex")
         _, scope = operator.ready(self.db, self.project, task.id)

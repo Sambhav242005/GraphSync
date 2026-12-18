@@ -36,6 +36,7 @@ class HarnessCommand(IndexGraphRequest):
     action: Literal["options", "run", "review", "approve", "reject", "repository", "recover", "output",
                     "verify", "candidate", "merge", "stop", "answer", "dismiss", "repair"]
     repair_on_failure: bool | None = Field(default=None, strict=True)
+    repair_feedback: str | None = Field(default=None, max_length=2000)
     answer: str | None = Field(default=None, max_length=2000)
     expected_version: Positive
     harness: Harness
@@ -60,6 +61,7 @@ class HarnessResult(Contract):
     commit: str | None = None
     verification: str | None = None
     repair_notice: str | None = None
+    repair_until: int | None = None
     progress: str | None = None
     worker: Literal["active", "stopping", "absent", "recovering"] | None = None
     question: str | None = None
@@ -296,7 +298,11 @@ def _execute(db, project, task_id, command, background):
     if not saved or task.execution_state != "paused":
         raise Blocked("No checked proposal for this task and snapshot.")
     if command.action == "review":
+        from .access import pending_problem
         details = {}
+        with db.read(project) as repos:
+            if repos.workers.load(attempt.id, review=True) and not pending_problem(repos, attempt.id, time()):
+                details["repair_until"] = int(repos.grants.for_attempt(attempt.id)[0].expires_at.timestamp())
         apply_proposal(db, project, attempt.id, lambda _: False, expected=task,
                        inspect=lambda preview, test: details.update(
                            patch=preview.patch, test=test, skills=getattr(preview, "skills", ()),

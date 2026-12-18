@@ -182,7 +182,7 @@ def token_breakdown(totals):
 
 
 class CodexSession(ExitStack):
-    """Open lazily after checking the prompt. Never share a thread across attempts."""
+    """Open lazily after checking the prompt. Only resume a pinned thread belonging to the same task."""
 
     def __init__(self, *, routing=False):
         super().__init__()
@@ -298,6 +298,8 @@ class CodexSession(ExitStack):
             latest = turns[0] if turns else None
             if (latest and latest["id"]) != self.resume["turn_id"]:
                 raise Blocked("Codex thread changed outside GraphSync. Review it before retrying.")
+            if self.resume.get("followup") and (not latest or latest["status"] != "completed"):
+                raise Blocked("The reviewed Codex turn is no longer complete.")
             if latest and latest["status"] not in ("completed", "interrupted"):
                 raise Blocked("The previous Codex turn is active or failed. Check the thread before retrying.")
             if latest and latest["status"] == "completed" and self.resume["pending"]:

@@ -3565,6 +3565,8 @@ export interface components {
             action: "options" | "run" | "review" | "approve" | "reject" | "repository" | "recover" | "output" | "verify" | "candidate" | "merge" | "stop" | "answer" | "dismiss" | "repair";
             /** Repair On Failure */
             repair_on_failure?: boolean | null;
+            /** Repair Feedback */
+            repair_feedback?: string | null;
             /** Answer */
             answer?: string | null;
             /** Expected Version */
@@ -3620,6 +3622,8 @@ export interface components {
             verification?: string | null;
             /** Repair Notice */
             repair_notice?: string | null;
+            /** Repair Until */
+            repair_until?: number | null;
             /** Progress */
             progress?: string | null;
             /** Worker */

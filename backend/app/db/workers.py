@@ -22,7 +22,8 @@ class Workers:
     def has_work(self):
         return bool(self.db.execute(
             """SELECT EXISTS(SELECT 1 FROM worker_queue WHERE project_id=? AND reason IS NULL AND expires>?)
-               OR EXISTS(SELECT 1 FROM worker_checkpoints WHERE project_id=?)""",
+               OR EXISTS(SELECT 1 FROM worker_checkpoints WHERE project_id=?
+                         AND json_extract(payload,'$.review_hash') IS NULL)""",
             (self.project, int(time()), self.project)).fetchone()[0])
 
     def queue(self):
@@ -68,10 +69,12 @@ class Workers:
             (self.project, str(attempt.task_id), str(attempt.id), str(attempt.snapshot_id),
              json.dumps(payload, ensure_ascii=False, separators=(",", ":"))))
 
-    def load(self, attempt_id):
+    def load(self, attempt_id, *, review=False):
         row = self.db.execute("SELECT payload FROM worker_checkpoints WHERE project_id=? AND attempt_id=?",
                               (self.project, str(attempt_id))).fetchone()
-        return json.loads(row[0]) if row else None
+        value = json.loads(row[0]) if row else None
+        # A checked proposal retains no live worker authority or runnable job.
+        return value if value and ("review_hash" in value) == review else None
 
     def clear(self, attempt_id):
         self.db.execute("DELETE FROM worker_checkpoints WHERE project_id=? AND attempt_id=?",

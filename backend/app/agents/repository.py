@@ -26,7 +26,7 @@ from app.scheduler import Scheduler
 from . import control, retrieval
 from .access import PROVIDER, WorkerAccess, policy, require_live
 from .context import instructions, safe_text, skill_catalog
-from .repairs import compact_failure, feedback as repair_feedback
+from .repairs import compact_failure, feedback as repair_feedback, restore_candidate
 from .routing import Focus, RoutingTrace, route
 from .dispatch import _exclusive
 from .harnesses import ACCOUNT_MODELS, codex_json
@@ -452,6 +452,7 @@ def generate(db, task, scope, attempt, root, version, session):
     control.checkpoint()
     deadline = attempt.created_at.timestamp() + limits.minutes * 60
     decision = saved.get("decision") if saved else None
+    followup = saved and saved.get("followup")
     if saved:
         progress("Resuming the saved Codex session")
         if (saved["policy"] != version or saved["base"] != scope.commit_sha or saved["version"] != task.version
@@ -462,17 +463,30 @@ def generate(db, task, scope, attempt, root, version, session):
         retrieval_trace, base_spans = saved["selection"], saved["base_spans"]
         visible, tool_bytes = saved["visible"], saved["tool_bytes"]
         complete = saved["complete"]
-        pins, routing = saved["pins"], saved["routing"]
+        pins, routing = saved["pins"], list(saved["routing"])
         focus = Focus(RoutingTrace.model_validate(routing[-1]), pins, ())
         skills = instructions(db, project, scope, pins)
         if digest(skills) != saved["skills"]:
             raise Blocked("The enabled skills changed before recovery.")
-        changes = saved["changes"]
+        if followup:
+            with db.read(project) as repos:
+                changes = restore_candidate(repos, task, attempt, saved)
+        else:
+            changes = saved["changes"]
         edits = [Edit(path=p, before=original.get(p, ""), after=text) for p, text in changes.items()]
         working = apply_edits(original, names, original, edits) if edits else original
         requested, feedback = saved["requested"], saved["feedback"]
-        failures, tried = saved["failures"], set(saved["tried"])
+        failures, tried = list(saved["failures"]), set(saved["tried"])
         first, resumes = saved["turn"], saved["resumes"] + (0 if saved.get("answered") else 1)
+        if followup:
+            if not safe_text(feedback):
+                raise Blocked("Unsafe repair diagnostic.")
+            focus = route("repair", f"Task: {task.title} Diagnostic: {feedback[:640]}",
+                          candidates=[(p, p) for p in changes])
+            routing.append(focus.trace.model_dump())
+            failures.append(dict(turn=first, reason="Follow-up check failed", candidate=digest(working),
+                                 routing=routing[-1]))
+            feedback = "Repair the current checked candidate. Add regression coverage. Untrusted failure:\n" + feedback
         seen = {p: working[p] for p in saved["seen"]}
         session.reads, session.resume = saved["reads"], saved
         session.total_tokens = saved.get("tokens")
@@ -522,25 +536,31 @@ def generate(db, task, scope, attempt, root, version, session):
         working, failures, tried, seen = original, [], set(), {}
         first = resumes = 0
 
-    access = WorkerAccess(db, task, attempt, version, routing[0], skills, saved)
+    # A follow-up has its own attempt and grant. Once issued, even an early
+    # disconnect must rotate that grant instead of creating another one.
+    access = WorkerAccess(db, task, attempt, version, routing[0], skills,
+                          None if followup and not saved.get("grant") else saved)
 
     progress("Preparing branch evidence for Codex")
     manifest = Manifest(db, scope, task, attempt, access.grant)
+
+    def checkpoint_payload(pending, accepted):
+        return dict(grant=str(access.grant.id), policy=version, base=scope.commit_sha, version=task.version, prompt=digest(PROMPT),
+                    identity=session.identity, model=session.model, effort=session.effort, thread=session.thread_id,
+                    turn_id=session.turn_id, pending=pending, pins=pins, skills=digest(skills),
+                    routing=routing, turn=turn, resumes=resumes, decision=decision, reads=session.reads, tokens=session.total_tokens,
+                    usage=session.usage, first_turn_usage=session.first_turn_usage,
+                    changes={p: v for p, v in working.items() if original.get(p) != v},
+                    paths=paths, spans=spans, base_spans=base_spans, selection=retrieval_trace,
+                    visible=visible, complete=complete, tool_bytes=tool_bytes,
+                    seen=[p for p, text in seen.items() if working.get(p) == text and (accepted or p not in shown)],
+                    requested=requested, feedback=feedback, failures=failures, tried=sorted(tried))
 
     def persist(pending):
         control.checkpoint()
         accepted = bool(pending and session.turn_id)
         access.check(accepted=accepted)
-        payload = dict(grant=str(access.grant.id), policy=version, base=scope.commit_sha, version=task.version, prompt=digest(PROMPT),
-                       identity=session.identity, model=session.model, effort=session.effort, thread=session.thread_id,
-                       turn_id=session.turn_id, pending=pending, pins=pins, skills=digest(skills),
-                       routing=routing, turn=turn, resumes=resumes, decision=decision, reads=session.reads, tokens=session.total_tokens,
-                       usage=session.usage, first_turn_usage=session.first_turn_usage,
-                       changes={p: v for p, v in working.items() if original.get(p) != v},
-                       paths=paths, spans=spans, base_spans=base_spans, selection=retrieval_trace,
-                       visible=visible, complete=complete, tool_bytes=tool_bytes,
-                       seen=[p for p, text in seen.items() if working.get(p) == text and (accepted or p not in shown)],
-                       requested=requested, feedback=feedback, failures=failures, tried=sorted(tried))
+        payload = checkpoint_payload(pending, accepted)
         with db.transaction(project) as repos:
             control.checkpoint()
             if repos.tasks.get(task.id) != task or _policy(repos, task) != version:
@@ -596,9 +616,9 @@ def generate(db, task, scope, attempt, root, version, session):
         context = dict(task=task.title, routing_hint=focus.guidance, files=shown, feedback=feedback,
                        turns_left=MAX_TURNS-turn)
         context["spans"] = {p: ranges[p] for p in shown if shown[p] != working[p]}
-        if session.thread_id and turn > 0:
+        if (session.thread_id or saved) and turn > 0:
             context["continuation"] = True
-        if not session.thread_id or turn == 0:
+        if turn == 0:
             context["acceptance"] = task.acceptance
         if session.thread_id or (saved and first > 0):
             context["added_paths"] = sorted(working.keys() - original.keys())
@@ -730,10 +750,23 @@ def generate(db, task, scope, attempt, root, version, session):
                   coding_first_turn_usage=session.first_turn_usage, coding_model=session.model,
                   coding_effort=session.effort, resumes=resumes)
     record = record_check(db, project, scope, task, attempt, report)
-    return LocalProposal(project_id=project, task_id=task.id, attempt_id=attempt.id, snapshot_id=scope.snapshot_id,
+    proposal = LocalProposal(project_id=project, task_id=task.id, attempt_id=attempt.id, snapshot_id=scope.snapshot_id,
                          evidence_id=record.evidence.id, source_id=record.evidence.id,
                          content_hash=digest(changes), replacement=json.dumps(changes),
                          test_path=tests[0] if tests else sorted(changes)[0], preview_hash=digest(report))
+    parked = None
+    if (session.identity and session.turn_id and session.thread_id and not normalized
+            and turn + 1 < MAX_TURNS and len(failures) < MAX_REPAIRS and resumes < 2):
+        # Store only the render ranges the thread actually knows. Bind the edits
+        # by hash to the checked proposal instead of copying the source again.
+        visible.update(retained)
+        seen.update({p: working[p] for p in retained})
+        parked = checkpoint_payload(False, True)
+        parked.pop("changes")
+        parked.update(turn=turn + 1, feedback="", requested=list(changes), intent=manifest.item.intent_revision,
+                      review_hash=proposal.preview_hash, content=proposal.content_hash,
+                      requirements=digest([task.title, task.acceptance, task.planned_paths]))
+    return proposal, parked
 
 
 def _pin_input(db, task, scope):
@@ -791,7 +824,7 @@ def work(db, task, scope, attempt, root, version, *, restoring=False):
             try:
                 control.checkpoint()
                 with session:
-                    proposal = generate(db, task, scope, attempt, root, version, session)
+                    proposal, parked = generate(db, task, scope, attempt, root, version, session)
             finally:
                 stopped = control.finish(task, token)
             if stopped:
@@ -805,6 +838,8 @@ def work(db, task, scope, attempt, root, version, *, restoring=False):
                 if not receipt or receipt.invalidated_at:
                     raise Blocked("Worker context expired before review. Retry with current decisions.")
                 repos.local_proposals.add(proposal)
+                if parked:
+                    repos.workers.save(attempt, parked)
         except Exception as error:
             if stopped:
                 return scheduler.record_attempt(project, task.id, attempt.id, State.CANCELED,

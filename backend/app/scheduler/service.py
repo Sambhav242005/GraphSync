@@ -95,7 +95,8 @@ def _has_active_attempt(attempts: list[Attempt]) -> bool:
     return any(attempt.state not in TERMINAL_ATTEMPTS for attempt in attempts)
 
 
-def enqueue_repair(repos: UnitOfWork, task: Task, attempt: Attempt, *, evidence: dict[str, JsonValue]) -> Task:
+def enqueue_repair(repos: UnitOfWork, task: Task, attempt: Attempt, *, evidence: dict[str, JsonValue],
+                   review_hash: str | None = None) -> Task:
     """Reopen a reviewed output and issue a single ticket in the caller's transaction."""
     if _require_task(repos, task.id, task.version) != task:
         raise WriteConflict("The reviewed task changed.")
@@ -103,7 +104,15 @@ def enqueue_repair(repos: UnitOfWork, task: Task, attempt: Attempt, *, evidence:
     failed_merge = (task.stage, task.execution_state, task.integration_state) == (
         Stage.OPTIMIZE, Execution.COMPLETED, Integration.BLOCKED)
     attempts = repos.attempts.for_task(task.id)
-    if (not (failed_check or failed_merge) or task.harness != "codex" or attempt.provider != "codex-repository"
+    if review_hash:
+        proposal = repos.local_proposals.get(attempt.id)
+        if (task.execution_state != Execution.PAUSED or attempt.state != Execution.PAUSED
+                or not proposal or proposal.preview_hash != review_hash or task.harness != "codex"
+                or attempt.provider != "codex-repository" or repos.attempts.latest(task.id) != attempt
+                or _has_active_attempt(a for a in attempts if a.id != attempt.id)):
+            raise SchedulerError("invalid_transition", "Review the current proposal before requesting a repair.")
+        repos.attempts.update(attempt.model_copy(update=dict(state=Execution.FAILED, finished_at=datetime.now(timezone.utc))))
+    elif (not (failed_check or failed_merge) or task.harness != "codex" or attempt.provider != "codex-repository"
             or repos.attempts.latest(task.id) != attempt or attempt.state != Execution.COMPLETED
             or not repos.local_outputs.get(attempt.id) or _has_active_attempt(attempts)):
         raise SchedulerError("invalid_transition", "This task has no failed reviewed output to repair.")
@@ -248,7 +257,21 @@ class Scheduler:
                 snapshot_id=snapshot.id, worktree_id=snapshot.worktree_id, provider=provider, model=model,
                 created_at=datetime.now(timezone.utc),
             )
+            previous = repos.attempts.latest(task.id) if ticket else None
             repos.attempts.add(attempt)
+            if ticket and previous and provider == "codex-repository":
+                parked = repos.workers.load(previous.id, review=True)
+                if parked and parked.get("ticket") == str(ticket):
+                    if (previous.snapshot_id != snapshot.id or previous.run_id != run.id
+                            or parked["version"] != task.version):
+                        raise SchedulerError("scope_mismatch", "Repair input changed. Review the current task.")
+                    parked.pop("ticket")
+                    parked.pop("grant")
+                    parked["followup"] = str(previous.id)
+                    parked["version"] = task.version + 1
+                    parked["preview"] = parked.pop("review_hash")
+                    repos.workers.save(attempt, parked)
+                    repos.workers.clear(previous.id)
             updated = _change(repos, task, "attempt_reserved", details={
                 "attempt_id": str(attempt.id), "snapshot_id": str(snapshot.id),
                 "attempt_number": len(attempts) + 1, "max_attempts": maximum,
@@ -314,7 +337,16 @@ class Scheduler:
                     raise SchedulerError("invalid_transition", "This attempt cannot accept a clarification.")
                 saved["version"] = task.version + 1
                 repos.workers.save(attempt, saved)
-            elif state != Execution.RUNNING:
+            elif state == Execution.RUNNING and attempt.state == Execution.QUEUED:
+                saved = repos.workers.load(attempt.id)
+                if saved and saved.get("followup"):
+                    if saved["version"] != task.version:
+                        raise WriteConflict("The repair task changed before dispatch.")
+                    repos.workers.save(attempt, {**saved, "version": task.version + 1})
+            elif state != Execution.RUNNING and not (
+                local and state in (Execution.PAUSED, Execution.COMPLETED)
+                and repos.workers.load(attempt.id, review=True)
+            ):
                 repos.workers.clear(attempt.id)
             stage = Stage.BUILD if task.stage == Stage.IDENTIFY else task.stage
             task_state = state

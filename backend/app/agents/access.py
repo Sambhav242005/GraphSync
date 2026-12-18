@@ -278,6 +278,9 @@ class WorkerAccess:
                 repos.capability_audit.rotate(binding)
             else:
                 repos.capability_audit.bind(binding)
+                checkpoint = repos.workers.load(attempt.id)
+                if checkpoint and checkpoint.get("followup"):
+                    repos.workers.save(attempt, {**checkpoint, "grant": str(grant.id)})
             self.grant = grant
 
     def _deny(self, repos, capability, count):
