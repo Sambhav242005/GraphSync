@@ -102,6 +102,15 @@ class RetrievalTests(TestCase):
         repair, _ = retrieval.excerpts(candidate, list(files), files, revised, "")
         self.assertEqual(repair["app.py"], "x = 2\nz = 3\n\n… omitted …\ny = 4\n")
 
+    def test_thread_retention_never_expands_a_reviewed_line(self):
+        files = {"app.py": "shown = 1\nhidden = 2\n"}
+        for after, expected in [("shown = 3\n", {"app.py": [[1, 1]]}), ("shown = 3; ", {})]:
+            retained = {}
+            worker.apply_edits(files, set(files), set(files),
+                               [worker.Edit(path="app.py", before="shown = 1\n", after=after)],
+                               visible={"app.py": [[1, 1]]}, revised={}, retained=retained)
+            self.assertEqual(retained, expected)
+
     def test_source_and_worker_budgets_before_provider(self):
         files = {str(i): "é\n" * 9000 for i in range(10)}
         shown, _ = retrieval.excerpts(files, list(files), {}, {p: [[1, 9000]] for p in files}, "")

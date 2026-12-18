@@ -1,6 +1,7 @@
 """Bounded continuation of the same task after verification of a reviewed output."""
 
 from dataclasses import dataclass
+import re
 from uuid import UUID
 
 from app.db.verification import VerificationRun
@@ -11,6 +12,24 @@ from .context import safe_text
 from .dispatch import _exclusive
 from .local import Blocked
 from .workflow import approved_lineage
+
+
+def compact_failure(diagnostic):
+    """Keep detailed failures and IDs. Fall back to the full diagnostic on truncation."""
+    main, header, tail = diagnostic.partition(" short test summary info ")
+    if not header or " FAILURES " not in main or not re.search(r"(?m)^E\s+", main):
+        return diagnostic
+    ids = []
+    for line in tail.splitlines():
+        if line.startswith(("FAILED ", "ERROR ")):
+            node, _, reason = line.partition(" - ")
+            ids.append(node if reason and reason in main else line)
+    if not ids or len(ids) > main.count("\nE "):
+        return diagnostic
+    details = [s for s in main.splitlines() if s.strip("= ") and " FAILURES " not in s
+               and not re.fullmatch(r"[.FsExX ]+\[\s*\d+%\]", s)]
+    compact = "\n".join([*ids, *details])
+    return compact if len(compact) < len(diagnostic) else diagnostic
 
 
 @dataclass(frozen=True)

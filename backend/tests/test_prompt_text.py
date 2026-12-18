@@ -59,6 +59,34 @@ class PromptTextTest(TestCase):
         self.assertIn("Expected 2\nReceived 1", body)
         self.assertTrue(bounded_prompt("Fix", ("Check",), "def f(): pass").startswith("task: Fix"))
 
+    def test_stable_worker_prefix_and_delta(self):
+        data = dict(task="Implement", turns_left=9, routing_hint="Code", files={"main.py": "def run(): pass"})
+        first = prompt_text(dict(data, knowledge={"snapshot": "one"}))
+        second = prompt_text(dict(data, knowledge={"snapshot": "two"}))
+        self.assertEqual(first.split("snapshot:")[0], second.split("snapshot:")[0])
+        self.assertIn("def run", first.split("snapshot:")[0])
+        repair = prompt_text(dict(data, continuation=True, files={}, added_paths=["new.py"],
+                                  knowledge={"snapshot": "two", "removed": ["id-7"]},
+                                  operator_decision="review", feedback="expected 3"))
+        self.assertNotIn("task:", repair)
+        self.assertNotIn("new.py", repair)
+        for text in ("expected 3", "id-7", "review"):
+            self.assertIn(text, repair)
+
+    def test_invalid_usage_and_compact_failure_safety(self):
+        from app.agents.repairs import compact_failure
+        from app.agents.session import token_breakdown
+        self.assertIsNone(token_breakdown({"totalTokens": 20}))
+        counts = dict(totalTokens=110, inputTokens=100, outputTokens=10, cachedInputTokens=88)
+        self.assertEqual(token_breakdown(counts)["uncached_input_plus_output"], 22)
+        self.assertIsNone(token_breakdown(dict(counts, cachedInputTokens=101)))
+        output = "=== FAILURES ===\ntest_a.py:30\nE  Value mismatch\n=== short test summary info ===\nFAILED test_a - Value mismatch\n"
+        compact = compact_failure(output)
+        self.assertEqual(compact.count("Value mismatch"), 1)
+        self.assertIn("FAILED test_a", compact)
+        self.assertIn("test_a.py:30", compact)
+        self.assertEqual(compact_failure(output[20:]), output[20:])
+
     def test_limits_and_reply_validation(self):
         session = Mock()
         for text in ("password=do-not-send", "x" * 180001):

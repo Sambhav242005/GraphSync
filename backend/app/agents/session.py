@@ -32,6 +32,9 @@ class Disconnected(Blocked):
 class _Server:
     def __init__(self, executable, cwd, env, servers=(), *, disabled=DISABLED):
         flags = [item for feature in disabled for item in ("--disable", feature)]
+        # Best effort only. The client can still inject host skill metadata.
+        # Reviewed project skill text is supplied separately by GraphSync.
+        flags.extend(["-c", "features.skip_host_skill_discovery=true"])
         for name in servers:
             if not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
                 raise Blocked("Cannot isolate configured Codex tools")
@@ -136,6 +139,17 @@ def coding_model():
     return name
 
 
+def token_breakdown(totals):
+    """Validate cumulative server counters without treating missing cache data as zero."""
+    inputs, cached, outputs, total = (totals.get(k) for k in (
+        "inputTokens", "cachedInputTokens", "outputTokens", "totalTokens"))
+    if (not all(type(v) is int and 0 <= v < 2**53 for v in (inputs, cached, outputs, total))
+            or cached > inputs or inputs + outputs != total):
+        return None
+    return dict(input_tokens=inputs, cached_input_tokens=cached, output_tokens=outputs, total_tokens=total,
+                uncached_input_plus_output=total - cached)
+
+
 class CodexSession(ExitStack):
     """Open lazily after checking the prompt. Never share a thread across attempts."""
 
@@ -154,6 +168,7 @@ class CodexSession(ExitStack):
         self.read_source = None
         self.reads = 0
         self.total_tokens = None
+        self.usage = None
 
     def start(self, env, instructions):
         executable = shutil.which("codex.exe" if os.name == "nt" else "codex")
@@ -267,6 +282,7 @@ class CodexSession(ExitStack):
             answer, self.restored = self.restored, None
             return answer
         self.total_tokens = None
+        self.usage = None
         if self.persist:
             self.persist(False)
         result = self.server.request("turn/start", dict(
@@ -300,6 +316,7 @@ class CodexSession(ExitStack):
                 count = totals.get("totalTokens") if isinstance(totals, dict) else None
                 if type(count) is int and 0 <= count < 2**53:
                     self.total_tokens = count
+                    self.usage = token_breakdown(totals)
             elif current and method == "item/completed" and params.get("turnId") == turn_id:
                 item = params["item"]
                 if item["type"] == "agentMessage" and item.get("phase") != "commentary":

@@ -81,7 +81,13 @@ The worker uses the same Python and JavaScript/TypeScript structural observation
 
 The first worker prompt lists at most twelve paths. Each turn includes at most 16 KiB of source with at most 8 KiB per path. If all selected graph excerpts fit, the native read tool stays off. Additional reads are restricted to listed paths and candidate additions under the project grant. Native tool output has a separate 16 KiB cumulative limit. The controller checks a conservative 32 KiB limit for supplied text, instructions and schemas before each submission and stops additional turns at a reported thread usage of 64,000 tokens. Provider overhead and generated output can take a thread over that threshold.
 
-Codex may propose up to 24 changed files. Replacements must match uniquely inside reviewed excerpts. Existing recognized tests remain read-only. No deletion or host shell is allowed. Repair prompts preserve the candidate and send changed excerpts and filtered diagnostics. A changed worker prompt invalidates older interrupted checkpoints.
+Codex may propose up to 24 changed files. Replacements must match uniquely inside reviewed excerpts. Existing recognized tests remain read-only. No deletion or host shell is allowed. During a repair on the same authenticated thread, the worker keeps the exact source ranges it authored or reviewed. It receives filtered diagnostics and new decisions. GraphSync resends source if the edit was normalized, a range cannot be reconstructed exactly or the worker makes an authorized refresh request. Full sanitized verification logs stay in the evidence record. A changed worker prompt invalidates older interrupted checkpoints.
+
+### Routing and cache accounting
+
+Local System 1 uses the work title and the relevant behavior requirements. A clear implementation request with a separate testing checklist excludes the tests-only route. The full acceptance criteria still go to the coding model. The controller keeps stable task inputs ahead of changing receipt IDs and diagnostics. It requests reduced host skill discovery where available. The Codex client can still supply its own skill metadata.
+
+A repair reuses the active thread. Separate tasks always get separate threads. The provider determines which prompt tokens are cached. A cold first turn can report zero cache hits. The local verification receipt includes validated cumulative input, cached input and output counts when the server supplies them. Subtract cached input from the last total to compare usage excluding cache hits. Missing cache counts stay unknown. To measure a repair alone, subtract the preceding cumulative counters.
 
 ## Automatic project checks
 

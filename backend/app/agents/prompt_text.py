@@ -45,6 +45,12 @@ def prompt_text(context):
     spans = fields.pop("spans", {})
     skills = fields.pop("skills", {})
     messages = fields.pop("messages", ())
+    # Reuse the existing authenticated thread's task and capabilities. Keep
+    # operator decisions and knowledge deltas, even on a source-free repair.
+    continuation = fields.pop("continuation", False)
+    if continuation:
+        fields.pop("task", None)
+        fields.pop("added_paths", None)
     if "knowledge" in fields:
         knowledge = {key: value for key, value in fields["knowledge"].items()
                      if key not in {"revision", "base"}}
@@ -56,7 +62,17 @@ def prompt_text(context):
                 if item.get("kind") == "semantic" and item.get("path") in files else item
                 for item in knowledge["changed"]
             ]
-        fields["knowledge"] = knowledge
+        if continuation and not (knowledge.get("changed") or knowledge.get("removed")):
+            fields.pop("knowledge")
+        else:
+            fields["knowledge"] = knowledge
+    # Put stable task inputs before volatile snapshot IDs, decisions and
+    # diagnostics. Never pad the prefix or share a thread between tasks.
+    worker = "routing_hint" in fields and "turns_left" in fields
+    tail = {}
+    if worker:
+        tail = {k: fields.pop(k) for k in ("turns_left", "knowledge", "operator_decision", "feedback")
+                if k in fields}
     lines = list(_lines(fields))
     for path, skill in skills.items():
         lines.extend(_block("Advisory skill " + _label(path), skill["text"]))
@@ -64,6 +80,7 @@ def prompt_text(context):
         ranges = ", ".join(f"{a}-{b}" for a, b in spans.get(path, ()))
         location = f" (lines {ranges})" if ranges else ""
         lines.extend(_block("File " + _label(path) + location, content))
+    lines.extend(_lines(tail))
     if messages:
         lines.extend(_field("", "messages:", messages))
     return "\n".join(lines)

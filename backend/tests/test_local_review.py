@@ -1328,6 +1328,38 @@ class LocalReview(unittest.TestCase):
         self.assertEqual(set(model.call_args.args[2]["files"]), {PATH})
         self.assertIn("a * b", model.call_args.args[2]["files"][PATH])
 
+    def test_thread_repairs_authored_candidate_without_source_replay(self):
+        task = self.select_harness(Job(self.task, PATH, "add", TEST), "codex")
+        _, scope = operator.ready(self.db, self.project, task.id)
+        attempts = []
+        added = "new.test.js"
+
+        def submit(schema, prompt, context, *, session):
+            attempts.append(context)
+            session.thread_id = session.thread_id or str(uuid4())
+            session.turn_id = str(uuid4())
+            session.persist(True)
+            if len(attempts) == 1:
+                edits = [repository.Edit(path=PATH, before="a - b", after="a * b"),
+                         repository.Edit(path=added, before="", after="assert.equal(add(1,2),2)")]
+            else:
+                edits = [repository.Edit(path=PATH, before="a * b", after="a + b"),
+                         repository.Edit(path=added, before="2),2)", after="2),3)")]
+            return repository.Turn(reads=[], edits=edits)
+
+        fail = repository.CheckFailed("npm test", 1, "expected 3 got 2\npassword=do-not-share")
+        with patch.object(repository, "codex_json", side_effect=submit), \
+                patch.object(repository, "project_suite", side_effect=[
+                    fail, (["npm test"], [{"exit_code": 0, "step": "npm test"}])]) as suite:
+            result = repository.start(self.db, task, scope, None)
+        self.assertEqual(result.execution_state, "paused", result.blocker)
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(attempts[1]["files"], {})
+        self.assertIn("expected 3", attempts[1]["feedback"])
+        self.assertNotIn("do-not-share", attempts[1]["feedback"])
+        self.assertEqual(suite.call_args.args[2][added], "assert.equal(add(1,2),3)")
+        self.assertIn("a + b", suite.call_args.args[2][PATH])
+
     def test_repository_repair_uses_last_candidate_and_redacted_failure(self):
         task = self.select_harness(Job(self.task, PATH, "add", TEST), "codex")
         _, scope = operator.ready(self.db, self.project, self.task)

@@ -26,6 +26,19 @@ class RoutingTests(TestCase):
         self.session.return_value.__enter__.return_value.total_tokens = 214
         self.call = self.enterContext(patch("app.agents.routing.codex_json"))
 
+    @patch("app.integrations.ollama.OllamaProvider.choice")
+    def test_work_routing_separates_implementation_from_test_acceptance(self, choice):
+        choice.return_value = ModelReply({"choice": "implement"}, "d1:latest", 1, 76, 0)
+        title = "Support quoted lists"
+        with patch.dict(os.environ, GRAPHSYNC_SYSTEM1="ollama"):
+            result = route("work", title + " Parse quoted records. Add pytest coverage. CI runs tests.",
+                           work_title=title)
+        question, labels = choice.call_args.args
+        self.assertIn("Parse quoted records", question)
+        self.assertNotIn("pytest", question)
+        self.assertNotIn("add_tests", labels)
+        self.assertEqual((result.trace.mode, result.trace.route), ("model", "implement"))
+
     def test_bounded_metadata_and_pinned_choices(self):
         self.call.return_value = Choice(selected_ids=["debug", "f2", "f0", "s0", "read_source"])
         focus = route("work", "fix arithmetic", candidates=FILES, skills=SKILLS)

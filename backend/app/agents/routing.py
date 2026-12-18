@@ -40,9 +40,9 @@ GUIDANCE = {
 }
 # The local classifier needs descriptions of the request, not instructions to the coder.
 WORK_LABELS = {
-    "implement": "Add a new feature, capability or application.",
-    "debug": "Fix incorrect behavior, bugs, layout or accessibility in existing code, including tests for the fix.",
-    "refactor": "Reorganize code without changing behavior.",
+    "implement": "Implement a new feature. Add support for new behavior or extend a function or option.",
+    "debug": "Fix a bug, error, failure or incorrect behavior, including UI and accessibility.",
+    "refactor": "Refactor or reorganize existing code without changing behavior.",
     "add_tests": "Add tests only, without changing the implementation.",
 }
 REPAIR_LABELS = {
@@ -155,7 +155,28 @@ def _local_route(phase, purpose):
     return ROUTES[phase][0]
 
 
-def route(phase, purpose, *, skills=None, candidates=(), allow_read=True, local_limit=8):
+def work_intent(title, purpose):
+    """Classify the primary deliverable independently from acceptance and CI instructions."""
+    heading = (title or purpose).strip()
+    lead = re.split(r"(?<=[.!?])\s+|\n", heading, maxsplit=1)[0]
+    if len(lead.split()) < 3 and title:
+        lead = re.split(r"(?<=[.!?])\s+|\n", purpose, maxsplit=1)[0]
+    tests = re.search(r"\b(tests?|testing|coverage|pytest|specs?)\b", lead, re.I)
+    change = re.match(r"(?i)^(?:please\s+)?(?:add|implement|support|extend|enable|allow|introduce|build|"
+                      r"create|fix|repair|resolve|refactor|optimi[sz]e|remove|change|update)\b", lead)
+    # Exclude the tests-only route only for a clear product change. Keep ambiguous
+    # headings and genuine testing requests open to the full local classifier.
+    if not title or not change or tests:
+        return purpose[:420], ROUTES["work"]
+    # D1 also needs enough behavior to disambiguate short, symbol-heavy headlines.
+    detail = purpose.removeprefix(title).strip()
+    clauses = re.split(r"(?<=[.!?])\s+|\n", detail)
+    relevant = [s for s in clauses if not re.search(r"\b(tests?|testing|pytest|ci|coverage)\b", s, re.I)]
+    brief = " ".join([lead, *relevant]).strip()
+    return brief[:420], tuple(r for r in ROUTES["work"] if r != "add_tests")
+
+
+def route(phase, purpose, *, skills=None, candidates=(), allow_read=True, local_limit=8, work_title=None):
     """Candidates are prefiltered (key, label) pairs in deterministic relevance order."""
     skills = skills or {}
     terms = _words(purpose)
@@ -178,9 +199,12 @@ def route(phase, purpose, *, skills=None, candidates=(), allow_read=True, local_
     if safe and backend == "ollama":
         # The decision endpoint supports one choice. Send only the intent and phase routes.
         labels_by_route = {"chat": CHAT_LABELS, "work": WORK_LABELS, "repair": REPAIR_LABELS}.get(phase, GUIDANCE)
+        intent, choices = request.purpose, ROUTES[phase]
+        if phase == "work":
+            intent, choices = work_intent(work_title, request.purpose)
         request = DecisionRequest(
-            purpose=request.purpose, candidate_ids=ROUTES[phase], max_selected=1, limits=LIMITS,
-            context=json.dumps({r: {"label": labels_by_route[r]} for r in ROUTES[phase]}),
+            purpose=intent, candidate_ids=choices, max_selected=1, limits=LIMITS,
+            context=json.dumps({r: {"label": labels_by_route[r]} for r in choices}),
         )
         provider = LocalDecision()
     elif safe and backend == "codex":
@@ -199,7 +223,7 @@ def route(phase, purpose, *, skills=None, candidates=(), allow_read=True, local_
             tools = tuple(t for t in tools if t in ids)
         reason = result.reason_code
     else:
-        chosen = _local_route(phase, purpose)
+        chosen = _local_route(phase, request.purpose if backend == "ollama" else purpose)
         picks = []
         context = [key for key, _ in candidates[:local_limit]]
         reason = "invalid_selection" if result.mode == "model" else result.reason_code
