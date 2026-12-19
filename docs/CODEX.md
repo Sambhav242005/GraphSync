@@ -87,6 +87,8 @@ The first worker prompt lists at most twelve paths. Each turn includes at most 1
 
 Codex may propose up to 24 changed files. Replacements must match uniquely inside reviewed excerpts. Existing recognized tests remain read-only. No deletion or host shell is allowed. During a repair on the same authenticated thread, the worker keeps the exact source ranges it authored or reviewed. It receives filtered diagnostics and new decisions. GraphSync resends source if the edit was normalized, a range cannot be reconstructed exactly or the worker makes an authorized refresh request. Full sanitized verification logs stay in the evidence record. A changed worker prompt invalidates older interrupted checkpoints.
 
+For JavaScript, an edit that adds a trailing semicolon to both the original and replacement text can still match a block that omits it. GraphSync preserves the omission only when Tree-sitter confirms a unique, complete block ending in a call before and after the edit. The resulting diff goes through the same checks and review.
+
 ### Routing and cache accounting
 
 Repository workers use Codex's ordinary text response mode. GraphSync describes the edit fields in words, then parses the returned JSON locally against the complete WorkerTurn contract. Malformed or unexpected fields block the proposal. Routing and other structured requests retain their native response schema. Every worker turn explicitly disables the default environment, including on resume.

@@ -51,7 +51,15 @@ GraphSync verifies that the worker process has no enabled host skills before ope
 
 A queued repair can resume the same Codex thread after review when the original task, revision and permissions still match. To report a failed check before committing, open **Review checked changes → Report a failed check → Repair in the same session**. Each repair uses a task attempt and returns to review.
 
-On the same Codex thread, repairs reuse reviewed excerpts and exact applied edits. GraphSync sends compact failure details and preserves the verification log separately. An unmatched edit rejects the whole batch. One JavaScript exception preserves an omitted final semicolon when both sides of an edit include it and Tree-sitter confirms the unique, complete block ends with a call before and after the change. The resulting diff still goes through tests and review. GraphSync reports its number, path, match count and a short source excerpt when a unique nearby anchor is available. Repeating an identical rejected batch on unchanged files stops the attempt. The worker can request a source refresh within its grant. See [routing and cache accounting](docs/CODEX.md#routing-and-cache-accounting).
+On a resumed thread, GraphSync reuses reviewed source and exact edits. It groups repeated pytest failures when the summary includes enough detail and keeps the full sanitized log in **Verification**. The worker can request fresh source within its permissions.
+
+If an edit fails to match, GraphSync rejects the batch and reports the edit number, path and match count. It includes a nearby excerpt when it can locate a unique anchor. Repeating the same rejected batch on unchanged files stops the attempt. See [repository execution limits](docs/CODEX.md#repository-execution-limits) and [cache accounting](docs/CODEX.md#routing-and-cache-accounting).
+
+## What did a multi-file task cost?
+
+In one Pygments feature comparison, GraphSync used **10,733 tokens** and standalone Codex used **11,789** after subtracting cached input. Both ran Sol 6.1 at low effort and passed the same 140 targeted checks.
+
+GraphSync saved 2,225 tokens on the initial implementation and spent 1,169 more on repairs, for a **net saving of 1,056 tokens (8.96%)**. Initial cache hits differed. This single run cannot predict costs for other projects. See the [per-turn measurements and failed checks](docs/CODEX_BENCHMARK.md#pygments-repair-comparison).
 
 ## Execution limits and privacy
 
