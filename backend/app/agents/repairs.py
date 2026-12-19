@@ -18,9 +18,42 @@ from .local import Blocked
 from .workflow import approved_lineage
 
 
+def _assertion_summary(tail):
+    """Use only complete pytest summaries with self-contained failure evidence."""
+    lines = tail.strip().splitlines()
+    if not lines or not re.fullmatch(r"=+", lines[0]):
+        return None
+    count = re.fullmatch(r"(\d+) failed(?:, \d+ (?:passed|skipped|xfailed|warnings?))* in [\d.]+s", lines[-1])
+    if not count:
+        return None
+    groups = {}
+    blocks = re.split(r"(?m)^FAILED ", "\n".join(lines[1:-1]))
+    if blocks[0].strip() or len(blocks) != int(count[1]) + 1:
+        return None
+    for block in blocks[1:]:
+        node, sep, reason = block.strip().partition(" - ")
+        if not sep or "::" not in node or "\n" in node:
+            return None
+        detail, diff, _ = reason.partition("\n  Full diff:\n")
+        # A concrete index mismatch carries both values. Without it the full
+        # diff may be the only way to recover an abbreviated assertion.
+        if diff and not re.search(r"(?m)^  At index \d+ diff: .+ != .+$", detail):
+            return None
+        if not detail.startswith(("Failed: ", "AssertionError: ")):
+            return None
+        if not diff and "..." in detail:
+            return None
+        groups.setdefault(detail.rstrip(), []).append(node)
+    return "\n".join("FAILED " + ", ".join(nodes) + " - " + reason
+                     for reason, nodes in groups.items())
+
+
 def compact_failure(diagnostic):
-    """Keep detailed failures and IDs. Fall back to the full diagnostic on truncation."""
+    """Keep test IDs and actionable details even if pytest's traceback was clipped."""
     main, header, tail = diagnostic.partition(" short test summary info ")
+    if (header and re.search(r"(?:^|\n)=+\Z", main)
+            and (summary := _assertion_summary(tail)) and len(summary) < len(diagnostic)):
+        return summary
     if not header or " FAILURES " not in main or not re.search(r"(?m)^E\s+", main):
         return diagnostic
     ids = []
@@ -163,7 +196,7 @@ def _diagnostic(repos, issue):
             message += f" Failed check: {failed.label}. Exit code {failed.exit_code}."
             artifact = repos.verification.artifact(issue.run, failed.artifact_id) if failed.artifact_id else None
             if artifact and artifact[0] == "log":
-                excerpt = artifact[1].decode(errors="replace")[-1800:]
+                excerpt = compact_failure(artifact[1].decode(errors="replace")[-3000:])[-1800:]
                 # Even a masked credential assignment can match the secret detector.
                 # Retain only independent, already-redacted safe lines.
                 diagnostic = "\n".join(line for line in excerpt.splitlines() if safe_text(line))

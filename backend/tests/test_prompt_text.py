@@ -102,6 +102,24 @@ class PromptTextTest(TestCase):
         self.assertIn("test_a.py:30", compact)
         self.assertEqual(compact_failure(output[20:]), output[20:])
 
+    def test_compact_complete_pytest_failures_after_clipped_traceback(self):
+        from app.agents.repairs import compact_failure
+
+        head = "clipped\n=== short test summary info ===\n"
+        detail = ("AssertionError: assert [1] == [2]\n  At index 0 diff: 1 != 2\n"
+                  "  Full diff:\n    [\n    + 1,\n    - 2,\n    ]\n")
+        output = (head + "FAILED a.py::test_a - " + detail + "FAILED b.py::test_b - " + detail
+                  + "FAILED c.py::test_c - Failed: did not raise\n3 failed, 2 passed in 0.02s\n")
+        compact = compact_failure(output)
+        for text in ("a.py::test_a", "b.py::test_b", "c.py::test_c", "did not raise"):
+            self.assertIn(text, compact)
+        self.assertEqual(compact.count("At index 0 diff: 1 != 2"), 1)
+        self.assertNotIn("Full diff", compact)
+        self.assertEqual(compact_failure(compact), compact)
+        for unsafe in (output[:-8], output.replace("3 failed", "4 failed"),
+                       output.replace("At index", "Missing index"), output.replace("Failed:", "TypeError:")):
+            self.assertEqual(compact_failure(unsafe), unsafe)
+
     def test_worker_uses_plain_response_but_still_requires_complete_typed_edits(self):
         from app.agents.repository import WorkerTurn
 

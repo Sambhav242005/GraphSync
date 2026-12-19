@@ -99,6 +99,10 @@ Before starting or resuming a thread, GraphSync checks the effective Codex skill
 
 A repair reuses the active thread. Separate tasks always get separate threads. The provider determines which prompt tokens are cached. The installed App Server may expose no shared cache key. Matching text alone does not establish a hit. Check `coding_first_turn_usage` separately from `coding_usage` in the repository check receipt. The first figure includes any tool calls within the first turn. It stays unknown for missing telemetry or older checkpoints. The local verification receipt includes validated cumulative input, cached input and output counts when the server supplies them. Subtract cached input from the last total to compare usage excluding cache hits. Missing cache counts stay unknown. To measure a repair alone, subtract the preceding cumulative counters.
 
+The first request after a patch can pay input tokens for the preceding assistant response even when the provider reuses the previous input prefix. Compare the initial implementation and all subsequent requests separately. Standalone tool calls may incur that cost during the initial implementation. Compare end-to-end totals as well as the repair subtotal, keeping failed attempts, initial cache hits and local routing usage visible.
+
+Repository workers request short unique edit anchors, shared cases and regression coverage across affected callers. For complete pytest summaries GraphSync can group identical failures by test ID and keep concrete index mismatches instead of verbose diffs. Other formats retain the existing bounded diagnostic path. Full sanitized check logs remain available for review.
+
 ## Automatic project checks
 
 **Run Codex on repository** starts setup, builds and tests from the board. The first run downloads the toolchain and public dependencies. Docker caches a separate image keyed by the runner and dependency metadata. The board reports setup, execution and repair progress. Expand **Build and test results** in the review to see the commands that passed.
