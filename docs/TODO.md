@@ -785,3 +785,13 @@ Capability grant/policy version / outstanding request: Existing restricted repos
 Actual commands and results / artifacts: Three safety and seven focused tests passed. Updated local web/API and project list returned HTTP 200. Sol 6.1 low, 131 checks per implementation, thread 649fee49f7d6 reused 7793 of 7796 prior input tokens. Excluding cached input, 7718 vs standalone 12983, saving 5265. Diagnostics used 13445 and 14268 extra including one failed run. Local D1 3707 across three runs. python -B audit.py passed. Verified .graphsync/kardoi/Pygments-repair-cache-evidence.zip SHA256 8d971138a73f0e3b0ea807aaceda8be76d740b3b0b7dbc9f86ba211c94b71840.
 Known uncertainty / clarification / next step: Single successful pair after diagnostics with differing initial hits. Both repairs together used 503 more than standalone. Provider internals unknown. Targeted tests only. Main integration pending.
 ~~~
+
+~~~
+Task ID / state / attempt: T50.11 / partial, verified locally, repair overhead remains / 1
+Agent / worktree / branch / base SHA / head SHA / target: Codex / ~/.codex/worktrees/product/GraphSync / codex/kardoi-session / 2eebd2009a48a338a7c387621486634a8d5a6339 / e3a9adb131079b0e25ee8f3d049313d8dae1e5cf / main
+Changed paths / evidence spans / snapshot: backend/app/agents/repairs.py::_assertion_summary, compact_failure and _diagnostic, repository.py::PROMPT, backend/tests/test_prompt_text.py, docs/CODEX.md. Pygments d29ce12e78c325b26807090562490f43a4285541.
+Decisions and dependencies (scope + status): Group complete pytest failures, keep concrete index mismatches and preserve raw sanitized logs. Ask for small edit anchors and tests across callers. Discarded output target after measured overhead grew. Old repair delta +710 input and -207 output. No new grants.
+Capability grant/policy version / outstanding request: Local board service and native Codex CLI, existing permissions. Thread 160cc32a0bbb. Proposal paused for review. No remote publication.
+Actual commands and results / artifacts: python -m unittest targeted checks passed (13 then 3 with overlap). Sol 6.1 low with local D1, 140 checks per side. 10733 vs 11789 tokens excluding cache. Repairs 3067 vs 1898. D1 reported 1135 on retained run. All four Sol runs 43856 excluding cache. Updated desktop endpoints returned 200. Extracted python -B audit.py passed. .graphsync/kardoi/Pygments-repair-comparison-evidence.zip SHA256 e78559b69c8c12f6df0bd08ba83dd9abf126d5a2a6ae1c038611d4dda4da776f.
+Known uncertainty / clarification / next step: First diagnostic timed out on D1 startup. Cache warmness differed. Extra repair cost persists despite diagnostic savings. Prior patch input and empty-value failures remain. No full upstream suite or main integration.
+~~~
